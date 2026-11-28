@@ -214,6 +214,33 @@ A reply containing `"result"` means the server answered; otherwise, the output e
 `quickai` with `QUICKAI_MCP_HEADERS='{"Authorization":"Bearer ..."}'`. With an AppImage, use its path in place of
 `quickai`.
 
+## What a tool returns
+
+A tool returns text, and may return more. In QuickAI's own chat:
+
+- **Pictures** (PNG, JPEG, WebP, GIF), such as a screenshot, go to a model that reads pictures, exactly as the tool made
+  them: a tool that gives positions in its screenshot gets them in that same picture. QuickAI sends them in a message
+  after the tool's result, as chat templates may not show a picture inside a tool's result. A model reads pictures when
+  it says *vision*, or when it starts with its projector; QuickAI asks the engine.
+- **Sounds** (WAV, MP3) go to a model that hears, such as Qwen2.5-Omni started with its projector.
+- **PDF files** are read on this computer: their text (256 KB at most) goes to every model, and their first 3 pages,
+  drawn as pictures, to a model that reads pictures.
+- **A file a tool links to** is read from the server that returned the link (`resources/read`, for a server that offers
+  its resources), and taken as any of these; text goes as text.
+- **Anything else**, or anything past the limits of a message (12 MB for a picture or sound, 10 of them for one tool
+  call), is named in what the model reads, with the reason it was not passed on.
+
+Only the pictures and sounds of the newest tool calls go with each request: **Pictures and sounds sent**, under **When
+the model uses a tool** on the same page, sets of how many calls (2 unless you choose otherwise). Older ones are named,
+not sent, and they are let go that many at a time: an engine reads a conversation again from the first message that
+changed, and on a computer without a graphics card each picture read again can take most of a minute. A model that does
+not read pictures (or hear sounds) is sent none: the tool's result says so, and so does the chat. The tool's card
+(**Show**) shows what it returned and whether the model was sent it. A chat you keep holds the words of the conversation
+only, nothing a tool returned.
+
+Qwen3-VL gives positions in a picture on a grid of 0 to 1000 in each direction, not in pixels: a tool that takes pixel
+positions needs them converted (x × width / 1000).
+
 ## Limitations
 
 - **ComfyUI.** It has no chat.
@@ -221,9 +248,13 @@ A reply containing `"result"` means the server answered; otherwise, the output e
   only by doing the work itself: `GET /tools` lists them, the application sends them with its own request as `tools`,
   and `POST /tools` with `{"tool": "files_read_text_file", "params": {...}}` runs one. The application is then
   responsible for asking you.
-- **Resources and prompts.** QuickAI uses a server's tools, not the other capabilities MCP can offer.
+- **Resources and prompts.** QuickAI uses a server's tools, and reads its resources only when a tool links to one (see
+  *What a tool returns*); it does not use prompts.
+- **llama.cpp's chat page.** Its tools pass on the text of what a tool returns; pictures, sounds and files are QuickAI's
+  own chat's.
 
 ---
 
 The chat page's steps and the servers above were tested with QuickAI 0.2.1 (llama.cpp b11889) on Linux. QuickAI's own
-chat with tools was tested with a stand-in engine and server on Linux. Windows and macOS have not been tested.
+chat with tools was tested with a stand-in engine and server on Linux; pictures from tools also with llama.cpp b11889
+and Ollama 0.40.19 and Qwen3-VL 4B on a processor. Windows and macOS have not been tested.

@@ -90,6 +90,9 @@ pub struct Behave {
     pub lines_sent: Arc<AtomicUsize>,
     /// What a chat that offers tools (`tools` in its request, C204) is answered with.
     pub tools: ToolsBehave,
+    /// A chat that carries a picture is refused, as llama.cpp refuses one for a model started without its projector
+    /// (C229).
+    pub refuse_pictures: bool,
 }
 
 /// What the fake does with the tools of a chat (QuickAI's own MCP, C204).
@@ -113,6 +116,9 @@ pub enum ToolsBehave {
     /// Every message is answered by a call of the first tool whose arguments are not JSON: a model that keeps writing
     /// them wrong (C225).
     LoopBroken,
+    /// A message of the person's is answered by two calls of the first tool in one reply (C229); what they gave back is
+    /// answered as `Call` answers it.
+    CallTwice,
 }
 
 impl Default for Behave {
@@ -133,6 +139,7 @@ impl Default for Behave {
             split_lines: false,
             lines_sent: Arc::new(AtomicUsize::new(0)),
             tools: ToolsBehave::Ignore,
+            refuse_pictures: false,
         }
     }
 }
@@ -256,6 +263,17 @@ impl FakeOllama {
                 digest,
                 capabilities: capabilities.clone(),
             });
+        }
+        self
+    }
+
+    /// Says that the model `name` has these capabilities (`vision`, `audio`, `tools`), as `/api/tags` and `/api/show`
+    /// list them.
+    pub fn set_capabilities(&self, name: &str, capabilities: &[&str]) -> &Self {
+        let name = with_tag(name);
+        let mut state = self.state.lock().unwrap();
+        for model in state.models.iter_mut().filter(|m| m.name == name) {
+            model.capabilities = capabilities.iter().map(|c| c.to_string()).collect();
         }
         self
     }
@@ -808,13 +826,46 @@ fn v1_chat(shared: &Arc<Mutex<State>>, behave: &Behave, body: Option<Value>, res
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let last = body
+    let messages: Vec<Value> = body
         .get("messages")
         .and_then(Value::as_array)
-        .and_then(|m| m.last())
+        .cloned()
+        .unwrap_or_default();
+    // what the tools gave is the last tool message; a message of the user's right after the tool messages carries their
+    // pictures and sounds (C229), and is not the person speaking
+    let last = messages
+        .iter()
+        .rev()
+        .find(|m| m.get("role").and_then(Value::as_str) == Some("tool"))
+        .filter(|_| {
+            let roles: Vec<&str> = messages
+                .iter()
+                .rev()
+                .take(2)
+                .filter_map(|m| m.get("role").and_then(Value::as_str))
+                .collect();
+            matches!(roles.as_slice(), ["tool", ..] | ["user", "tool"])
+        })
+        .or_else(|| messages.last())
         .cloned()
         .unwrap_or(Value::Null);
     let last_role = last.get("role").and_then(Value::as_str).unwrap_or_default();
+    let pictures = messages.iter().any(|m| {
+        m.get("content")
+            .and_then(Value::as_array)
+            .is_some_and(|parts| {
+                parts
+                    .iter()
+                    .any(|p| p.get("type").and_then(Value::as_str) == Some("image_url"))
+            })
+    });
+    if behave.refuse_pictures && pictures {
+        return resp.json(
+            500,
+            &json!({"error": {"code": 500, "message": "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj", "type": "server_error"}}),
+            "application/json",
+        );
+    }
     // the arguments of each call of the conversation are read as JSON, as Ollama reads them (and llama.cpp, for
     // templates such as Qwen's): one that is not refuses the whole request
     let calls_said: Vec<Value> = body
@@ -840,7 +891,7 @@ fn v1_chat(shared: &Arc<Mutex<State>>, behave: &Behave, body: Option<Value>, res
     }
     let mut reply = behave.reply.clone();
     let asks = match behave.tools {
-        ToolsBehave::Call => last_role == "user",
+        ToolsBehave::Call | ToolsBehave::CallTwice => last_role == "user",
         ToolsBehave::Loop | ToolsBehave::LoopBroken => true,
         ToolsBehave::CutOff => last_role == "user" && calls_said.is_empty(),
         ToolsBehave::Ignore | ToolsBehave::Refuse => false,
@@ -867,13 +918,19 @@ fn v1_chat(shared: &Arc<Mutex<State>>, behave: &Behave, body: Option<Value>, res
                 ToolsBehave::LoopBroken => (whole.replace('"', "'"), "tool_calls"),
                 _ => (whole, "tool_calls"),
             };
-            let call = json!({"index": 0, "id": "call_fake_1", "type": "function",
-                "function": {"name": function.get("name").cloned().unwrap_or(Value::Null), "arguments": arguments}});
+            let call = |index: usize| {
+                json!({"index": index, "id": format!("call_fake_{}", index + 1), "type": "function",
+                "function": {"name": function.get("name").cloned().unwrap_or(Value::Null), "arguments": arguments}})
+            };
+            let calls: Vec<Value> = match behave.tools {
+                ToolsBehave::CallTwice => vec![call(0), call(1)],
+                _ => vec![call(0)],
+            };
             resp.status(200).header("Content-Type", "text/event-stream");
             resp.begin_stream();
             for event in [
                 json!({"id": "chatcmpl-236", "object": "chat.completion.chunk", "created": created, "model": name,
-                    "choices": [{"index": 0, "delta": {"role": "assistant", "content": "", "tool_calls": [call]}, "finish_reason": null}]}),
+                    "choices": [{"index": 0, "delta": {"role": "assistant", "content": "", "tool_calls": calls}, "finish_reason": null}]}),
                 json!({"id": "chatcmpl-236", "object": "chat.completion.chunk", "created": created, "model": name,
                     "choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}),
             ] {
@@ -883,7 +940,7 @@ fn v1_chat(shared: &Arc<Mutex<State>>, behave: &Behave, body: Option<Value>, res
             resp.end_stream();
             return;
         }
-        ToolsBehave::Call if last_role == "tool" => {
+        ToolsBehave::Call | ToolsBehave::CallTwice if last_role == "tool" => {
             reply = format!(
                 "The tool said: {}",
                 last.get("content")

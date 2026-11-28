@@ -24,6 +24,7 @@ use super::theme::{self, Role};
 use super::App;
 use crate::chats::{self, ChatSummary, SavedChat, SavedTurn};
 use crate::events::ServerState;
+use quickai_runtime::tool_media::{unmark, MediaKind, ToolMedia};
 
 /// Where the height the chat's box took when it was last drawn is kept (egui's data), for the room the page leaves it
 /// and for how high the log under the page may be dragged.
@@ -80,6 +81,9 @@ pub struct ToolCall {
     /// What it gave is no longer sent to the model, to make room in the context (Auto-compact): `RESULT_LEFT_OUT` is
     /// sent in its place. The chat still shows it.
     pub left_out: bool,
+    /// The pictures and sounds it gave (C229), each with a mark where it was in `Done`'s text: they go to the model in a
+    /// message after the tool messages, when it takes them (`MediaPolicy`).
+    pub media: Vec<ToolMedia>,
 }
 
 /// What the model is told of a call whose result was left out to make room.
@@ -110,11 +114,16 @@ impl ToolCall {
         )
     }
 
-    /// What the model is told came of it.
+    /// What came of it, each picture or sound it gave named where it was (`[picture 1]`).
     pub fn answer(&self) -> String {
+        self.told(|i| format!("[{}]", self.media_label(i)))
+    }
+
+    /// What came of it, each picture or sound said as `say` says it.
+    fn told(&self, say: impl Fn(usize) -> String) -> String {
         match &self.state {
-            CallState::Done(text) => text.clone(),
-            CallState::Failed(why) => format!("The tool failed: {why}"),
+            CallState::Done(text) => unmark(text, say),
+            CallState::Failed(why) => format!("The tool failed: {}", unmark(why, say)),
             CallState::Denied => "The person did not allow this tool to run.".to_string(),
             CallState::Asking | CallState::Running => "The tool did not run.".to_string(),
         }
@@ -128,7 +137,147 @@ impl ToolCall {
             self.answer()
         }
     }
+
+    /// What its picture or sound `i` is called: `picture 2`, counted among those of its kind, with the name it has
+    /// (`picture 2, page 1 of invoice.pdf`).
+    pub fn media_label(&self, i: usize) -> String {
+        let Some(media) = self.media.get(i) else {
+            return "a picture".to_string();
+        };
+        let n = self.media[..=i]
+            .iter()
+            .filter(|m| m.kind == media.kind)
+            .count();
+        if media.name.is_empty() {
+            format!("{} {n}", media.word())
+        } else {
+            format!("{} {n}, {}", media.word(), media.name)
+        }
+    }
+
+    /// What the model is told of its picture or sound `i`, in the tool message, by what becomes of it.
+    fn media_note(&self, i: usize, fate: Fate) -> String {
+        let label = self.media_label(i);
+        let sound = self
+            .media
+            .get(i)
+            .is_some_and(|m| m.kind == MediaKind::Sound);
+        match (fate, sound) {
+            (Fate::Sent | Fate::Older, false) => format!("[{label}: shown below]"),
+            (Fate::Sent | Fate::Older, true) => format!("[{label}: below]"),
+            (Fate::NotTaken, false) => {
+                format!("[{label}, not sent: this model does not read pictures]")
+            }
+            (Fate::NotTaken, true) => {
+                format!("[{label}, not sent: this model does not hear sounds]")
+            }
+        }
+    }
 }
+
+/// Which of the pictures and sounds tools gave go to the model (C229): those of the kinds it takes (it reads pictures,
+/// hears sounds), of the newest tool calls that gave any. The older are named and no longer sent, so that a model that
+/// takes a screenshot at each step does not carry every one of them in each request. They are let go `keep` at a time:
+/// the newest `keep` calls go, and up to `keep - 1` more, as an engine reads a conversation again from its first change
+/// (llama.cpp on a processor took 103 s for a request that let go of one of five pictures, against 57 s for one that
+/// let go of none): letting go of one at each step would change the conversation far back at every step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MediaPolicy {
+    pub pictures: bool,
+    pub sounds: bool,
+    pub keep: usize,
+}
+
+impl Default for MediaPolicy {
+    fn default() -> Self {
+        MediaPolicy {
+            pictures: false,
+            sounds: false,
+            keep: quickai_runtime::settings::DEFAULT_TOOL_MEDIA_KEPT,
+        }
+    }
+}
+
+impl MediaPolicy {
+    fn takes(&self, media: &ToolMedia) -> bool {
+        match media.kind {
+            MediaKind::Picture => self.pictures,
+            MediaKind::Sound => self.sounds,
+        }
+    }
+}
+
+/// What becomes of a picture or sound a tool gave, in a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fate {
+    /// It goes in the message after the tool messages.
+    Sent,
+    /// Its call is older than the newest that gave any: it is named there, no longer sent.
+    Older,
+    /// The model does not take its kind: the tool message says so.
+    NotTaken,
+}
+
+/// What becomes of each picture and sound the tools of `turns` gave (by turn, call and piece), as `policy` says. A call
+/// whose result was left out to make room sends nothing of it.
+pub fn media_fates(turns: &[&Turn], policy: &MediaPolicy) -> Vec<Vec<Vec<Fate>>> {
+    let mut fates: Vec<Vec<Vec<Fate>>> = turns
+        .iter()
+        .map(|t| {
+            t.calls
+                .iter()
+                .map(|c| vec![Fate::NotTaken; c.media.len()])
+                .collect()
+        })
+        .collect();
+    let gave = |call: &ToolCall| !call.left_out && call.media.iter().any(|m| policy.takes(m));
+    let total = turns
+        .iter()
+        .flat_map(|t| t.calls.iter())
+        .filter(|c| gave(c))
+        .count();
+    let keep = policy.keep.max(1);
+    // the newest `keep`, and those of the batch not let go yet
+    let sent = if total <= keep {
+        total
+    } else {
+        keep + (total - keep) % keep
+    };
+    let mut calls = 0;
+    for (ti, turn) in turns.iter().enumerate().rev() {
+        for (ci, call) in turn.calls.iter().enumerate().rev() {
+            if !gave(call) {
+                continue;
+            }
+            let fate = if calls < sent {
+                Fate::Sent
+            } else {
+                Fate::Older
+            };
+            calls += 1;
+            for (mi, media) in call.media.iter().enumerate() {
+                if policy.takes(media) {
+                    fates[ti][ci][mi] = fate;
+                }
+            }
+        }
+    }
+    fates
+}
+
+/// How many of the pictures and sounds tools gave a request of `turns` sends.
+pub(super) fn media_sent(turns: &[&Turn], policy: &MediaPolicy) -> usize {
+    media_fates(turns, policy)
+        .iter()
+        .flatten()
+        .flatten()
+        .filter(|f| **f == Fate::Sent)
+        .count()
+}
+
+/// What the model reads before the pictures and sounds the tools gave: they are not the person's.
+pub(super) const MEDIA_LEAD: &str =
+    "These are the pictures and sounds the tool calls above gave. QuickAI sends them; the person did not write this.";
 
 /// A tool call as the stream gave it: its id, the name of the tool, and its arguments as JSON text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,8 +321,8 @@ impl std::fmt::Debug for Preview {
 }
 
 /// The largest picture and text file a message takes; the text is all the files put in the box, with what is typed.
-pub(super) const MOST_PICTURE: u64 = 12 * 1024 * 1024;
-pub(super) const MOST_TEXT: u64 = 256 * 1024;
+pub(super) const MOST_PICTURE: u64 = quickai_runtime::tool_media::MOST_PICTURE_BYTES;
+pub(super) const MOST_TEXT: u64 = quickai_runtime::tool_media::MOST_TEXT_BYTES as u64;
 
 /// The kinds of picture a message takes, by ending.
 pub(super) fn picture_kind(name: &str) -> Option<&'static str> {
@@ -190,41 +339,12 @@ pub(super) fn picture_kind(name: &str) -> Option<&'static str> {
 
 /// Bytes as base64 (RFC 4648, with padding).
 pub fn base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = (u32::from(chunk[0]) << 16)
-            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*chunk.get(2).unwrap_or(&0));
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
+    quickai_runtime::tool_media::base64(bytes)
 }
 
 /// Base64 (RFC 4648) as the bytes it stands for; `None` when it is not base64.
-#[cfg(test)]
 pub(super) fn base64_decoded(text: &str) -> Option<Vec<u8>> {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let digits: Vec<u32> = text
-        .trim_end_matches('=')
-        .bytes()
-        .map(|b| ALPHABET.iter().position(|a| *a == b).map(|d| d as u32))
-        .collect::<Option<_>>()?;
-    let mut out = Vec::with_capacity(digits.len() * 3 / 4);
-    for chunk in digits.chunks(4) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (i, d)| n | d << (18 - 6 * i));
-        out.extend_from_slice(&n.to_be_bytes()[1..chunk.len()]);
-    }
-    Some(out)
+    quickai_runtime::tool_media::base64_decoded(text)
 }
 
 /// How a reply came: the pieces of it the engine sent (about a token each), the time to the first, and the whole.
@@ -302,6 +422,8 @@ pub struct Options {
     /// Whether the model is told to think (`None`: as it runs), and how its engine is told.
     pub thinking: Option<bool>,
     pub dialect: Dialect,
+    /// Which of the pictures and sounds tools gave go to the model (C229).
+    pub tool_media: MediaPolicy,
 }
 
 /// The conversation of the tab, and the reply that is coming.
@@ -593,8 +715,12 @@ pub fn spawn_reply_with_tools(
 ) -> (Receiver<ChatEvent>, Arc<AtomicBool>) {
     spawn_request(wake, move |stop, send| {
         let body = request_body_with(&model, &options, &turns, tools.as_ref());
+        // a request with pictures or sounds a tool gave that the engine refuses is said as it was refused (C229): asked
+        // again without the tools, it would carry them all the same, and the chat would say the tools were the trouble
+        let read: Vec<&Turn> = turns.iter().collect();
+        let media = media_sent(&read, &options.tool_media) > 0;
         let mut outcome = stream_reply_retried(port, &body, stop, send);
-        if tools.is_some() {
+        if tools.is_some() && !media {
             if let Err(failure) = &outcome {
                 if failure.refused && failure.too_long.is_none() {
                     send(ChatEvent::Notice(format!(
@@ -605,6 +731,19 @@ pub fn spawn_reply_with_tools(
                     outcome = stream_reply_retried(port, &body, stop, send);
                 }
             }
+        }
+        if media {
+            outcome = outcome.map_err(|failure| match failure.too_long {
+                Some(_) => failure,
+                None => Failure {
+                    why: format!(
+                        "{} (The request carried pictures or sounds a tool gave, which this model or its engine may \
+                         not take.)",
+                        failure.why.trim_end_matches('.')
+                    ),
+                    ..failure
+                },
+            });
         }
         outcome
     })
@@ -706,9 +845,11 @@ pub fn request_body_with(
 ) -> serde_json::Value {
     let system = system_text(options.instructions.as_deref(), options.summary.as_deref())
         .map(|text| serde_json::json!({"role": "system", "content": text}));
+    let read: Vec<&Turn> = turns.iter().collect();
+    let fates = media_fates(&read, &options.tool_media);
     let messages: Vec<serde_json::Value> = system
         .into_iter()
-        .chain(turns.iter().flat_map(|t| {
+        .chain(turns.iter().zip(&fates).flat_map(|(t, fates)| {
             let role = if t.from_person { "user" } else { "assistant" };
             if !t.from_person && !t.calls.is_empty() {
                 // the reply as it asked for the tools, then what came of each, in the order asked
@@ -728,9 +869,20 @@ pub fn request_body_with(
                     })
                     .collect();
                 let mut said = vec![serde_json::json!({"role": "assistant", "content": t.text, "tool_calls": asked})];
-                said.extend(t.calls.iter().map(|c| {
-                    serde_json::json!({"role": "tool", "tool_call_id": c.id, "content": c.sent_answer()})
+                said.extend(t.calls.iter().zip(fates).map(|(c, fates)| {
+                    let content = if c.left_out {
+                        RESULT_LEFT_OUT.to_string()
+                    } else {
+                        c.told(|i| c.media_note(i, fates.get(i).copied().unwrap_or(Fate::NotTaken)))
+                    };
+                    serde_json::json!({"role": "tool", "tool_call_id": c.id, "content": content})
                 }));
+                // the pictures and sounds the calls gave, after all the tool messages that answer the reply (they stay
+                // together, after its calls): in a message of their own that the model reads them in, as chat
+                // templates may draw nothing but text in a tool message (C229)
+                if let Some(shown) = media_message(&t.calls, fates) {
+                    said.push(shown);
+                }
                 return said;
             }
             if t.pictures.is_empty() {
@@ -765,6 +917,46 @@ pub fn request_body_with(
     }
     thinking_words(&mut body, options.dialect, options.thinking);
     body
+}
+
+/// The message after the tool messages of a reply that carries the pictures and sounds its calls gave (C229): for each,
+/// the words that say which tool and which call gave it, then it, as a message of the person's carries a picture (a
+/// sound as the API's `input_audio`); one whose call is older than the newest that gave any is named, and not sent.
+/// `None` when the calls gave none the model takes.
+fn media_message(calls: &[ToolCall], fates: &[Vec<Fate>]) -> Option<serde_json::Value> {
+    let mut parts = vec![serde_json::json!({"type": "text", "text": MEDIA_LEAD})];
+    for (call, fates) in calls.iter().zip(fates) {
+        for (i, media) in call.media.iter().enumerate() {
+            let fate = fates.get(i).copied().unwrap_or(Fate::NotTaken);
+            if fate == Fate::NotTaken {
+                continue;
+            }
+            let label = call.media_label(i);
+            let mut capital = label.chars();
+            let label = capital
+                .next()
+                .map(|c| c.to_uppercase().collect::<String>() + capital.as_str())
+                .unwrap_or_default();
+            parts.push(serde_json::json!({
+                "type": "text",
+                "text": format!("{label}, from {} (call {}):", call.name, call.id),
+            }));
+            parts.push(match (fate, media.kind) {
+                (Fate::Sent, MediaKind::Picture) => {
+                    serde_json::json!({"type": "image_url", "image_url": {"url": media.data_url()}})
+                }
+                (Fate::Sent, MediaKind::Sound) => serde_json::json!({
+                    "type": "input_audio",
+                    "input_audio": {"data": media.base64, "format": media.sound_format().unwrap_or("wav")},
+                }),
+                _ => serde_json::json!({
+                    "type": "text",
+                    "text": format!("[an earlier {} from {}, no longer sent]", media.word(), call.name),
+                }),
+            });
+        }
+    }
+    (parts.len() > 1).then(|| serde_json::json!({"role": "user", "content": parts}))
 }
 
 /// What the model reads before the conversation: the person's instructions, then the summary it reads in place of the
@@ -2029,6 +2221,8 @@ impl App {
         }
         self.chat.asked_chars = super::compact::request_chars(&options, &turns);
         self.chat.asked_tokens = None;
+        // what the tools being answered gave that this model does not take is said under the chat (C229)
+        let untaken = self.untaken_media_notice();
         let ctx = ctx.clone();
         let (rx, cancel) = spawn_reply_with_tools(port, model, options, turns, tools, move || {
             ctx.request_repaint()
@@ -2046,7 +2240,7 @@ impl App {
         self.chat.thinking = None;
         self.chat.finish = None;
         // what was said under the last reply (cut off, tools not taken) is about that reply
-        self.chat.notice = None;
+        self.chat.notice = untaken;
     }
 
     /// How much more the next message takes: pictures, and text in the box.
@@ -2196,7 +2390,7 @@ impl App {
     }
 
     /// Whether the model that runs says it sees pictures: its engine lists `vision`, or its file came with a projector.
-    fn model_sees_pictures(&self) -> bool {
+    pub(super) fn model_sees_pictures(&self) -> bool {
         let Some(name) = self.session.model_name() else {
             return false;
         };
@@ -2316,6 +2510,7 @@ impl App {
                                 open: false,
                                 ticket: None,
                                 left_out: false,
+                                media: Vec::new(),
                             }
                         })
                         .collect();
@@ -2877,6 +3072,19 @@ impl App {
             area.show(ui, |ui| {
                 ui.add_space(4.0);
                 let width = ui.available_width();
+                // what becomes of the pictures and sounds tools gave, as the next request sends them (C229): the turns
+                // a summary stands for send none of them
+                let media_policy = self.tool_media_policy();
+                let media_fates: Vec<Vec<Vec<Fate>>> = {
+                    let from = self.chat.summarized_upto();
+                    let read: Vec<&Turn> = self.chat.turns[from..].iter().collect();
+                    let mut fates: Vec<Vec<Vec<Fate>>> = self.chat.turns[..from]
+                        .iter()
+                        .map(|t| t.calls.iter().map(|c| vec![Fate::Older; c.media.len()]).collect())
+                        .collect();
+                    fates.extend(media_fates(&read, &media_policy));
+                    fates
+                };
                 for (i, turn) in self.chat.turns.iter().enumerate() {
                     // where the model's view begins: the summary stands for the turns above (C223)
                     if Some(i) == summary_at {
@@ -3025,12 +3233,21 @@ impl App {
                         }
                         // the tools it asked for (C204), each with what came of it
                         for (c, call) in turn.calls.iter().enumerate() {
+                            let fates = media_fates
+                                .get(i)
+                                .and_then(|t| t.get(c))
+                                .map_or(&[][..], Vec::as_slice);
                             ui.add_space(4.0);
                             ui.horizontal(|ui| {
                                 ui.add_space(8.0);
-                                if let Some(action) =
-                                    super::tools::tool_card(ui, call, &asker, width * 0.78)
-                                {
+                                if let Some(action) = super::tools::tool_card(
+                                    ui,
+                                    call,
+                                    &asker,
+                                    width * 0.78,
+                                    fates,
+                                    media_policy.keep,
+                                ) {
                                     card = Some((i, c, action));
                                 }
                             });
@@ -4042,6 +4259,7 @@ mod tests {
             open: false,
             ticket: None,
             left_out: false,
+            media: Vec::new(),
         };
         let mut reply = Turn::said(false, "");
         reply.calls = vec![
@@ -4087,6 +4305,7 @@ mod tests {
             open: false,
             ticket: None,
             left_out: false,
+            media: Vec::new(),
         };
         let mut reply = Turn::said(false, "");
         reply.calls = vec![
@@ -4351,6 +4570,7 @@ mod tests {
             open: false,
             ticket: None,
             left_out: false,
+            media: Vec::new(),
         };
         assert!(!call.settled());
         call.state = CallState::Running;
@@ -4420,5 +4640,278 @@ mod tests {
             reply_words(sent.len() as u64, &sha256_hex(sent.as_bytes()))
         );
         gateway.stop();
+    }
+
+    // ---- C229: what tools give besides words goes to a model that takes it ---------------------------------------
+
+    /// A reply that asked for tools, each call giving the pictures and sounds `media` lists (text, then each marked).
+    fn reply_with(calls: Vec<(&str, Vec<ToolMedia>)>) -> Turn {
+        let mut turn = Turn::said(false, "");
+        for (i, (text, media)) in calls.into_iter().enumerate() {
+            let marks: String = (0..media.len())
+                .map(quickai_runtime::tool_media::mark)
+                .collect::<Vec<_>>()
+                .join("\n");
+            turn.calls.push(ToolCall {
+                id: format!("call_{i}"),
+                name: "workman-app_screenshot".into(),
+                server: "workman-app".into(),
+                tool: "screenshot".into(),
+                arguments: "{}".into(),
+                state: CallState::Done(if marks.is_empty() {
+                    text.to_string()
+                } else {
+                    format!("{marks}\n{text}")
+                }),
+                open: false,
+                ticket: None,
+                left_out: false,
+                media,
+            });
+        }
+        turn
+    }
+
+    fn picture(data: &str) -> ToolMedia {
+        ToolMedia {
+            kind: MediaKind::Picture,
+            mime: "image/jpeg".into(),
+            base64: data.into(),
+            name: String::new(),
+            made: false,
+        }
+    }
+
+    fn reads(keep: usize) -> Options {
+        Options {
+            tool_media: MediaPolicy {
+                pictures: true,
+                sounds: false,
+                keep,
+            },
+            ..Options::default()
+        }
+    }
+
+    fn roles(body: &serde_json::Value) -> Vec<String> {
+        body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["role"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// The `image_url` parts of a message's content, as the data URLs they carry.
+    fn pictures_in(message: &serde_json::Value) -> Vec<String> {
+        message["content"]
+            .as_array()
+            .map(|parts| {
+                parts
+                    .iter()
+                    .filter_map(|p| {
+                        p.pointer("/image_url/url")
+                            .and_then(serde_json::Value::as_str)
+                    })
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// I62 (C229): two calls of one reply that each gave a picture: their two tool messages stay together after the
+    /// reply's calls, each saying its picture is shown below, and one message after them carries both pictures, each
+    /// under the words that say which tool and which call gave it.
+    #[test]
+    fn p3_i62_two_calls_of_one_reply_send_their_pictures_in_one_message_after_both_tool_messages() {
+        let turns = vec![
+            Turn::said(true, "look twice"),
+            reply_with(vec![
+                ("Screenshot one.", vec![picture("QUFB")]),
+                ("Screenshot two.", vec![picture("QkJC")]),
+            ]),
+        ];
+        let body = request_body_with("m", &reads(2), &turns, None);
+        assert_eq!(roles(&body), ["user", "assistant", "tool", "tool", "user"]);
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages[2]["tool_call_id"], "call_0");
+        assert_eq!(
+            messages[2]["content"],
+            "[picture 1: shown below]\nScreenshot one."
+        );
+        assert_eq!(messages[3]["tool_call_id"], "call_1");
+        let shown = &messages[4];
+        assert_eq!(
+            shown["content"],
+            serde_json::json!([
+                {"type": "text", "text": MEDIA_LEAD},
+                {"type": "text", "text": "Picture 1, from workman-app_screenshot (call call_0):"},
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,QUFB"}},
+                {"type": "text", "text": "Picture 1, from workman-app_screenshot (call call_1):"},
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,QkJC"}},
+            ])
+        );
+    }
+
+    /// I63 (C229): a model that does not read pictures is sent none: the tool message says the picture was not sent,
+    /// and why, and no message carries it.
+    #[test]
+    fn p3_i63_a_model_that_does_not_read_pictures_is_told_why_and_sent_none() {
+        let turns = vec![
+            Turn::said(true, "look"),
+            reply_with(vec![("Screenshot.", vec![picture("QUFB")])]),
+        ];
+        let body = request_body_with("m", &Options::default(), &turns, None);
+        assert_eq!(roles(&body), ["user", "assistant", "tool"]);
+        assert_eq!(
+            body["messages"][2]["content"],
+            "[picture 1, not sent: this model does not read pictures]\nScreenshot."
+        );
+        assert!(
+            !body.to_string().contains("QUFB"),
+            "the picture is in no message"
+        );
+    }
+
+    /// I65 (C229): after five calls that each gave a picture, with the pictures of the newest two calls sent and older ones
+    /// let go two at a time: the newest three go (the third is let go with the next), the two before them are named in
+    /// their place and no longer sent (their messages stay, so that the order of the conversation holds), and the picture
+    /// the person sent with their message is still there. After a sixth, the newest two go.
+    #[test]
+    fn p3_i65_only_the_newest_pictures_tools_gave_are_sent_and_the_persons_stay() {
+        let mut asked = Turn::said(true, "watch the screen");
+        asked.pictures.push(Picture {
+            name: "mine.png".into(),
+            mime: "image/png".into(),
+            base64: "TUlORQ==".into(),
+            preview: Preview::default(),
+        });
+        let mut turns = vec![asked];
+        for i in 0..5 {
+            turns.push(reply_with(vec![(
+                "Screenshot.",
+                vec![picture(&format!("U0hPVC{i}="))],
+            )]));
+        }
+        let body = request_body_with("m", &reads(2), &turns, None);
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(
+            pictures_in(&messages[0]),
+            ["data:image/png;base64,TUlORQ=="],
+            "the person's picture stays"
+        );
+        let shown: Vec<&serde_json::Value> = messages
+            .iter()
+            .skip(1)
+            .filter(|m| m["role"] == "user")
+            .collect();
+        assert_eq!(
+            shown.len(),
+            5,
+            "a message after each call's tool message stays"
+        );
+        let sent: Vec<String> = shown.iter().flat_map(|m| pictures_in(m)).collect();
+        assert_eq!(
+            sent,
+            [
+                "data:image/jpeg;base64,U0hPVC2=",
+                "data:image/jpeg;base64,U0hPVC3=",
+                "data:image/jpeg;base64,U0hPVC4="
+            ]
+        );
+        for older in &shown[..2] {
+            assert_eq!(
+                older["content"][2],
+                serde_json::json!({"type": "text", "text": "[an earlier picture from workman-app_screenshot, no longer sent]"})
+            );
+        }
+        // the tool messages do not change as their pictures age, so that the engine reads them again from no earlier
+        assert!(messages
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .all(|m| m["content"] == "[picture 1: shown below]\nScreenshot."));
+        let sent_after = |n: usize, keep: usize| {
+            let read: Vec<&Turn> = turns.iter().take(n + 1).collect();
+            media_sent(&read, &reads(keep).tool_media)
+        };
+        // the calls whose pictures go, after 1 to 5 calls: two, then three, then two again as two are let go together
+        assert_eq!(
+            (1..=5).map(|n| sent_after(n, 2)).collect::<Vec<_>>(),
+            [1, 2, 3, 2, 3]
+        );
+        assert_eq!(
+            (1..=5).map(|n| sent_after(n, 1)).collect::<Vec<_>>(),
+            [1, 1, 1, 1, 1]
+        );
+        turns.push(reply_with(vec![("Screenshot.", vec![picture("U0hPVC5=")])]));
+        let body = request_body_with("m", &reads(2), &turns, None);
+        assert_eq!(
+            body.to_string().matches("\"type\":\"image_url\"").count(),
+            3,
+            "two of the tools' and the person's"
+        );
+    }
+
+    /// I69 (C229): a sound a tool gave goes to a model that hears, as the API's `input_audio` with its format; a model
+    /// that does not hear is told it was not sent.
+    #[test]
+    fn p3_i69_a_sound_a_tool_gave_goes_to_a_model_that_hears() {
+        let sound = ToolMedia {
+            kind: MediaKind::Sound,
+            mime: "audio/mpeg".into(),
+            base64: "SUQz".into(),
+            name: "greeting.mp3".into(),
+            made: false,
+        };
+        let turns = vec![
+            Turn::said(true, "listen"),
+            reply_with(vec![("Recorded.", vec![sound])]),
+        ];
+        let hears = Options {
+            tool_media: MediaPolicy {
+                pictures: false,
+                sounds: true,
+                keep: 2,
+            },
+            ..Options::default()
+        };
+        let body = request_body_with("m", &hears, &turns, None);
+        assert_eq!(roles(&body), ["user", "assistant", "tool", "user"]);
+        assert_eq!(
+            body["messages"][2]["content"],
+            "[sound 1, greeting.mp3: below]\nRecorded."
+        );
+        assert_eq!(
+            body["messages"][3]["content"][2],
+            serde_json::json!({"type": "input_audio", "input_audio": {"data": "SUQz", "format": "mp3"}})
+        );
+        let deaf = request_body_with("m", &reads(2), &turns, None);
+        assert_eq!(roles(&deaf), ["user", "assistant", "tool"]);
+        assert_eq!(
+            deaf["messages"][2]["content"],
+            "[sound 1, greeting.mp3, not sent: this model does not hear sounds]\nRecorded."
+        );
+    }
+
+    /// I73 (C229): the request for a summary of the earlier messages (Auto-compact) names the pictures tools gave and sends
+    /// none: no picture's data is in it, as a picture or as text.
+    #[test]
+    fn p3_i73_a_summary_is_asked_for_with_the_pictures_tools_gave_named_and_not_sent() {
+        let turns = vec![
+            Turn::said(true, "look"),
+            reply_with(vec![("Screenshot.", vec![picture("U0VDUkVUREFUQQ==")])]),
+            Turn::said(false, "I see a dialog."),
+        ];
+        let body = super::super::compact::summary_request(
+            "m",
+            &reads(2),
+            (false, false),
+            &turns,
+            Some(8192),
+        );
+        let text = body.to_string();
+        assert!(!text.contains("U0VDUkVUREFUQQ"), "{text}");
+        assert!(!text.contains("image_url"), "{text}");
+        assert!(text.contains("[picture 1]\\nScreenshot."), "{text}");
     }
 }

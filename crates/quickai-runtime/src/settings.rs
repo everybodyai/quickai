@@ -87,6 +87,11 @@ pub const DEFAULT_TOOL_ROUNDS: u32 = 20;
 pub const TOOL_FAILURES_KEY: &str = "app.tool_failures";
 /// The failed replies in a row the chat goes on after, unless the person chose otherwise.
 pub const DEFAULT_TOOL_FAILURES: u32 = 3;
+/// How many of the newest tool calls that gave pictures or sounds have them sent to the model with each request (C229);
+/// the older are named and no longer sent. Absent is `DEFAULT_TOOL_MEDIA_KEPT`.
+pub const TOOL_MEDIA_KEPT_KEY: &str = "app.tool_media_kept";
+/// The tool calls whose pictures and sounds are sent, unless the person chose otherwise.
+pub const DEFAULT_TOOL_MEDIA_KEPT: usize = 2;
 /// The capabilities of the chat (How it runs, Capabilities): Auto-compact summarizes the earlier messages when the
 /// conversation nears the end of the context (`true`; absent, off); Thinking is `true` or `false` once the person chose
 /// (absent, as the model runs); Show thinking shows what a model thought, folded above its answer (`true`; absent, off).
@@ -542,6 +547,21 @@ impl Settings {
         let value =
             (failures != DEFAULT_TOOL_FAILURES).then(|| serde_json::Value::from(failures.max(1)));
         self.set_app_value(TOOL_FAILURES_KEY, value);
+    }
+
+    /// How many of the newest tool calls that gave pictures or sounds have them sent to the model (C229).
+    pub fn tool_media_kept(&self) -> usize {
+        self.app_value(TOOL_MEDIA_KEPT_KEY)
+            .and_then(serde_json::Value::as_u64)
+            .map_or(DEFAULT_TOOL_MEDIA_KEPT, |n| {
+                usize::try_from(n).unwrap_or(usize::MAX).max(1)
+            })
+    }
+
+    /// Keeps it (at least 1); the default takes the key away.
+    pub fn set_tool_media_kept(&mut self, kept: usize) {
+        let value = (kept != DEFAULT_TOOL_MEDIA_KEPT).then(|| serde_json::Value::from(kept.max(1)));
+        self.set_app_value(TOOL_MEDIA_KEPT_KEY, value);
     }
 
     /// Whether the chat summarizes its earlier messages when the conversation nears the end of the context.

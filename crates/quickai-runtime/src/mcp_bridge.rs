@@ -23,6 +23,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long `check` waits for a server, all told. Nothing is waiting for it but a line of the log.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The largest answer read whole (C229): the most pictures one tool call passes on, each as large as it may be, in
+/// base64, with room to spare. ureq reads 10 MB of a body as text unless it is told more, and a tool that gives one
+/// picture of 12 MB answers with 16 MB.
+const MOST_ANSWER: u64 = 192 * 1024 * 1024;
+
 /// What the bridge remembers between requests.
 #[derive(Default)]
 pub(crate) struct Session {
@@ -237,7 +242,11 @@ pub(crate) fn exchange(
     if kind.starts_with("text/event-stream") {
         return Ok(events(answer.into_reader(), id));
     }
-    let text = answer.read_to_string().map_err(|e| e.to_string())?;
+    let text = answer
+        .with_config()
+        .limit(MOST_ANSWER)
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -391,5 +400,34 @@ mod tests {
         let closed = format!("http://{}/mcp", listener.local_addr().unwrap());
         drop(listener);
         assert!(check(&closed, &none).is_err());
+    }
+
+    /// I72 (C229): the answer of a server at an address is read whole when it is larger than 10 MB, as a tool that gives
+    /// a picture of 12 MB answers (16 MB in base64): ureq reads 10 MB of a body as text, unless told more.
+    #[test]
+    fn p3_i72_an_answer_of_a_server_at_an_address_larger_than_10_mb_is_read_whole() {
+        let data = "A".repeat(16 * 1024 * 1024);
+        let answer = format!(
+            r#"{{"jsonrpc":"2.0","id":3,"result":{{"content":[{{"type":"image","mimeType":"image/png","data":"{data}"}}]}}}}"#
+        );
+        let url = serve("/mcp", vec![http("200 OK", &answer)]);
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let got = answer_to(
+            &agent,
+            &url,
+            &BTreeMap::new(),
+            &mut Session::default(),
+            &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "screenshot" } }),
+        )
+        .unwrap_or_else(|why| panic!("the answer of {} bytes was not read: {why}", answer.len()));
+        assert_eq!(
+            got.pointer("/result/content/0/data")
+                .and_then(Json::as_str)
+                .map(str::len),
+            Some(data.len())
+        );
     }
 }

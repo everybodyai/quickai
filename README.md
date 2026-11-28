@@ -184,7 +184,9 @@ are read in (English unless you choose another), and **Voice** offers the voices
 model read files, fetch web pages and more. Add a server by its command or address, or paste the JSON from its
 documentation. QuickAI runs these servers on your computer and offers their tools in its chat (the wrench in the chat
 box), with llama.cpp or Ollama, including for a model running on another computer. A prompt asks for your approval
-before each call (**Allow once**, **Always allow**, **Deny**). llama.cpp's own chat page offers them as well.
+before each call (**Allow once**, **Always allow**, **Deny**). A picture a tool returns, such as a screenshot, goes to a
+model that reads pictures, and a sound to one that hears; a PDF file is read as its text, with its first pages as
+pictures; a file a tool links to is read from its server. llama.cpp's own chat page offers the tools as well.
 [docs/mcp-servers.md](docs/mcp-servers.md) includes a worked example, servers to try, and troubleshooting steps for a
 server that does not start.
 

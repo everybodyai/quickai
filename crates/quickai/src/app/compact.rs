@@ -125,6 +125,10 @@ pub(super) struct RunFacts {
     /// Its model thinks before it answers, and can be told not to.
     pub thinks: bool,
     pub thinking_switch: bool,
+    /// Its model reads pictures and hears sounds, as the engine said (C229): llama.cpp's `modalities`, Ollama's
+    /// `capabilities`; `None` when it did not say.
+    pub vision: Option<bool>,
+    pub audio: Option<bool>,
     /// It was asked a second time (Ollama says the context of a model only once it is loaded).
     pub asked_again: bool,
 }
@@ -291,6 +295,11 @@ fn for_summary<'a>(turns: impl IntoIterator<Item = &'a Turn>) -> Vec<Turn> {
                 t.pictures.clear();
             }
             for c in &mut t.calls {
+                // a picture or sound a tool gave is named where it was, never sent, and never written out (C229)
+                if matches!(c.state, chat::CallState::Done(_)) {
+                    c.state = chat::CallState::Done(c.answer());
+                }
+                c.media.clear();
                 if let chat::CallState::Done(said) | chat::CallState::Failed(said) = &mut c.state {
                     *said = shortened(said, LONGEST_TOOL_RESULT);
                 }
@@ -404,6 +413,9 @@ pub(super) fn probe(port: u16, model: &str) -> RunFacts {
             .and_then(Value::as_str)
             .unwrap_or_default();
         (facts.thinks, facts.thinking_switch) = quickai_core::gguf::template_thinking(template);
+        // what the model takes besides text (a projector that sees, or hears)
+        facts.vision = props.pointer("/modalities/vision").and_then(Value::as_bool);
+        facts.audio = props.pointer("/modalities/audio").and_then(Value::as_bool);
         return facts;
     }
     if let Some(ps) =
@@ -430,12 +442,17 @@ pub(super) fn probe(port: u16, model: &str) -> RunFacts {
                 .header("Content-Type", "application/json")
                 .send(json!({ "model": model }).to_string()),
         );
-        facts.thinks = shown
+        let capabilities = shown
             .as_ref()
             .and_then(|s| s.get("capabilities"))
-            .and_then(Value::as_array)
-            .is_some_and(|c| c.iter().any(|v| v == "thinking"));
+            .and_then(Value::as_array);
+        let can = |what: &str| capabilities.is_some_and(|c| c.iter().any(|v| v == what));
+        facts.thinks = can("thinking");
         facts.thinking_switch = facts.thinks;
+        if capabilities.is_some() {
+            facts.vision = Some(can("vision"));
+            facts.audio = Some(can("audio"));
+        }
     }
     facts
 }
@@ -509,8 +526,32 @@ impl App {
         Options {
             thinking: self.stored.thinking().filter(|_| switch),
             dialect: self.chat_dialect(),
+            tool_media: self.tool_media_policy(),
             ..self.chat.options()
         }
+    }
+
+    /// Which of the pictures and sounds tools gave go to the model the chat talks to (C229): of the kinds it takes, of
+    /// the newest tool calls, as many as the settings say.
+    pub(super) fn tool_media_policy(&self) -> chat::MediaPolicy {
+        chat::MediaPolicy {
+            pictures: self.chat_reads_pictures(),
+            sounds: self.chat_hears(),
+            keep: self.stored.tool_media_kept(),
+        }
+    }
+
+    /// Whether the model the chat talks to reads pictures (C229): as its run said (llama.cpp's projector, Ollama's
+    /// `vision`), else as the model's file or the engine's list of models says.
+    pub(super) fn chat_reads_pictures(&self) -> bool {
+        self.run_facts_now()
+            .and_then(|f| f.vision)
+            .unwrap_or_else(|| self.model_sees_pictures())
+    }
+
+    /// Whether the model the chat talks to hears sounds (C229): only when its run said so.
+    pub(super) fn chat_hears(&self) -> bool {
+        self.run_facts_now().and_then(|f| f.audio).unwrap_or(false)
     }
 
     /// What the request for the next reply is reckoned to take of the context: at what the engine counted a character
@@ -528,7 +569,9 @@ impl App {
             .chat
             .used
             .map_or_else(|| guess_per_char(&turns[from..]), |u| u.per_char);
-        reckon(chars, pictures(read()), per_char)
+        let read_turns: Vec<&Turn> = read().collect();
+        let sent = pictures(read()) + chat::media_sent(&read_turns, &options.tool_media);
+        reckon(chars, sent, per_char)
     }
 
     /// Whether the next request would take more of the context than the share from which Auto-compact makes room.
@@ -975,6 +1018,7 @@ mod tests {
             open: false,
             ticket: None,
             left_out: false,
+            media: Vec::new(),
         });
         let options = Options {
             instructions: Some("Answer briefly.".into()),
@@ -1096,5 +1140,50 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         drop(listener);
         assert_eq!(probe(port, "m").dialect, Dialect::Other);
+    }
+
+    /// I74 (C229): the run says whether its model reads pictures and hears sounds: llama.cpp in `modalities` (its
+    /// projector), Ollama in the model's `capabilities`; a server that says neither leaves it unknown.
+    #[test]
+    fn p3_i74_a_run_says_whether_its_model_reads_pictures_and_hears_sounds() {
+        use crate::testkit::fake_ollama::FakeOllama;
+        use crate::testkit::mini_http::MiniServer;
+        let llama = MiniServer::start(None, |req, resp| match req.path.as_str() {
+            "/props" => resp.json(
+                200,
+                &json!({"default_generation_settings": {"n_ctx": 8192}, "chat_template": "",
+                    "modalities": {"vision": true, "audio": false}}),
+                "application/json",
+            ),
+            _ => resp.json(404, &json!({}), "application/json"),
+        })
+        .unwrap();
+        let facts = probe(llama.port(), "m");
+        assert_eq!(facts.dialect, Dialect::LlamaCpp);
+        assert_eq!((facts.vision, facts.audio), (Some(true), Some(false)));
+
+        let ollama = FakeOllama::start();
+        ollama.add_model("qwen3:4b", 2_500_000_000);
+        ollama.add_model("omni:3b", 2_500_000_000);
+        ollama.set_capabilities("omni:3b", &["completion", "vision", "audio"]);
+        let _ = ureq::post(format!(
+            "http://127.0.0.1:{}/v1/chat/completions",
+            ollama.port()
+        ))
+        .send(
+            json!({"model": "omni:3b", "messages": [{"role": "user", "content": "Hi"}]})
+                .to_string(),
+        );
+        let omni = probe(ollama.port(), "omni:3b");
+        assert_eq!((omni.vision, omni.audio), (Some(true), Some(true)));
+        let plain = probe(ollama.port(), "qwen3:4b");
+        assert_eq!((plain.vision, plain.audio), (Some(false), Some(false)));
+        // a server of the API that says neither
+        let other = MiniServer::start(None, |_, resp| {
+            resp.json(404, &json!({}), "application/json")
+        })
+        .unwrap();
+        let facts = probe(other.port(), "m");
+        assert_eq!((facts.vision, facts.audio), (None, None));
     }
 }

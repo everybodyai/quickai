@@ -49,5 +49,7 @@ pub mod settings;
 pub mod sources;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
+// what a tool gives besides its words, made into what a model reads (C229)
+pub mod tool_media;
 // talking to QuickAI: the microphone, what hears it, reading aloud (C216)
 pub mod voice;

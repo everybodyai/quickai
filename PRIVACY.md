@@ -409,6 +409,14 @@ chat. It connects only when you press a button, or press Enter in an input box, 
   - A tool runs only when you allow it, or automatically if you set it to **Always**. The content of the model's tool
     call is sent to that server, which sees your IP address and handles what it receives under its own terms. The
     tool's result is returned to the model; if the model runs on another computer of yours, the result is sent there.
+  - What a tool returns besides text also goes to the model, wherever it runs, including another computer of yours:
+    a picture (such as a screenshot of your screen) to a model that reads pictures, and a sound to a model that hears,
+    as the tool made them. A PDF file a tool returns is read on your computer, and its text and its first pages (as
+    pictures QuickAI draws) go to the model. A file a tool links to is read from the server that returned the link, which
+    may read it from wherever it is (your disk, or the internet), and what it contains goes to the model the same way. A
+    picture or sound may show more than you expect, such as other windows on a screen. When a model does not read
+    pictures or hear sounds, they are not sent, and the chat says so. They are shown on the tool's card, listed in
+    **Live traffic** when it is on, and not stored: a chat you keep holds the words of the conversation only.
   - The server list, including its keys, and your permission settings for each tool are stored on your computer (in
     QuickAI's settings and in `~/.quickai/llamacpp/mcp-servers.json`, both readable only by you), and are never
     included in a configuration you share.

@@ -702,6 +702,38 @@ mod tests {
         );
     }
 
+    /// D17 (C229): a request that answers tool calls whose pictures and sounds follow the tool messages, in a message of
+    /// their own (the chat's shape), is shown with its words and those pictures and sounds listed as a picture a person
+    /// sent is listed.
+    #[test]
+    fn p3_d17_the_pictures_and_sounds_tools_gave_are_listed_as_attachments_are() {
+        let chat = r#"{"messages":[
+            {"role":"user","content":"look at the screen"},
+            {"role":"assistant","content":"","tool_calls":[{"id":"call_0","type":"function","function":{"name":"workman-app_screenshot","arguments":"{}"}}]},
+            {"role":"tool","tool_call_id":"call_0","content":"[picture 1: shown below]\nScreenshot, 1456x819 pixels."},
+            {"role":"user","content":[
+                {"type":"text","text":"These are the pictures and sounds the tool calls above gave."},
+                {"type":"text","text":"Picture 1, from workman-app_screenshot (call call_0):"},
+                {"type":"image_url","image_url":{"url":"data:image/jpeg;base64,aGVsbG8gd29ybGQ="}},
+                {"type":"input_audio","input_audio":{"data":"UklGRg==","format":"wav"}}
+            ]}
+        ]}"#;
+        assert_eq!(
+            summary_of("/v1/chat/completions", chat),
+            Some((
+                Some(
+                    "These are the pictures and sounds the tool calls above gave. Picture 1, from \
+                     workman-app_screenshot (call call_0):"
+                        .to_string()
+                ),
+                vec![
+                    "🖼 image (image/jpeg, ~12 B)".to_string(),
+                    "🔊 audio".to_string()
+                ]
+            ))
+        );
+    }
+
     #[test]
     fn a_file_without_a_name_and_an_image_without_a_data_url_are_still_labelled() {
         let part = |kind, mime: Option<&str>, name: Option<&str>, bytes: Option<u64>| {

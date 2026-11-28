@@ -33,17 +33,15 @@ pub struct Tool {
     pub schema: Json,
 }
 
-/// What a tool gave back: its text, and whether it says it failed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ToolOutput {
-    pub text: String,
-    pub is_error: bool,
-}
+pub use crate::tool_media::ToolOutput;
+use crate::tool_media::{name_of, Gathered, MOST_LINKS};
 
 /// A server QuickAI talks to.
 pub struct Client {
     transport: Transport,
     next_id: u64,
+    /// The server said it offers resources: a file one of its tools links to can be read (`resources/read`).
+    reads: bool,
 }
 
 enum Transport {
@@ -81,6 +79,7 @@ impl Client {
         let mut client = Client {
             transport,
             next_id: 1,
+            reads: false,
         };
         let hello = client.request(
             "initialize",
@@ -91,6 +90,9 @@ impl Client {
             }),
             START_TIMEOUT,
         )?;
+        client.reads = hello
+            .pointer("/capabilities/resources")
+            .is_some_and(Json::is_object);
         if let Transport::Http { session, .. } = &mut client.transport {
             session.protocol = hello
                 .get("protocolVersion")
@@ -126,7 +128,8 @@ impl Client {
         Ok(tools)
     }
 
-    /// Calls the tool `name` with `arguments` (a JSON object): what it gave back, as text.
+    /// Calls the tool `name` with `arguments` (a JSON object): what it gave back, its text and its pictures and sounds;
+    /// a file it links to is read from this server (C229), when the server offers its files to be read.
     pub fn call(&mut self, name: &str, arguments: &Json) -> Result<ToolOutput, String> {
         let arguments = if arguments.is_object() {
             arguments.clone()
@@ -138,7 +141,14 @@ impl Client {
             json!({ "name": name, "arguments": arguments }),
             CALL_TIMEOUT,
         )?;
-        Ok(output_of(&result))
+        let reads = self.reads;
+        let mut read = |uri: &str| {
+            if !reads {
+                return Err(NOT_READ.to_string());
+            }
+            self.request("resources/read", json!({ "uri": uri }), CALL_TIMEOUT)
+        };
+        Ok(output_with(&result, &mut read))
     }
 
     /// One request and its answer's `result`; an error the server sent is an error here.
@@ -349,56 +359,117 @@ fn tool_of(entry: &Json) -> Option<Tool> {
     })
 }
 
-/// What a `tools/call` gave back, as the text a model reads: its text parts, a word for each picture or sound, a
-/// resource's text or address, and the structured content when there is nothing else.
+/// Why a file a tool links to is not read, when its server does not offer its files.
+const NOT_READ: &str = "the server does not offer its files to be read";
+
+/// What a `tools/call` gave back (`output_with`), with nothing a tool links to read.
 pub fn output_of(result: &Json) -> ToolOutput {
-    let mut parts: Vec<String> = Vec::new();
+    output_with(result, &mut |_| Err(NOT_READ.to_string()))
+}
+
+/// What a `tools/call` gave back (C229): its text parts; its pictures and sounds, each with a mark in the text where it
+/// was; an embedded resource's text, or its bytes taken by their kind (a picture, a sound, a PDF file, text); a file it
+/// links to, read with `read` (the server's `resources/read`) and taken the same way; and the structured content when
+/// there is nothing else. What is not passed on is named in the text, with why.
+pub fn output_with(
+    result: &Json,
+    read: &mut dyn FnMut(&str) -> Result<Json, String>,
+) -> ToolOutput {
+    let mut gathered = Gathered::default();
+    let mut links = 0;
     for item in result
         .get("content")
         .and_then(Json::as_array)
         .into_iter()
         .flatten()
     {
-        match item.get("type").and_then(Json::as_str) {
+        let said = |key: &str| item.get(key).and_then(Json::as_str);
+        match said("type") {
             Some("text") => {
-                if let Some(text) = item.get("text").and_then(Json::as_str) {
-                    parts.push(text.to_string());
+                if let Some(text) = said("text") {
+                    gathered.text(text);
                 }
             }
-            Some("image") => parts.push("[a picture]".to_string()),
-            Some("audio") => parts.push("[a sound]".to_string()),
+            Some("image") => {
+                gathered.picture(said("data").unwrap_or_default(), said("mimeType"), "")
+            }
+            Some("audio") => gathered.sound(said("data").unwrap_or_default(), said("mimeType"), ""),
             Some("resource") => {
-                let resource = item.get("resource");
-                match resource.and_then(|r| r.get("text")).and_then(Json::as_str) {
-                    Some(text) => parts.push(text.to_string()),
-                    None => {
-                        if let Some(uri) =
-                            resource.and_then(|r| r.get("uri")).and_then(Json::as_str)
-                        {
-                            parts.push(format!("[{uri}]"));
-                        }
-                    }
+                if let Some(resource) = item.get("resource") {
+                    let name = resource
+                        .get("uri")
+                        .and_then(Json::as_str)
+                        .map(name_of)
+                        .unwrap_or_default();
+                    take_resource(&mut gathered, resource, &name, false);
                 }
             }
             Some("resource_link") => {
-                if let Some(uri) = item.get("uri").and_then(Json::as_str) {
-                    parts.push(format!("[{uri}]"));
+                let Some(uri) = said("uri") else { continue };
+                let name = said("name")
+                    .filter(|n| !n.trim().is_empty())
+                    .map_or_else(|| name_of(uri), str::to_string);
+                if links >= MOST_LINKS {
+                    gathered.text(format!(
+                        "[a link to {uri} ({name}), not read: QuickAI reads {MOST_LINKS} files that one tool call links to at most]"
+                    ));
+                    continue;
+                }
+                links += 1;
+                match read(uri) {
+                    Ok(answer) => {
+                        let contents: Vec<&Json> = answer
+                            .get("contents")
+                            .and_then(Json::as_array)
+                            .into_iter()
+                            .flatten()
+                            .collect();
+                        if contents.is_empty() {
+                            gathered.text(format!(
+                                "[a link to {uri} ({name}): the server gave nothing for it]"
+                            ));
+                        }
+                        for content in contents {
+                            take_resource(&mut gathered, content, &name, true);
+                        }
+                    }
+                    Err(why) => gathered.text(format!(
+                        "[a link to {uri} ({name}), which could not be read: {why}]"
+                    )),
                 }
             }
             _ => {}
         }
     }
-    if parts.is_empty() {
+    if gathered.is_empty() {
         if let Some(structured) = result.get("structuredContent") {
-            parts.push(structured.to_string());
+            gathered.text(structured.to_string());
         }
     }
     ToolOutput {
-        text: parts.join("\n"),
+        text: gathered.text_with_marks(),
         is_error: result
             .get("isError")
             .and_then(Json::as_bool)
             .unwrap_or(false),
+        media: gathered.media,
+    }
+}
+
+/// A resource (embedded, or read for a link): its text, or its bytes taken by their kind; one with neither is named by
+/// its address.
+fn take_resource(gathered: &mut Gathered, resource: &Json, name: &str, linked: bool) {
+    let said = |key: &str| resource.get(key).and_then(Json::as_str);
+    if let Some(text) = said("text") {
+        if linked {
+            gathered.file_text(name, text, true);
+        } else {
+            gathered.text(text);
+        }
+    } else if let Some(blob) = said("blob") {
+        gathered.blob(blob, said("mimeType"), name, linked);
+    } else if let Some(uri) = said("uri") {
+        gathered.text(format!("[{uri}]"));
     }
 }
 
@@ -406,28 +477,156 @@ pub fn output_of(result: &Json) -> ToolOutput {
 mod tests {
     use super::*;
 
+    use crate::tool_media::{self, unmark, MediaKind};
+
+    /// A picture of 2 by 2 pixels, as a PNG file.
+    fn png() -> Vec<u8> {
+        let mut png = Vec::new();
+        png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        png.extend_from_slice(&[0u8; 24]);
+        png
+    }
+
+    /// The text of what a tool gave, each picture or sound said as `<i>`.
+    fn said(out: &ToolOutput) -> String {
+        unmark(&out.text, |i| format!("<{i}>"))
+    }
+
+    /// What a tool gave besides words was named and dropped; text, failure and structured content are as they were.
     #[test]
-    fn what_a_tool_gave_back_is_its_text_with_a_word_for_what_is_not() {
-        let result = json!({
-            "content": [
-                { "type": "text", "text": "two files" },
-                { "type": "image", "data": "...", "mimeType": "image/png" },
-                { "type": "resource", "resource": { "uri": "file:///a.md", "text": "# A" } },
-                { "type": "resource_link", "uri": "file:///b.md", "name": "b" },
-            ],
-        });
-        assert_eq!(
-            output_of(&result),
-            ToolOutput {
-                text: "two files\n[a picture]\n# A\n[file:///b.md]".to_string(),
-                is_error: false,
-            }
-        );
+    fn what_a_tool_gave_back_is_its_text_and_says_whether_it_failed() {
         let failed =
             json!({ "content": [{ "type": "text", "text": "no such file" }], "isError": true });
         assert!(output_of(&failed).is_error);
         let structured = json!({ "content": [], "structuredContent": { "n": 2 } });
         assert_eq!(output_of(&structured).text, "{\"n\":2}");
+    }
+
+    /// I66 (C229): what a tool gives is passed on by its kind: a picture (PNG, JPEG, WebP, GIF), in its content or as an
+    /// embedded file, goes on with its bytes as they are; a sound that is WAV or MP3 likewise; an embedded file's text is
+    /// the text it was; a picture or sound of another kind, a file of another kind, a picture past 12 MB and the
+    /// eleventh picture of a call are named, with why, and not passed on.
+    #[test]
+    fn p3_i66_pictures_sounds_and_files_a_tool_gives_are_passed_on_by_their_kind() {
+        let png = tool_media::base64(&png());
+        let wav = tool_media::base64(b"RIFF\x24\x00\x00\x00WAVEfmt ");
+        let result = json!({ "content": [
+            { "type": "text", "text": "Screenshot, 2x2 pixels" },
+            { "type": "image", "data": png, "mimeType": "image/png" },
+            { "type": "resource", "resource": { "uri": "file:///notes.md", "mimeType": "text/markdown", "text": "# Notes" } },
+            { "type": "resource", "resource": { "uri": "file:///photo.png", "mimeType": "image/png", "blob": png } },
+            { "type": "image", "data": png, "mimeType": "image/svg+xml" },
+            { "type": "audio", "data": wav, "mimeType": "audio/wav" },
+            { "type": "audio", "data": wav, "mimeType": "audio/ogg" },
+            { "type": "resource", "resource": { "uri": "file:///big.docx", "mimeType": "application/msword", "blob": "UEsDBA==" } },
+            { "type": "image", "data": png },
+        ]});
+        let out = output_of(&result);
+        assert_eq!(
+            said(&out),
+            "Screenshot, 2x2 pixels\n<0>\n# Notes\n<1>\n\
+             [a picture of the kind image/svg+xml, not passed on: QuickAI passes PNG, JPEG, WebP and GIF pictures]\n<2>\n\
+             [a sound of the kind audio/ogg, not passed on: QuickAI passes WAV and MP3 sounds]\n\
+             [big.docx (application/msword), not passed on: QuickAI passes text, pictures (PNG, JPEG, WebP, GIF), PDF \
+             files and sounds (WAV, MP3)]\n<3>"
+        );
+        assert_eq!(out.media.len(), 4);
+        for i in [0, 1, 3] {
+            assert_eq!(out.media[i].kind, MediaKind::Picture);
+            assert_eq!(out.media[i].mime, "image/png");
+            assert_eq!(out.media[i].base64, png, "the bytes as the tool gave them");
+            assert!(!out.media[i].made);
+        }
+        assert_eq!(out.media[1].name, "photo.png");
+        assert_eq!(
+            (out.media[2].kind, out.media[2].sound_format()),
+            (MediaKind::Sound, Some("wav"))
+        );
+        assert_eq!(out.media[2].base64, wav);
+
+        // a picture past 12 MB, and more than ten pictures in one call
+        let big = "A".repeat(13 * 1024 * 1024 / 3 * 4);
+        let mut many = vec![json!({ "type": "image", "data": big, "mimeType": "image/jpeg" })];
+        many.extend(
+            (0..11).map(|_| json!({ "type": "image", "data": png, "mimeType": "image/jpg" })),
+        );
+        let out = output_of(&json!({ "content": many }));
+        assert_eq!(out.media.len(), 10);
+        assert!(out.media.iter().all(|m| m.mime == "image/jpeg"));
+        let text = said(&out);
+        assert!(
+            text.starts_with(
+                "[a picture of 13.0 MB, not passed on: a picture may be 12 MB at most]\n<0>"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("<9>\n[a picture, not passed on: QuickAI passes 10 pictures and sounds of one tool call at most]"),
+            "{text}"
+        );
+        // data that is not base64 is not a picture
+        let out = output_of(
+            &json!({ "content": [{ "type": "image", "data": "not base64!", "mimeType": "image/png" }] }),
+        );
+        assert_eq!(
+            said(&out),
+            "[a picture, not passed on: its data is not base64]"
+        );
+        assert!(out.media.is_empty());
+    }
+
+    /// I68 (C229): a file a tool links to is read from the server that gave the link (`resources/read`) and taken by its
+    /// kind: text under its name, a picture as a picture. A link that cannot be read, or one past the fifth of a call, is
+    /// named with why; a server that does not offer its files is not asked.
+    #[test]
+    fn p3_i68_a_file_a_tool_links_to_is_read_from_its_server_and_taken_by_its_kind() {
+        let png = tool_media::base64(&png());
+        let mut asked = Vec::new();
+        let mut read = |uri: &str| {
+            asked.push(uri.to_string());
+            match uri {
+                "file:///report.txt" => Ok(json!({ "contents": [
+                    { "uri": uri, "mimeType": "text/plain", "text": "Q3 revenue: 42" } ] })),
+                "file:///chart.png" => Ok(json!({ "contents": [
+                    { "uri": uri, "mimeType": "image/png", "blob": png } ] })),
+                _ => Err("no such resource".to_string()),
+            }
+        };
+        let mut content = vec![
+            json!({ "type": "text", "text": "Made two files." }),
+            json!({ "type": "resource_link", "uri": "file:///report.txt", "name": "report.txt" }),
+            json!({ "type": "resource_link", "uri": "file:///chart.png", "name": "chart.png" }),
+            json!({ "type": "resource_link", "uri": "file:///gone.pdf" }),
+        ];
+        content.extend(
+            (0..3).map(
+                |i| json!({ "type": "resource_link", "uri": format!("file:///more-{i}.txt") }),
+            ),
+        );
+        let out = output_with(&json!({ "content": content }), &mut read);
+        assert_eq!(
+            said(&out),
+            "Made two files.\n[report.txt, a file the tool linked to. Its text follows.]\nQ3 revenue: 42\n<0>\n\
+             [a link to file:///gone.pdf (gone.pdf), which could not be read: no such resource]\n\
+             [a link to file:///more-0.txt (more-0.txt), which could not be read: no such resource]\n\
+             [a link to file:///more-1.txt (more-1.txt), which could not be read: no such resource]\n\
+             [a link to file:///more-2.txt (more-2.txt), not read: QuickAI reads 5 files that one tool call links to at \
+             most]"
+        );
+        assert_eq!(asked.len(), 5, "{asked:?}");
+        assert_eq!(out.media.len(), 1);
+        assert_eq!(
+            (out.media[0].name.as_str(), out.media[0].base64.as_str()),
+            ("chart.png", png.as_str())
+        );
+        // a server that does not offer its files: the link is named, and why
+        let out = output_of(
+            &json!({ "content": [{ "type": "resource_link", "uri": "file:///big.docx", "name": "big.docx" }] }),
+        );
+        assert_eq!(
+            out.text,
+            "[a link to file:///big.docx (big.docx), which could not be read: the server does not offer its files to be read]"
+        );
     }
 
     #[test]

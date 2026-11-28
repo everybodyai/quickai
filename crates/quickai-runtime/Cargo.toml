@@ -39,6 +39,10 @@ tiny_http = "0.12.0"
 ureq = { version = "3", features = ["json"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 include_dir = "0.7.4"
+# What a tool gives as a PDF (C229): its text read by pdf-extract, its first pages drawn as pictures by hayro (both
+# in Rust alone, MIT or Apache-2.0); `embed-fonts` carries the 14 fonts a PDF may name without embedding them
+pdf-extract = "0.12.1"
+hayro = { version = "0.9.0", features = ["embed-fonts"] }
 
 # Process hygiene (docs/architecture.md, section 11.2): process groups and the parent-death signal on
 # Unix, a job object on Windows.

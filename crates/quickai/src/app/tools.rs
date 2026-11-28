@@ -17,15 +17,18 @@ use quickai_core::mcp::{self, Server};
 use quickai_runtime::mcp_client::{Client, Tool, ToolOutput};
 use serde_json::{json, Value as Json};
 
-use super::chat::{CallState, ToolCall, Turn};
+use super::chat::{CallState, Fate, ToolCall, Turn};
 use super::icons::{self, Icon};
 use super::theme::{self, Role};
 use super::App;
+use quickai_runtime::tool_media::MediaKind;
 
 /// The limits of replies in a row that may use tools the person can choose (Settings › MCP servers), besides none.
 const TOOL_ROUND_CHOICES: [u32; 4] = [10, 20, 50, 100];
 /// The limits of replies in a row whose tool calls all failed the person can choose (C225); there is no "no limit".
 const TOOL_FAILURE_CHOICES: [u32; 5] = [1, 2, 3, 5, 10];
+/// How many of the newest tool calls may have their pictures and sounds sent, as the person can choose (C229).
+const TOOL_MEDIA_CHOICES: [usize; 4] = [1, 2, 3, 5];
 /// The longest description of a tool the model is given.
 const MOST_DESCRIPTION: usize = 1024;
 
@@ -387,6 +390,46 @@ impl App {
         self.stored = stored;
     }
 
+    /// How many of the newest tool calls have their pictures and sounds sent to the model (C229), kept in the settings.
+    pub(super) fn set_tool_media_kept(&mut self, kept: usize) {
+        let mut stored = self.settings_now();
+        stored.set_tool_media_kept(kept);
+        self.write_settings(&stored);
+        self.stored = stored;
+    }
+
+    /// What the chat says when the last tools gave pictures or sounds the model does not take (C229): they were not sent,
+    /// and what would take them.
+    pub(super) fn untaken_media_notice(&self) -> Option<String> {
+        let last = self.chat.turns.last().filter(|t| !t.from_person)?;
+        let policy = self.tool_media_policy();
+        let given = |kind: MediaKind| {
+            last.calls
+                .iter()
+                .filter(|c| !c.left_out)
+                .flat_map(|c| c.media.iter())
+                .any(|m| m.kind == kind)
+        };
+        let pictures = given(MediaKind::Picture) && !policy.pictures;
+        let sounds = given(MediaKind::Sound) && !policy.sounds;
+        match (pictures, sounds) {
+            (true, true) => Some(
+                "A tool gave pictures and sounds, which were not sent: this model neither reads pictures nor hears \
+                 sounds."
+                    .to_string(),
+            ),
+            (true, false) => Some(
+                "A tool gave a picture, which was not sent: this model does not read pictures. A model that reads them \
+                 says vision in the list, or starts with its projector."
+                    .to_string(),
+            ),
+            (false, true) => Some(
+                "A tool gave a sound, which was not sent: this model does not hear sounds.".to_string(),
+            ),
+            (false, false) => None,
+        }
+    }
+
     /// Keeps what the person said of a tool.
     pub(super) fn set_tool_permission(&mut self, server: &str, tool: &str, permission: Permission) {
         let mut stored = self.settings_now();
@@ -460,8 +503,15 @@ impl App {
                 .find(|c| c.ticket == Some(ticket));
             if let Some(call) = found {
                 call.state = match result {
-                    Ok(output) if output.is_error => CallState::Failed(output.text),
-                    Ok(output) => CallState::Done(output.text),
+                    // a tool that says it failed may show why in a picture: what it gave goes on as when it did not
+                    Ok(output) => {
+                        call.media = output.media;
+                        if output.is_error {
+                            CallState::Failed(output.text)
+                        } else {
+                            CallState::Done(output.text)
+                        }
+                    }
                     Err(why) => CallState::Failed(why),
                 };
             }
@@ -1055,6 +1105,8 @@ impl App {
         let mut changed_rounds = false;
         let mut failures = self.stored.tool_failures();
         let mut changed_failures = false;
+        let kept = self.stored.tool_media_kept();
+        let mut changed_media: Option<usize> = None;
         group(ui, |ui| {
             if switch_row(
                 ui,
@@ -1119,12 +1171,42 @@ impl App {
                         });
                 },
             );
+            row_line(ui);
+            setting_row(
+                ui,
+                "Pictures and sounds sent",
+                Some(
+                    "A model that reads pictures (or hears sounds) is sent those the tools gave, from the newest tool \
+                     calls that gave any: as many calls as this says, or a few more. Older ones are named, not sent, so \
+                     that a request does not grow with every screenshot. They are let go this many at a time, as the \
+                     engine reads the conversation again from where it changed.",
+                ),
+                None,
+                |ui| {
+                    let words = |n: usize| {
+                        format!("Newest {n} {}", if n == 1 { "call" } else { "calls" })
+                    };
+                    egui::ComboBox::from_id_salt("tool_media_kept")
+                        .selected_text(words(kept))
+                        .width(120.0)
+                        .show_ui(ui, |ui| {
+                            for choice in TOOL_MEDIA_CHOICES {
+                                if ui.selectable_label(kept == choice, words(choice)).clicked() {
+                                    changed_media = Some(choice);
+                                }
+                            }
+                        });
+                },
+            );
         });
         if changed_rounds {
             self.set_tool_rounds(rounds);
         }
         if changed_failures {
             self.set_tool_failures(failures);
+        }
+        if let Some(kept) = changed_media {
+            self.set_tool_media_kept(kept);
         }
     }
 }
@@ -1196,6 +1278,8 @@ pub fn tool_card(
     call: &ToolCall,
     model: &str,
     width: f32,
+    fates: &[Fate],
+    keep: usize,
 ) -> Option<CardAction> {
     let p = theme::palette();
     let mut action = None;
@@ -1225,6 +1309,9 @@ pub fn tool_card(
                     }
                     CallState::Done(_) => {
                         ui.label(egui::RichText::new("Used").color(p.ok).small());
+                        if let Some(gave) = media_words(call) {
+                            ui.label(theme::muted(format!("· {gave}")).small());
+                        }
                         left_out_mark(ui, call);
                         if ui
                             .small_button(if call.open { "Hide" } else { "Show" })
@@ -1280,24 +1367,153 @@ pub fn tool_card(
                     });
                     ui.label(theme::muted("It runs on this computer, as you.").small());
                 }
-                CallState::Failed(why) => {
+                CallState::Failed(_) => {
+                    let why = call.answer();
+                    let why = why.strip_prefix("The tool failed: ").unwrap_or(&why);
                     ui.add(egui::Label::new(egui::RichText::new(cut(why, 600)).small().color(p.bad)).wrap());
+                    show_media(ui, call, fates, keep);
                 }
-                CallState::Done(result) if call.open => {
+                CallState::Done(_) if call.open => {
                     theme::well_frame(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.add(egui::Label::new(egui::RichText::new(cut(&arguments, 800)).monospace().small()).wrap());
                     });
                     theme::well_frame(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.add(egui::Label::new(egui::RichText::new(cut(result, 2000)).monospace().small()).wrap());
+                        ui.add(egui::Label::new(egui::RichText::new(cut(&call.answer(), 2000)).monospace().small()).wrap());
                     });
+                    show_media(ui, call, fates, keep);
                 }
                 _ => {}
             }
             });
         });
     action
+}
+
+/// What a call gave besides words, in a few words for its card's head: `1 picture`, `3 pictures and a sound`.
+fn media_words(call: &ToolCall) -> Option<String> {
+    let count = |kind: MediaKind| call.media.iter().filter(|m| m.kind == kind).count();
+    let words = |n: usize, one: &str, many: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {many}")),
+    };
+    match (
+        words(count(MediaKind::Picture), "picture", "pictures"),
+        words(count(MediaKind::Sound), "sound", "sounds"),
+    ) {
+        (Some(p), Some(s)) => Some(format!("{p} and {s}")),
+        (p, s) => p.or(s),
+    }
+}
+
+/// The pictures a call gave, small, and its sounds named, with what became of them in the request the chat sends next
+/// (C229): sent; no longer sent, its call older than the newest that gave any; not sent, the model does not take them.
+fn show_media(ui: &mut egui::Ui, call: &ToolCall, fates: &[Fate], keep: usize) {
+    if call.media.is_empty() {
+        return;
+    }
+    let p = theme::palette();
+    ui.horizontal_wrapped(|ui| {
+        for (i, media) in call.media.iter().enumerate() {
+            let label = call.media_label(i);
+            let size = media.bytes();
+            let about = format!(
+                "{label} ({}, {})",
+                media.mime,
+                if size >= 1024 * 1024 {
+                    format!("{:.1} MB", size as f64 / (1024.0 * 1024.0))
+                } else {
+                    format!("{} KB", size.div_ceil(1024))
+                }
+            );
+            match (media.kind, media_preview(ui, call, i)) {
+                (MediaKind::Picture, Some(texture)) => {
+                    let side = texture.size_vec2();
+                    let scale = (120.0 / side.x.max(side.y)).min(1.0);
+                    ui.add(egui::Image::new(&texture).fit_to_exact_size(side * scale))
+                        .on_hover_text(about);
+                }
+                _ => {
+                    ui.label(theme::muted(about).small());
+                }
+            }
+        }
+    });
+    let took = |kind: MediaKind| {
+        call.media
+            .iter()
+            .zip(fates)
+            .filter(|(m, _)| m.kind == kind)
+            .map(|(_, f)| *f)
+            .collect::<Vec<Fate>>()
+    };
+    let mut said = Vec::new();
+    for (kind, word, cannot) in [
+        (
+            MediaKind::Picture,
+            "pictures",
+            "this model does not read pictures",
+        ),
+        (
+            MediaKind::Sound,
+            "sounds",
+            "this model does not hear sounds",
+        ),
+    ] {
+        let fates = took(kind);
+        if fates.is_empty() {
+            continue;
+        }
+        if call.left_out {
+            said.push(format!(
+                "Its {word} are no longer sent to the model: its result was left out to make room."
+            ));
+        } else if fates.contains(&Fate::NotTaken) {
+            said.push(format!("Its {word} were not sent: {cannot}."));
+        } else if fates.contains(&Fate::Older) {
+            said.push(format!(
+                "Its {word} are no longer sent to the model: it gets those of the newest tool calls that gave any, {keep} \
+                 or a few more (Pictures and sounds sent, in MCP servers)."
+            ));
+        } else {
+            said.push(format!("Its {word} go to the model with what it gave."));
+        }
+    }
+    for line in said {
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+            icons::paint(ui.painter(), rect.shrink(1.0), Icon::Info, p.faint);
+            ui.add(egui::Label::new(theme::muted(line).small()).wrap());
+        });
+    }
+}
+
+/// The small picture of a call's picture `i`, made once and kept in the window's memory; `None` when it cannot be drawn.
+fn media_preview(ui: &egui::Ui, call: &ToolCall, i: usize) -> Option<egui::TextureHandle> {
+    let id = egui::Id::new(("tool media preview", &call.id, call.ticket, i));
+    if let Some(kept) = ui
+        .ctx()
+        .data(|d| d.get_temp::<Option<egui::TextureHandle>>(id))
+    {
+        return kept;
+    }
+    let made = call
+        .media
+        .get(i)
+        .filter(|m| m.kind == MediaKind::Picture)
+        .and_then(|m| super::chat::base64_decoded(&m.base64))
+        .and_then(|bytes| super::given::preview_of(&bytes))
+        .map(|image| {
+            ui.ctx().load_texture(
+                format!("tool media {} {i}", call.id),
+                image,
+                egui::TextureOptions::LINEAR,
+            )
+        });
+    ui.ctx().data_mut(|d| d.insert_temp(id, made.clone()));
+    made
 }
 
 /// The arguments of a call, laid out to be read; as they came when they are not JSON.
@@ -1405,6 +1621,91 @@ for line in sys.stdin:
             },
             disabled: false,
         })
+    }
+
+    /// A program that speaks MCP and gives pictures (C229): `screenshot` gives the picture in `shot.png` beside it, then
+    /// a line of text; `listen` gives a sound. `first` is the tool it lists first, which the fake Ollama asks for. In
+    /// Python: `None` without it.
+    #[cfg(unix)]
+    fn picture_server(dir: &Path, first: &str) -> Option<Server> {
+        let python = ["python3", "python"].into_iter().find(|p| {
+            std::process::Command::new(p)
+                .arg("--version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+        })?;
+        let script = dir.join("picture_mcp.py");
+        std::fs::write(
+            &script,
+            r#"import base64, json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+PNG = base64.b64encode(open(os.path.join(here, "shot.png"), "rb").read()).decode()
+WAV = base64.b64encode(b"RIFF\x24\x00\x00\x00WAVEfmt ").decode()
+TOOLS = {"screenshot": "Takes a screenshot", "listen": "Records a sound"}
+order = [sys.argv[1]] + [t for t in TOOLS if t != sys.argv[1]]
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m:
+        continue
+    if m["method"] == "initialize":
+        r = {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}}, "serverInfo": {"name": "pictures"}}
+    elif m["method"] == "tools/list":
+        r = {"tools": [{"name": n, "description": TOOLS[n], "inputSchema": {"type": "object", "properties": {"note": {"type": "string"}}}} for n in order]}
+    elif m["method"] == "tools/call" and m["params"]["name"] == "screenshot":
+        r = {"content": [{"type": "image", "data": PNG, "mimeType": "image/png"}, {"type": "text", "text": "Screenshot, 2x2 pixels, origin top-left."}]}
+    elif m["method"] == "tools/call":
+        r = {"content": [{"type": "audio", "data": WAV, "mimeType": "audio/wav"}, {"type": "text", "text": "Recorded."}]}
+    else:
+        r = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+"#,
+        )
+        .unwrap();
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(2, 2, |x, y| {
+            image::Rgb([(x * 200) as u8, (y * 200) as u8, 90])
+        }))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+        std::fs::write(dir.join("shot.png"), png).unwrap();
+        Some(Server {
+            name: "pictures".into(),
+            reach: mcp::Reach::Command {
+                command: python.into(),
+                args: vec![script.display().to_string(), first.to_string()],
+                env: BTreeMap::new(),
+            },
+            disabled: false,
+        })
+    }
+
+    /// The fake Ollama with `model`, which reads pictures when `vision`, asking for tools as `behave` says; the window
+    /// attached to it with the picture server, its tools allowed; the model listed and running.
+    #[cfg(unix)]
+    fn picture_world(
+        name: &str,
+        vision: bool,
+        behave: ToolsBehave,
+    ) -> Option<(FakeOllama, App, egui::Context, crate::testkit::Scratch)> {
+        let dir = scratch(name);
+        let server = picture_server(&dir, "screenshot")?;
+        let fake = FakeOllama::start();
+        fake.add_model("qwen3-vl:4b", 3 * GB);
+        let capabilities: &[&str] = if vision {
+            &["completion", "vision", "tools"]
+        } else {
+            &["completion", "tools"]
+        };
+        fake.set_capabilities("qwen3-vl:4b", capabilities);
+        fake.behave(|b| b.tools = behave);
+        let mut app = app_with(&dir, "ollama", Some(fake.port()), &[server]);
+        let ctx = egui::Context::default();
+        start_with(&mut app, "qwen3-vl:4b");
+        until(&mut app, &ctx, "Ollama to run, its model listed", |a| {
+            a.session.state() == ServerState::Running && !a.models.is_empty()
+        });
+        app.set_tools_allow_all(true);
+        Some((fake, app, ctx, dir))
     }
 
     /// An application with `engine`, its settings in `dir`, the MCP servers given (and, for Ollama, attached to the
@@ -2301,6 +2602,7 @@ for line in sys.stdin:
                 open: false,
                 ticket: None,
                 left_out: false,
+                media: Vec::new(),
             });
             t
         };
@@ -2416,5 +2718,352 @@ for line in sys.stdin:
         let kept: Vec<String> = (upto - 1..12).map(|i| format!("call_{i}")).collect();
         assert_eq!(ids(messages), kept);
         app.session.stop_blocking();
+    }
+
+    /// I61 (C229): a picture a tool gives reaches a model that reads pictures. The next request has the tool message, as
+    /// text that says the picture is shown below, then a message of its own that carries the picture as the tool gave it
+    /// (its bytes and its kind exactly), under the words that name the tool and the call. The tool's card shows the
+    /// picture, and says it goes to the model.
+    #[cfg(unix)]
+    #[test]
+    fn p3_i61_a_picture_a_tool_gives_reaches_a_model_that_reads_pictures() {
+        let Some((fake, mut app, ctx, dir)) = picture_world("c229-i61", true, ToolsBehave::Call)
+        else {
+            return; // no Python on this computer to run the MCP server with
+        };
+        app.chat.input = "please look at the screen".into();
+        app.send_chat(&ctx);
+        until(&mut app, &ctx, "the reply with what the tool gave", |a| {
+            last_reply(a).is_some_and(|t| t.contains("The tool said"))
+        });
+        let asked = fake.requests_to("/v1/chat/completions");
+        let second = asked[1].body.clone().unwrap();
+        let messages = second["messages"].as_array().unwrap();
+        let roles: Vec<&str> = messages
+            .iter()
+            .map(|m| m["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(roles, ["user", "assistant", "tool", "user"], "{second}");
+        let tool = messages[1]["tool_calls"][0]["function"]["name"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            messages[2]["content"],
+            "[picture 1: shown below]\nScreenshot, 2x2 pixels, origin top-left."
+        );
+        let parts = messages[3]["content"].as_array().unwrap();
+        assert_eq!(parts[0]["text"], super::super::chat::MEDIA_LEAD);
+        assert_eq!(
+            parts[1]["text"],
+            format!("Picture 1, from {tool} (call call_fake_1):")
+        );
+        let url = parts[2]["image_url"]["url"].as_str().unwrap();
+        let (head, data) = url.split_once(',').unwrap();
+        assert_eq!(head, "data:image/png;base64");
+        assert_eq!(
+            super::super::chat::base64_decoded(data).unwrap(),
+            std::fs::read(dir.join("shot.png")).unwrap(),
+            "the picture's bytes, as the tool gave them"
+        );
+        // the person sees it on the card, and that it went to the model
+        let at = app.chat.turns.len() - 2;
+        app.chat.turns[at].calls[0].open = true;
+        let painted = painted(&mut app, &ctx);
+        assert!(painted.contains("1 picture"), "{painted}");
+        assert!(
+            painted.contains("Its pictures go to the model"),
+            "{painted}"
+        );
+        assert_eq!(app.chat.notice, None);
+        // the message that carries the picture is never a turn: the reply asked for again is asked with the same
+        // messages, and the person's message, taken back to be changed, is theirs alone
+        let before = fake.requests_to("/v1/chat/completions").len();
+        app.regenerate_chat(&ctx);
+        until(&mut app, &ctx, "the reply asked for again", |a| {
+            fake.requests_to("/v1/chat/completions").len() > before
+                && last_reply(a).is_some_and(|t| t.contains("The tool said"))
+        });
+        let again = fake.requests_to("/v1/chat/completions")[before]
+            .body
+            .clone()
+            .unwrap();
+        assert_eq!(again["messages"], second["messages"]);
+        app.edit_last_message();
+        assert_eq!(app.chat.input, "please look at the screen");
+        assert!(app.chat.turns.is_empty(), "{:#?}", app.chat.turns);
+        app.session.stop_blocking();
+    }
+
+    /// I63b (C229): with a model that does not read pictures, the picture a tool gave is not sent: the tool message says so
+    /// and why, no message carries it, and the chat tells the person.
+    #[cfg(unix)]
+    #[test]
+    fn p3_i63b_the_chat_says_a_picture_was_not_sent_to_a_model_that_does_not_read_pictures() {
+        let Some((fake, mut app, ctx, _dir)) = picture_world("c229-i63", false, ToolsBehave::Call)
+        else {
+            return;
+        };
+        app.chat.input = "please look at the screen".into();
+        app.send_chat(&ctx);
+        until(&mut app, &ctx, "the reply with what the tool gave", |a| {
+            last_reply(a).is_some_and(|t| t.contains("The tool said"))
+        });
+        let second = fake.requests_to("/v1/chat/completions")[1]
+            .body
+            .clone()
+            .unwrap();
+        assert!(!second.to_string().contains("image_url"), "{second}");
+        let messages = second["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(
+            messages[2]["content"],
+            "[picture 1, not sent: this model does not read pictures]\nScreenshot, 2x2 pixels, origin top-left."
+        );
+        let notice = app.chat.notice.clone().unwrap_or_default();
+        assert!(notice.contains("was not sent"), "{notice}");
+        app.session.stop_blocking();
+    }
+
+    /// I64 (C229): a model that asks for a screenshot again and again stops at the limit of replies with tools, counted
+    /// from the person's last message: the messages that carry the pictures are not the person's and count for nothing.
+    /// Each request carries the pictures of the newest calls (two or three: they are let go two at a time).
+    #[cfg(unix)]
+    #[test]
+    fn p3_i64_a_model_that_keeps_asking_for_pictures_stops_at_the_limit_of_tool_calls() {
+        let Some((fake, mut app, ctx, _dir)) = picture_world("c229-i64", true, ToolsBehave::Loop)
+        else {
+            return;
+        };
+        app.set_tool_rounds(Some(4));
+        let calls = |a: &App| a.chat.turns.iter().map(|t| t.calls.len()).sum::<usize>();
+        app.chat.input = "keep watching".into();
+        app.send_chat(&ctx);
+        until(&mut app, &ctx, "the chat to stop at 4", |a| {
+            a.chat.error.is_some()
+        });
+        assert!(
+            app.chat
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("4 times in a row"),
+            "{:?}",
+            app.chat.error
+        );
+        assert_eq!(calls(&app), 4);
+        let last = fake
+            .requests_to("/v1/chat/completions")
+            .last()
+            .unwrap()
+            .body
+            .clone()
+            .unwrap();
+        // the last request answered three calls: the pictures of all three go (two are let go with the fourth)
+        assert_eq!(
+            last.to_string().matches("\"type\":\"image_url\"").count(),
+            3,
+            "{last}"
+        );
+        assert!(!last.to_string().contains("no longer sent"), "{last}");
+        // the person's next message begins a new count
+        app.chat.input = "go on".into();
+        app.send_chat(&ctx);
+        until(&mut app, &ctx, "the chat to stop again", |a| {
+            a.chat.error.is_some() && calls(a) == 8
+        });
+        app.session.stop_blocking();
+    }
+
+    /// I70 (C229): a chat kept on this computer holds no picture a tool gave (no base64, no data address), and it opens
+    /// again as it was written.
+    #[cfg(unix)]
+    #[test]
+    fn p3_i70_a_kept_chat_holds_no_picture_a_tool_gave_and_opens_again() {
+        let Some((_fake, mut app, ctx, dir)) = picture_world("c229-i70", true, ToolsBehave::Call)
+        else {
+            return;
+        };
+        app.set_keep_chats(true);
+        app.chat.input = "please look at the screen".into();
+        app.send_chat(&ctx);
+        until(&mut app, &ctx, "the reply with what the tool gave", |a| {
+            last_reply(a).is_some_and(|t| t.contains("The tool said"))
+        });
+        app.keep_conversation();
+        let id = app.chat.saved_id.clone().expect("kept");
+        let data = std::path::PathBuf::from(app.data_dir_override.clone().unwrap());
+        let kept = std::fs::read_to_string(crate::chats::folder(&data).join(format!("{id}.json")))
+            .unwrap();
+        let png = std::fs::read(dir.join("shot.png")).unwrap();
+        let coded = super::super::chat::base64(&png);
+        assert!(!kept.contains(&coded[..12]), "{kept}");
+        assert!(!kept.contains("data:image"), "{kept}");
+        assert!(!kept.contains('\u{FFFC}'), "{kept}");
+        app.begin_new_chat();
+        app.open_kept_chat(&id);
+        assert_eq!(app.chat.turns[0].text, "please look at the screen");
+        assert!(app
+            .chat
+            .turns
+            .last()
+            .unwrap()
+            .text
+            .contains("The tool said"));
+        app.session.stop_blocking();
+    }
+
+    /// I71 (C229): an engine that refuses a request because of the picture a tool gave (llama.cpp without a projector)
+    /// is said in its own words, with that the request carried a picture; the chat does not ask again without the tools,
+    /// as if they were the trouble.
+    #[cfg(unix)]
+    #[test]
+    fn p3_i71_an_engine_that_refuses_a_tools_picture_is_said_and_not_asked_again_without_tools() {
+        let Some((fake, mut app, ctx, _dir)) = picture_world("c229-i71", true, ToolsBehave::Call)
+        else {
+            return;
+        };
+        fake.behave(|b| b.refuse_pictures = true);
+        app.chat.input = "please look at the screen".into();
+        app.send_chat(&ctx);
+        until(&mut app, &ctx, "the error", |a| a.chat.error.is_some());
+        let error = app.chat.error.clone().unwrap();
+        assert!(error.contains("image input is not supported"), "{error}");
+        assert!(
+            error.contains("carried pictures or sounds a tool gave"),
+            "{error}"
+        );
+        let asked = fake.requests_to("/v1/chat/completions");
+        // the first, then the one with the picture and its two tries after a wait (a 500 may pass): all with the tools
+        assert_eq!(asked.len(), 4, "{asked:#?}");
+        assert!(asked
+            .iter()
+            .all(|r| r.body.as_ref().is_some_and(|b| b.get("tools").is_some())));
+        assert!(
+            !app.chat
+                .notice
+                .as_deref()
+                .unwrap_or_default()
+                .contains("did not take the tools"),
+            "{:?}",
+            app.chat.notice
+        );
+        app.session.stop_blocking();
+    }
+
+    /// I75 (C229), by hand, with a real engine that runs a model reading pictures or hearing sounds: QuickAI's own MCP
+    /// client calls a server in Python that gives the file `QUICKAI_REAL_MEDIA` (a picture, a sound or a PDF file); the
+    /// run is asked what its model takes, and the chat's request, with what the tool gave, goes to the engine on
+    /// `QUICKAI_REAL_CHAT_PORT` for the model `QUICKAI_REAL_MODEL` (any name for llama-server); the answer says
+    /// `QUICKAI_REAL_MEDIA_SAYS`, which is in the file.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "manual: a real engine (QUICKAI_REAL_CHAT_PORT) and a file (QUICKAI_REAL_MEDIA, QUICKAI_REAL_MEDIA_SAYS)"]
+    fn p3_i75_a_real_engine_reads_what_a_tool_gave() {
+        use super::super::chat::{spawn_reply_with_tools, ChatEvent, Options};
+        let (Ok(port), Ok(file), Ok(says)) = (
+            std::env::var("QUICKAI_REAL_CHAT_PORT"),
+            std::env::var("QUICKAI_REAL_MEDIA"),
+            std::env::var("QUICKAI_REAL_MEDIA_SAYS"),
+        ) else {
+            panic!("set QUICKAI_REAL_CHAT_PORT, QUICKAI_REAL_MEDIA and QUICKAI_REAL_MEDIA_SAYS");
+        };
+        let port: u16 = port.parse().unwrap();
+        // the model the engine is asked for: llama-server takes any name, Ollama the one it loads
+        let model = std::env::var("QUICKAI_REAL_MODEL").unwrap_or_else(|_| "m".to_string());
+        let dir = scratch("c229-i75");
+        let script = dir.join("give.py");
+        std::fs::write(
+            &script,
+            r#"import base64, json, sys
+path = sys.argv[1]
+data = base64.b64encode(open(path, "rb").read()).decode()
+end = path.lower().rsplit(".", 1)[-1]
+kind = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "wav": "audio/wav", "mp3": "audio/mpeg", "pdf": "application/pdf"}[end]
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m:
+        continue
+    if m["method"] == "initialize":
+        r = {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}}, "serverInfo": {"name": "give"}}
+    elif m["method"] == "tools/list":
+        r = {"tools": [{"name": "look", "description": "Gives the file", "inputSchema": {"type": "object"}}]}
+    elif kind.startswith("image/"):
+        r = {"content": [{"type": "image", "data": data, "mimeType": kind}, {"type": "text", "text": "A screenshot."}]}
+    elif kind.startswith("audio/"):
+        r = {"content": [{"type": "audio", "data": data, "mimeType": kind}, {"type": "text", "text": "A recording."}]}
+    else:
+        r = {"content": [{"type": "resource", "resource": {"uri": "file:///" + path.rsplit("/", 1)[-1], "mimeType": kind, "blob": data}}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+"#,
+        )
+        .unwrap();
+        let server = Server {
+            name: "give".into(),
+            reach: mcp::Reach::Command {
+                command: "python3".into(),
+                args: vec![script.display().to_string(), file.clone()],
+                env: BTreeMap::new(),
+            },
+            disabled: false,
+        };
+        let mut client = Client::start(&server).unwrap();
+        let output = client.call("look", &json!({})).unwrap();
+        let facts = super::super::compact::probe(port, &model);
+        let options = Options {
+            tool_media: super::super::chat::MediaPolicy {
+                pictures: facts.vision.unwrap_or(false),
+                sounds: facts.audio.unwrap_or(false),
+                keep: 2,
+            },
+            dialect: facts.dialect,
+            ..Options::default()
+        };
+        eprintln!(
+            "the run takes pictures: {:?}, sounds: {:?}",
+            facts.vision, facts.audio
+        );
+        let mut reply = Turn::said(false, "");
+        reply.calls.push(ToolCall {
+            id: "call_0".into(),
+            name: "give_look".into(),
+            server: "give".into(),
+            tool: "look".into(),
+            arguments: "{}".into(),
+            state: CallState::Done(output.text),
+            open: false,
+            ticket: None,
+            left_out: false,
+            media: output.media,
+        });
+        let turns = vec![
+            Turn::said(
+                true,
+                "Use the tool, then tell me exactly what the code or number in what it gave is.",
+            ),
+            reply,
+        ];
+        let offered = Some(
+            json!([{"type": "function", "function": {"name": "give_look",
+            "description": "Gives the file", "parameters": {"type": "object", "properties": {}}}}]),
+        );
+        let started = std::time::Instant::now();
+        let (rx, _cancel) = spawn_reply_with_tools(port, model, options, turns, offered, || {});
+        let mut text = String::new();
+        loop {
+            match rx
+                .recv_timeout(Duration::from_secs(900))
+                .expect("an answer within 15 minutes")
+            {
+                ChatEvent::Text(piece) => text.push_str(&piece),
+                ChatEvent::Usage { prompt, .. } => eprintln!("prompt tokens: {prompt}"),
+                ChatEvent::Done => break,
+                ChatEvent::Failed(why) | ChatEvent::TooLong { why, .. } => {
+                    panic!("the engine failed: {why}")
+                }
+                _ => {}
+            }
+        }
+        eprintln!("answered in {:?}: {text}", started.elapsed());
+        assert!(text.contains(&says), "the answer: {text}");
     }
 }

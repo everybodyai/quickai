@@ -49,10 +49,33 @@ pub fn install_panic_hook(
     };
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        hook.record(info);
+        // a panic `catch_expected` catches is a file a library could not read, not a crash
+        if !EXPECTED.with(std::cell::Cell::get) {
+            hook.record(info);
+        }
         previous(info);
     }));
     context
+}
+
+thread_local! {
+    /// This thread runs a library that may panic on what it is given, and the panic is caught (`catch_expected`).
+    static EXPECTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `work`, a panic of which is caught and said in words (C229): a library reading a file it does not understand
+/// (a PDF a tool gave) may panic, and that is the file's fault, not QuickAI's; no crash report is written for it.
+pub fn catch_expected<T>(work: impl FnOnce() -> T) -> Result<T, String> {
+    let before = EXPECTED.with(|e| e.replace(true));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+    EXPECTED.with(|e| e.set(before));
+    outcome.map_err(|payload| {
+        payload
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "it stopped on something it could not read".to_string())
+    })
 }
 
 /// The crash reports in `dir`, the newest first; those older than `CRASHES_KEPT_FOR` are deleted.

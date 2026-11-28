@@ -537,13 +537,17 @@ const PAGES: &[Page] = &[
             step(
                 "When the model requests a tool, a card shows what the tool would receive: press **Allow once**, \
                  **Always allow**, **Allow all tools** or **Deny**. The model then responds using what the tool \
-                 returned.",
+                 returned. A picture the tool returns goes to a model that reads pictures, and a sound to one that \
+                 hears; a PDF file is read as text, its first pages as pictures; a file the tool links to is read from \
+                 its server. **Show** on the card shows them, and whether the model was sent them.",
             ),
             step(
                 "On the **MCP servers** page, **Ask before a tool runs** can be turned off so that tools run without asking, and \
                  **Tool calls in a row** sets how many replies in a row may use tools after one message (20 unless you \
                  choose otherwise, or no limit). **Failures in a row** sets after how many replies whose tool calls all \
-                 failed the chat stops (3 unless you choose otherwise). Under **What they offer**, each tool can be set \
+                 failed the chat stops (3 unless you choose otherwise). **Pictures and sounds sent** sets how many of \
+                 the newest tool calls have their pictures and sounds sent to the model (2 unless you choose otherwise). \
+                 Under **What they offer**, each tool can be set \
                  to **Ask**, **Always** or **Off**. \
                  With llama.cpp, its own chat page (**Open Chat UI**) can use the servers as well.",
             ),
