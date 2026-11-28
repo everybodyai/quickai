@@ -10,6 +10,7 @@
 #![allow(dead_code)] // a toolbox: each test uses some of it
 
 pub mod archives;
+pub mod counting_upstream;
 pub mod fake_github;
 pub mod fake_hub;
 pub mod fake_library;

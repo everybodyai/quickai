@@ -4359,4 +4359,66 @@ mod tests {
         assert!(call.settled());
         assert_eq!(call.answer(), "ok");
     }
+
+    /// D16 (C230): QuickAI's own chat sends a picture of 12 MB, the most a message takes, with Live traffic on: its
+    /// request, past what the Live tab reads, goes through the gateway whole, and the answer comes.
+    #[test]
+    fn p3_d16_the_chat_sends_a_picture_of_12_mb_through_the_gateway_and_is_answered() {
+        use crate::testkit::counting_upstream::{reply_words, sha256_hex, CountingUpstream};
+        let upstream = CountingUpstream::start(0);
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let (public, gateway) = (0..5)
+            .find_map(|_| {
+                let port = crate::testkit::free_port();
+                quickai_runtime::proxy::spawn(
+                    port,
+                    upstream.port(),
+                    crate::testkit::decoders(),
+                    tx.clone(),
+                    Arc::new(|| {}),
+                )
+                .ok()
+                .map(|h| (port, h))
+            })
+            .expect("five free ports in a row were all taken");
+        let bytes: Vec<u8> = (0..MOST_PICTURE as usize)
+            .map(|i| (i % 253) as u8)
+            .collect();
+        let mut turn = Turn::said(true, "What is in this picture?");
+        turn.pictures.push(Picture {
+            name: "big.png".into(),
+            mime: "image/png".into(),
+            base64: base64(&bytes),
+            preview: Preview::default(),
+        });
+        let turns = vec![turn];
+        let sent = request_body("m", &Options::default(), &turns).to_string();
+        assert!(sent.len() > 16 * 1024 * 1024, "{}", sent.len());
+        let (rx, _cancel) = spawn_reply(public, "m".into(), Options::default(), turns, || {});
+        let mut text = String::new();
+        loop {
+            match rx.recv_timeout(Duration::from_secs(30)) {
+                Ok(ChatEvent::Text(piece)) => text.push_str(&piece),
+                Ok(ChatEvent::Done) => break,
+                Ok(ChatEvent::Failed(why) | ChatEvent::TooLong { why, .. }) => {
+                    panic!("the chat failed: {why}")
+                }
+                Ok(_) => {}
+                Err(_) => panic!(
+                    "no answer in 30 s; what reached the engine of {} bytes meanwhile: {:?}",
+                    sent.len(),
+                    upstream
+                        .received()
+                        .iter()
+                        .map(|g| (g.bytes, g.whole))
+                        .collect::<Vec<_>>()
+                ),
+            }
+        }
+        assert_eq!(
+            text,
+            reply_words(sent.len() as u64, &sha256_hex(sent.as_bytes()))
+        );
+        gateway.stop();
+    }
 }

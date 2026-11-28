@@ -35,8 +35,9 @@ use crate::hardware::format_bytes;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Requests larger than this are still relayed in full, just not sniffed —
-/// keeps a huge upload from being buffered twice in memory.
+/// How much of a request's body is read for the Live tab (C230). A larger body is relayed whole all the same: these
+/// first bytes, then the rest as it arrives, so that no more than this is ever held. It is shown as a request whose
+/// words could not be read. This limits what the Live tab reads, never what is relayed.
 const MAX_REQUEST_BODY: u64 = 8 * 1024 * 1024;
 /// Sniffing gives up (but relaying continues normally) past this much
 /// unparsed buffered response data, so a malformed/never-ending stream can't
@@ -137,16 +138,23 @@ fn handle_request<F>(
     let remote = req.remote_addr().copied();
     let decoder = decoders.iter().find(|d| d.matches(&path));
 
-    let mut body = Vec::new();
+    // The first part of the body, and a byte more to know whether there is more (C230): a body no longer than
+    // `MAX_REQUEST_BODY` is read whole, for the Live tab, and sent on as it was read; a longer one is sent on as it
+    // arrives, after these bytes (below).
+    let mut first = Vec::new();
     let _ = req
         .as_reader()
-        .take(MAX_REQUEST_BODY)
-        .read_to_end(&mut body);
+        .take(MAX_REQUEST_BODY + 1)
+        .read_to_end(&mut first);
+    let whole = first.len() as u64 <= MAX_REQUEST_BODY;
 
     // A request is shown only when its API is one the vocabulary says how to read and it is a
-    // conversation: a load or an unload goes through the same path and says no prompt.
+    // conversation: a load or an unload goes through the same path and says no prompt. A body too long
+    // to read is shown as a request whose words could not be read.
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let parsed: Option<Value> = decoder.and_then(|_| serde_json::from_slice(&body).ok());
+    let parsed: Option<Value> = decoder
+        .filter(|_| whole)
+        .and_then(|_| serde_json::from_slice(&first).ok());
     let sniff = decoder.and_then(|decoder| {
         decoder
             .request(parsed.as_ref())
@@ -188,15 +196,25 @@ fn handle_request<F>(
         }
         builder = builder.header(name, h.value.as_str());
     }
-    let upstream_req = match builder.body(body) {
-        Ok(r) => r,
-        Err(_) => {
-            let _ = req.respond(tiny_http::Response::empty(tiny_http::StatusCode(400)));
-            return;
-        }
+    // A longer body goes on as it arrives, the bytes read first and then the rest, under the client's own
+    // `Content-Length`, or in chunks as the client sent it: ureq sends a body it reads under the length the headers
+    // give, and in chunks when they say so; tiny_http gives a chunked body already decoded.
+    let answered = if whole {
+        builder
+            .body(first)
+            .map(|upstream_req| agent.run(upstream_req))
+    } else {
+        let mut body = std::io::Cursor::new(first).chain(req.as_reader());
+        builder
+            .body(ureq::SendBody::from_reader(&mut body))
+            .map(|upstream_req| agent.run(upstream_req))
+    };
+    let Ok(answered) = answered else {
+        let _ = req.respond(tiny_http::Response::empty(tiny_http::StatusCode(400)));
+        return;
     };
 
-    let resp = match agent.run(upstream_req) {
+    let resp = match answered {
         Ok(r) => r,
         Err(e) => {
             if interesting {

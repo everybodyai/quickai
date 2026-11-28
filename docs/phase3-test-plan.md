@@ -249,6 +249,12 @@ The proxy in front of the fake Ollama. D01 and D07 hold today: the OpenAI shape 
 | D08f | 3.6 | ready | A vocabulary of the person's patches the embedded one by API id: a list such as `paths` is replaced, a table such as `decode` is merged key by key, and an API the patch adds is read like any other. | `core/tests/p3_decode.rs` |
 | D09 | 3.6 | ready | An error status reaches the client as it is (not a 502) and is shown as an error with the engine's sentence, for Ollama's shape and for OpenAI's. | `p3/proxy.rs` |
 | D10 | 3.8 | ready | A reply that streams reaches the client as it arrives, not when the engine has finished (found by the GUI tests): the first line is read long before the last, and the reply is whole. | `p3/proxy.rs` |
+| D11 | 3.6 | ready | **A body past 8 MiB sent with its length reaches the engine whole** (C230): 9 MiB with `Content-Length` arrives at a stand-in engine that counts the bytes and their SHA-256, under the same length; the gateway used to send 8 MiB of it under the client's length, and the engine waited for the rest. | `p3/proxy.rs` |
+| D12 | 3.6 | ready | **A body past 8 MiB sent in chunks reaches the engine whole, in chunks** (C230). | `p3/proxy.rs` |
+| D13 | 3.6 | ready | **A body of exactly 8 MiB reaches the engine whole and is shown as before** (C230): the Live tab has the words of its last message. | `p3/proxy.rs` |
+| D14 | 3.6 | ready | **A body of 8 MiB and a byte reaches the engine whole, and is shown as a request whose words were not read** (C230). | `p3/proxy.rs` |
+| D15 | 3.6 | ready | **Past the first 8 MiB, the body goes on to the engine as it arrives** (C230): with the client holding back its last 64 KiB for 2 s, the byte after the first 8 MiB reaches the engine before the client sends them. | `p3/proxy.rs` |
+| D16 | 3.6 | ready | **QuickAI's own chat sends a picture of 12 MB with Live traffic on, and is answered** (C230): its request of 16.8 MB reaches the engine whole, through the gateway. | `app/chat.rs` |
 
 ### E. The Ollama engine as shipped: document, planner, form, settings (WP3.7, 3.12)
 
@@ -1066,7 +1072,7 @@ Phase 3 touches the supervisor, the installer, the feed and the proxy that llama
 | N04 | - | spec | Every `cfg` branch compiles for Windows and macOS: `quickai-core` is checked here for `x86_64-pc-windows-gnu`; the application crate by CI. | — |
 | N05 | - | spec | `cargo test --workspace` uses the network only in the tests that say so, and those pass when GitHub's anonymous allowance is used up (R08, the llama.cpp feed test). | — |
 
-**Counts** (`ready` / `red` / `manual` / `spec`): 750 / 0 / 16 / 5 (total 771). The test kit has 29 tests of its own and the Python fake
+**Counts** (`ready` / `red` / `manual` / `spec`): 756 / 0 / 16 / 5 (total 777). The test kit has 29 tests of its own and the Python fake
 22, none of them in the table (they are tests of the tests); the ready tests of the table are the ones that
 describe the application.
 

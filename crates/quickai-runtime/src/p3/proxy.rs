@@ -599,3 +599,235 @@ fn p3_d09_an_error_status_reaches_the_client_as_it_is_and_is_shown_as_an_error()
         "{errors:?}"
     );
 }
+
+// ---- C230: a request body past what the Live tab reads is relayed whole, as it arrives ---------------------------
+
+const MIB: usize = 1024 * 1024;
+
+/// The gateway in front of an engine that says what reached it (`counting_upstream`), the byte at `mark` timed.
+struct Counting {
+    upstream: crate::testkit::counting_upstream::CountingUpstream,
+    public: u16,
+    handle: ProxyHandle,
+    rx: Receiver<Event>,
+}
+
+impl Counting {
+    fn new(mark: u64) -> Counting {
+        let upstream = crate::testkit::counting_upstream::CountingUpstream::start(mark);
+        let (tx, rx) = unbounded();
+        let (public, handle) = (0..5)
+            .find_map(|_| {
+                let port = free_port();
+                spawn(
+                    port,
+                    upstream.port(),
+                    crate::testkit::decoders(),
+                    tx.clone(),
+                    Arc::new(|| {}),
+                )
+                .ok()
+                .map(|h| (port, h))
+            })
+            .expect("five free ports in a row were all taken");
+        Counting {
+            upstream,
+            public,
+            handle,
+            rx,
+        }
+    }
+
+    fn url(&self) -> String {
+        format!("http://127.0.0.1:{}/v1/chat/completions", self.public)
+    }
+
+    /// The prompt the Live tab was given for the request, once it was said (`None`: the request was not said).
+    fn shown_prompt(&self) -> Option<Option<String>> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if let Ok(Event::Traffic(TrafficEvent::Request { prompt, .. })) =
+                self.rx.recv_timeout(Duration::from_millis(100))
+            {
+                return Some(prompt);
+            }
+        }
+        None
+    }
+}
+
+impl Drop for Counting {
+    fn drop(&mut self) {
+        self.handle.stop();
+    }
+}
+
+/// A body of `n` bytes that is not JSON, the same each time.
+fn bytes_of(n: usize) -> Vec<u8> {
+    (0..n).map(|i| (i % 251) as u8).collect()
+}
+
+/// A chat whose last message is `hello`, padded to exactly `n` bytes.
+fn chat_of(n: usize) -> Vec<u8> {
+    let start = r#"{"model":"m","messages":[{"role":"user","content":"hello"}],"pad":""#;
+    let end = r#""}"#;
+    let mut body = start.as_bytes().to_vec();
+    body.resize(n - end.len(), b'x');
+    body.extend_from_slice(end.as_bytes());
+    assert_eq!(body.len(), n);
+    body
+}
+
+/// An agent that gives up after 30 s, so that a relay that cuts the body short fails the test instead of hanging it.
+fn patient_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
+/// Posts `body` through the gateway and gives the engine's reply; a relay that never answers fails the test after
+/// 30 s with what reached the engine meanwhile.
+fn post_through(rig: &Counting, body: impl ureq::AsSendBody) -> String {
+    match patient_agent()
+        .post(rig.url())
+        .header("Content-Type", "application/json")
+        .send(body)
+    {
+        Ok(answer) => answer.into_body().read_to_string().unwrap_or_default(),
+        Err(e) => panic!(
+            "no answer through the gateway ({e}); what reached the engine meanwhile: {:?}",
+            rig.upstream
+                .received()
+                .iter()
+                .map(|g| (g.bytes, g.whole))
+                .collect::<Vec<_>>()
+        ),
+    }
+}
+
+/// What the engine says reached it (its reply's words), and whether that is all of `body`.
+fn reached_whole(reply: &str, body: &[u8]) -> bool {
+    use crate::testkit::counting_upstream::{reply_words, sha256_hex};
+    reply.contains(&reply_words(body.len() as u64, &sha256_hex(body)))
+}
+
+/// D11 (C230): a body of 9 MiB sent with its `Content-Length` reaches the engine whole, under the same length. The
+/// gateway read 8 MiB of it, sent those under the client's length of 9 MiB, and the engine waited for the rest.
+#[test]
+fn p3_d11_a_body_past_8_mib_with_its_length_reaches_the_engine_whole() {
+    let rig = Counting::new(8 * MIB as u64);
+    let body = bytes_of(9 * MIB);
+    let reply = post_through(&rig, &body[..]);
+    assert!(
+        reached_whole(&reply, &body),
+        "what reached the engine of 9437184 bytes: {reply}"
+    );
+    let got = rig.upstream.received();
+    assert_eq!(got[0].header("content-length"), Some("9437184"));
+    assert!(got[0].header("transfer-encoding").is_none());
+
+    // a client that asks first whether to send the body (`Expect: 100-continue`, as curl does past 1 MB) is told to,
+    // and its body reaches the engine whole too
+    use std::io::{BufRead, Read, Write};
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", rig.public)).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let head = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    client.write_all(head.as_bytes()).unwrap();
+    let mut reader = std::io::BufReader::new(client.try_clone().unwrap());
+    let mut first = String::new();
+    reader.read_line(&mut first).unwrap();
+    assert!(first.starts_with("HTTP/1.1 100"), "{first}");
+    client.write_all(&body).unwrap();
+    let mut rest = Vec::new();
+    let _ = reader.read_to_end(&mut rest);
+    let reply = String::from_utf8_lossy(&rest);
+    assert!(reached_whole(&reply, &body), "after 100 Continue: {reply}");
+}
+
+/// D12 (C230): a body of 9 MiB sent in chunks reaches the engine whole, in chunks.
+#[test]
+fn p3_d12_a_body_past_8_mib_sent_in_chunks_reaches_the_engine_whole() {
+    let rig = Counting::new(8 * MIB as u64);
+    let body = bytes_of(9 * MIB);
+    let reply = post_through(
+        &rig,
+        ureq::SendBody::from_owned_reader(std::io::Cursor::new(body.clone())),
+    );
+    assert!(
+        reached_whole(&reply, &body),
+        "what reached the engine of 9437184 bytes sent in chunks: {reply}"
+    );
+    let got = rig.upstream.received();
+    assert_eq!(got[0].header("transfer-encoding"), Some("chunked"));
+    assert!(got[0].header("content-length").is_none());
+}
+
+/// D13 (C230): a body of exactly 8 MiB, the most the Live tab reads, reaches the engine whole and is shown as before:
+/// the words of its last message.
+#[test]
+fn p3_d13_a_body_of_exactly_8_mib_reaches_the_engine_whole_and_is_shown() {
+    let rig = Counting::new(0);
+    let body = chat_of(8 * MIB);
+    let reply = post_through(&rig, &body[..]);
+    assert!(reached_whole(&reply, &body), "{reply}");
+    assert_eq!(rig.shown_prompt(), Some(Some("hello".to_string())));
+}
+
+/// D14 (C230): one byte more, and the body still reaches the engine whole; the Live tab shows the request as one whose
+/// words it could not read.
+#[test]
+fn p3_d14_a_body_of_8_mib_and_a_byte_reaches_the_engine_whole_and_is_shown_unread() {
+    let rig = Counting::new(0);
+    let body = chat_of(8 * MIB + 1);
+    let reply = post_through(&rig, &body[..]);
+    assert!(
+        reached_whole(&reply, &body),
+        "what reached the engine of 8388609 bytes: {reply}"
+    );
+    assert_eq!(
+        rig.shown_prompt(),
+        Some(None),
+        "shown as a request not read"
+    );
+}
+
+/// D15 (C230): past the first 8 MiB the body goes on to the engine as it comes: with the client holding back its last
+/// 64 KiB for 2 s, the byte after the first 8 MiB reaches the engine before the client sends them.
+#[test]
+fn p3_d15_the_body_past_8_mib_goes_to_the_engine_as_it_arrives() {
+    use std::io::{Read, Write};
+    let rig = Counting::new(8 * MIB as u64);
+    let body = bytes_of(9 * MIB);
+    let held = 64 * 1024;
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", rig.public)).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let head = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    client.write_all(head.as_bytes()).unwrap();
+    client.write_all(&body[..body.len() - held]).unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let rest_sent = Instant::now();
+    client.write_all(&body[body.len() - held..]).unwrap();
+    let mut reply = Vec::new();
+    let _ = client.read_to_end(&mut reply);
+    let reply = String::from_utf8_lossy(&reply);
+    let got = rig.upstream.wait_for(1, Duration::from_secs(10));
+    let mark_at = got.first().and_then(|g| g.mark_at);
+    assert!(
+        mark_at.is_some_and(|at| at < rest_sent),
+        "the byte after the first 8 MiB came {:?} after the client sent the rest (None: never); the engine said: {reply}",
+        mark_at.map(|at| at.saturating_duration_since(rest_sent))
+    );
+    assert!(reached_whole(&reply, &body), "{reply}");
+}
