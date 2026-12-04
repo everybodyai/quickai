@@ -1,0 +1,456 @@
+//! The wake word as the spotter knows it (C231): the word the person typed, made into the tokens of the wake word's
+//! model (`settings::WAKE_MODEL`) with its sentencepiece model (`bpe.model`, a unigram model: the split with the
+//! highest score), and the lines of keywords quickai-voice `--wake` is given; how easily it wakes; and the check that
+//! what was written down after a wake begins with the word, which keeps a false wake (a word merely like it) from
+//! becoming a question.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+/// The bonus each token of the word gets in the spotter's search (sherpa-onnx's `:boost`); measured with 1.5.
+pub const BOOST: f32 = 1.5;
+
+/// The spotter's threshold for a sensitivity of 0 (seldom by mistake) to 1 (easily): 0.40 to 0.10, 0.25 in the middle
+/// (the threshold the wake words were measured with). `strict` is while an answer is read aloud: its own voice is
+/// heard too, so it wakes less easily then.
+pub fn threshold(sensitivity: f32, strict: bool) -> f32 {
+    let t = 0.40 - 0.30 * sensitivity.clamp(0.0, 1.0);
+    if strict {
+        (t + 0.10).min(0.6)
+    } else {
+        t
+    }
+}
+
+/// The word as the model's text: capitals, the apostrophe kept, anything else between words a single space. `None`
+/// when it has a letter the model cannot spell (it knows A to Z), or no letter at all.
+pub fn normalized(word: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut space = false;
+    for c in word.chars() {
+        if c.is_ascii_alphabetic() || c == '\'' {
+            if space && !out.is_empty() {
+                out.push(' ');
+            }
+            space = false;
+            out.push(c.to_ascii_uppercase());
+        } else if c.is_whitespace() || c == '-' || c == ',' || c == '.' || c == '!' {
+            space = true;
+        } else {
+            return None;
+        }
+    }
+    out.chars().any(|c| c.is_ascii_alphabetic()).then_some(out)
+}
+
+/// Why `word` cannot be a wake word, in a sentence; `None` when it can. (It may still wake poorly: Settings' Try it
+/// shows that.)
+pub fn unusable(word: &str) -> Option<String> {
+    let Some(n) = normalized(word) else {
+        return Some(if word.trim().is_empty() {
+            "Type a word.".into()
+        } else {
+            "Use the letters A to Z: the wake word's model is English.".into()
+        });
+    };
+    let letters = n.chars().filter(char::is_ascii_alphabetic).count();
+    if letters < 4 {
+        return Some(
+            "A word this short wakes it by mistake: use one of two or three syllables.".into(),
+        );
+    }
+    if n.split(' ').count() > 4 {
+        return Some("Use one to four words.".into());
+    }
+    None
+}
+
+/// The word is short enough that it may wake by mistake more often (said under the word in Settings).
+pub fn short(word: &str) -> bool {
+    normalized(word).is_some_and(|n| n.chars().filter(char::is_ascii_alphabetic).count() < 6)
+}
+
+/// A sentencepiece unigram model, enough to split a word: each piece and its score.
+pub struct Tokenizer {
+    pieces: HashMap<String, f32>,
+    longest: usize,
+}
+
+/// What `bpe.model` says of a piece: a normal one, or one of control (`<blk>`, `<unk>`), which a word never uses.
+const NORMAL: u64 = 1;
+
+impl Tokenizer {
+    pub fn load(path: &Path) -> Result<Tokenizer, String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Tokenizer::from_bytes(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Reads a sentencepiece `ModelProto` (protocol buffers): its pieces are field 1, each a message of the piece
+    /// (field 1), its score (field 2, a float) and its kind (field 3).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Tokenizer, String> {
+        let mut pieces = HashMap::new();
+        let mut longest = 0;
+        let mut at = 0;
+        while at < bytes.len() {
+            let (key, next) = varint(bytes, at)?;
+            at = next;
+            let (field, wire) = (key >> 3, key & 7);
+            if field == 1 && wire == 2 {
+                let (len, next) = varint(bytes, at)?;
+                let end = next
+                    .checked_add(len as usize)
+                    .filter(|&e| e <= bytes.len())
+                    .ok_or("a piece runs past the end")?;
+                if let Some((piece, score)) = piece_of(&bytes[next..end])? {
+                    longest = longest.max(piece.chars().count());
+                    pieces.insert(piece, score);
+                }
+                at = end;
+            } else {
+                at = skip(bytes, at, wire)?;
+            }
+        }
+        if pieces.is_empty() {
+            return Err("not a sentencepiece model: no pieces".into());
+        }
+        Ok(Tokenizer { pieces, longest })
+    }
+
+    /// The pieces of `text` (already `normalized`), as sentencepiece splits it: each word begins with `▁`, and the
+    /// split is the one whose scores add up highest. An error names a letter no piece has.
+    pub fn split(&self, text: &str) -> Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        for word in text.split(' ').filter(|w| !w.is_empty()) {
+            let chars: Vec<char> = std::iter::once('▁').chain(word.chars()).collect();
+            let n = chars.len();
+            // best[i]: the highest score of a split of the first i characters, and where its last piece began
+            let mut best: Vec<Option<(f32, usize)>> = vec![None; n + 1];
+            best[0] = Some((0.0, 0));
+            for end in 1..=n {
+                for start in end.saturating_sub(self.longest)..end {
+                    let Some((before, _)) = best[start] else {
+                        continue;
+                    };
+                    let piece: String = chars[start..end].iter().collect();
+                    if let Some(score) = self.pieces.get(&piece) {
+                        let total = before + score;
+                        if best[end].is_none_or(|(b, _)| total > b) {
+                            best[end] = Some((total, start));
+                        }
+                    }
+                }
+            }
+            if best[n].is_none() {
+                let missing = (1..=n).find(|&i| best[i].is_none()).unwrap_or(n);
+                return Err(format!(
+                    "the wake word's model cannot spell “{}”",
+                    chars[missing - 1]
+                ));
+            }
+            let mut split = Vec::new();
+            let mut end = n;
+            while end > 0 {
+                let (_, start) = best[end].expect("a split reaches here");
+                split.push(chars[start..end].iter().collect::<String>());
+                end = start;
+            }
+            split.reverse();
+            out.extend(split);
+        }
+        Ok(out)
+    }
+
+    /// The keyword lines of `word` for quickai-voice `--wake`: its tokens, the boost and a label.
+    pub fn keyword_lines(&self, word: &str) -> Result<String, String> {
+        if let Some(why) = unusable(word) {
+            return Err(why);
+        }
+        let text = normalized(word).unwrap_or_default();
+        let tokens = self.split(&text)?;
+        Ok(format!(
+            "{} :{BOOST} @{}\n",
+            tokens.join(" "),
+            text.replace(' ', "_")
+        ))
+    }
+}
+
+fn varint(bytes: &[u8], mut at: usize) -> Result<(u64, usize), String> {
+    let mut value = 0u64;
+    for shift in (0..64).step_by(7) {
+        let b = *bytes
+            .get(at)
+            .ok_or("the model ends in the middle of a number")?;
+        at += 1;
+        value |= u64::from(b & 0x7f) << shift;
+        if b & 0x80 == 0 {
+            return Ok((value, at));
+        }
+    }
+    Err("a number too long".into())
+}
+
+fn skip(bytes: &[u8], at: usize, wire: u64) -> Result<usize, String> {
+    let end = match wire {
+        0 => varint(bytes, at)?.1,
+        1 => at + 8,
+        2 => {
+            let (len, next) = varint(bytes, at)?;
+            next.checked_add(len as usize).ok_or("a length too long")?
+        }
+        5 => at + 4,
+        _ => return Err(format!("a field of kind {wire}")),
+    };
+    if end > bytes.len() {
+        return Err("a field runs past the end".into());
+    }
+    Ok(end)
+}
+
+/// A piece of a model: its text and score, or `None` for a piece of control.
+fn piece_of(bytes: &[u8]) -> Result<Option<(String, f32)>, String> {
+    let (mut piece, mut score, mut kind) = (None, 0.0f32, NORMAL);
+    let mut at = 0;
+    while at < bytes.len() {
+        let (key, next) = varint(bytes, at)?;
+        at = next;
+        match (key >> 3, key & 7) {
+            (1, 2) => {
+                let (len, next) = varint(bytes, at)?;
+                let end = next + len as usize;
+                let text = bytes
+                    .get(next..end)
+                    .ok_or("a piece's text runs past its end")?;
+                piece = Some(String::from_utf8_lossy(text).into_owned());
+                at = end;
+            }
+            (2, 5) => {
+                let raw = bytes.get(at..at + 4).ok_or("a score runs past its end")?;
+                score = f32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+                at += 4;
+            }
+            (3, 0) => {
+                let (k, next) = varint(bytes, at)?;
+                kind = k;
+                at = next;
+            }
+            (_, wire) => at = skip(bytes, at, wire)?,
+        }
+    }
+    Ok(piece
+        .filter(|p| kind == NORMAL && !p.starts_with('<'))
+        .map(|p| (p, score)))
+}
+
+/// Words people say before the wake word ("Hey Sebastian", "OK, Sebastian").
+const LEAD_INS: [&str; 12] = [
+    "hey", "hi", "hello", "ok", "okay", "oh", "so", "um", "uh", "yo", "a", "and",
+];
+
+/// The words of `text` in lower case, letters and digits only (an apostrophe kept).
+pub fn words_of(text: &str) -> Vec<String> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// What was said after the wake word, when what was written down begins with it (after words like "hey" or "OK");
+/// `None` when it does not: the spotter woke on something else. The words after it keep their writing.
+pub fn after_wake_word(text: &str, word: &str) -> Option<String> {
+    let wanted: String = words_of(word).concat();
+    if wanted.is_empty() {
+        return None;
+    }
+    // where each word of the text begins and ends, to give back the rest as it was written
+    let mut spans = Vec::new();
+    let mut start = None;
+    for (i, c) in text.char_indices() {
+        let part = c.is_alphanumeric() || c == '\'';
+        match (part, start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                spans.push((s, i));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        spans.push((s, text.len()));
+    }
+    let lower: Vec<String> = spans
+        .iter()
+        .map(|&(s, e)| text[s..e].to_lowercase())
+        .collect();
+    // the word may be written as one word or several ("Sebastian", "Sebas Tian"), after a lead-in or two
+    for first in 0..lower.len().min(3) {
+        if lower[..first]
+            .iter()
+            .any(|w| !LEAD_INS.contains(&w.as_str()))
+        {
+            break;
+        }
+        let mut joined = String::new();
+        for (k, w) in lower.iter().enumerate().skip(first).take(4) {
+            joined.push_str(w);
+            if close_enough(&joined, &wanted) {
+                let rest = spans.get(k + 1).map_or("", |&(s, _)| &text[s..]);
+                return Some(rest.trim().to_string());
+            }
+            if joined.chars().count() > wanted.chars().count() + 3 {
+                break;
+            }
+        }
+    }
+    None
+}
+
+/// `heard` is `wanted` as a speech model might write it: at most one letter in four different.
+fn close_enough(heard: &str, wanted: &str) -> bool {
+    let n = wanted.chars().count();
+    edit_distance(heard, wanted) <= (n / 4).max(1)
+}
+
+pub fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut prev = row[0];
+        row[0] = i;
+        for j in 1..=b.len() {
+            let here = row[j];
+            row[j] = if a[i - 1] == b[j - 1] {
+                prev
+            } else {
+                1 + prev.min(row[j]).min(row[j - 1])
+            };
+            prev = here;
+        }
+    }
+    row[b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A model of a few pieces, as protocol buffers: what `bpe.model` holds, small.
+    fn model(pieces: &[(&str, f32, u64)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (text, score, kind) in pieces {
+            let mut p = vec![0x0a, text.len() as u8];
+            p.extend(text.as_bytes());
+            p.push(0x15);
+            p.extend(score.to_le_bytes());
+            p.extend([0x18, *kind as u8]);
+            out.push(0x0a);
+            out.push(p.len() as u8);
+            out.extend(p);
+        }
+        // a field it does not read (the trainer's), which it skips
+        out.extend([0x12, 0x02, 0x08, 0x01]);
+        out
+    }
+
+    #[test]
+    fn p3_i76_it_splits_a_word_as_sentencepiece_does_the_highest_scores_winning() {
+        let t = Tokenizer::from_bytes(&model(&[
+            ("<blk>", 0.0, 4),
+            ("▁SE", -5.0, 1),
+            ("B", -4.0, 1),
+            ("AS", -6.0, 1),
+            ("A", -3.0, 1),
+            ("S", -3.0, 1),
+            ("T", -3.5, 1),
+            ("IAN", -7.0, 1),
+            ("I", -3.0, 1),
+            ("N", -3.0, 1),
+            ("▁", -2.0, 1),
+            ("E", -3.0, 1),
+        ]))
+        .unwrap();
+        // AS (-6) beats A + S (-6.0): equal, the first found is kept; IAN (-7) beats I + A + N (-9)
+        let split = t.split("SEBASTIAN").unwrap();
+        assert_eq!(split.concat(), "▁SEBASTIAN");
+        assert!(split.contains(&"IAN".to_string()), "{split:?}");
+        assert_eq!(split[0], "▁SE");
+        let lines = t.keyword_lines("Sebastian").unwrap();
+        assert!(lines.starts_with("▁SE B "), "{lines}");
+        assert!(lines.ends_with(" :1.5 @SEBASTIAN\n"), "{lines}");
+        // a letter no piece has is said
+        assert!(t.split("SEBASTIANZ").unwrap_err().contains('Z'));
+    }
+
+    /// With the real model (`QUICKAI_TEST_WAKE_MODEL`: the folder of `WAKE_MODEL`), the splits sentencepiece itself
+    /// makes (sentencepiece 0.2.1 in Python, 2026-12-04). Without it, nothing is checked.
+    #[test]
+    fn it_splits_as_sentencepiece_does_with_the_real_model() {
+        let Some(dir) = std::env::var_os("QUICKAI_TEST_WAKE_MODEL") else {
+            return;
+        };
+        let t = Tokenizer::load(&std::path::Path::new(&dir).join("bpe.model")).unwrap();
+        for (word, pieces) in [
+            ("SEBASTIAN", "▁SE B AS T IAN"),
+            ("OCTAVIA", "▁O C TA VI A"),
+            ("MAXIMILIAN", "▁MA X IM IL IAN"),
+            ("ALEXA", "▁A LE X A"),
+            ("BARTHOLOMEW", "▁B AR T HO LO ME W"),
+            ("HEY DREO", "▁HE Y ▁DR E O"),
+            ("HEY ZEPHYR", "▁ Z E PH Y R"),
+        ] {
+            let got = t.split(word).unwrap().join(" ");
+            let want = if word == "HEY ZEPHYR" {
+                format!("▁HE Y {pieces}")
+            } else {
+                pieces.to_string()
+            };
+            assert_eq!(got, want, "{word}");
+        }
+    }
+
+    #[test]
+    fn a_wake_word_is_letters_of_some_length() {
+        assert_eq!(
+            normalized("  hey,  Sebastian!"),
+            Some("HEY SEBASTIAN".into())
+        );
+        assert_eq!(normalized("O'Brien"), Some("O'BRIEN".into()));
+        assert_eq!(normalized("Zoë"), None);
+        assert!(unusable("Hi").is_some());
+        assert!(unusable("").is_some());
+        assert!(unusable("Sebastian").is_none());
+        assert!(short("Kiko"));
+        assert!(!short("Sebastian"));
+        assert!(threshold(0.5, false) > threshold(1.0, false));
+        assert!(threshold(0.5, true) > threshold(0.5, false));
+    }
+
+    #[test]
+    fn p3_i77_what_was_written_must_begin_with_the_wake_word() {
+        let w = "Sebastian";
+        assert_eq!(
+            after_wake_word("Sebastian, what time is it?", w).as_deref(),
+            Some("what time is it?")
+        );
+        assert_eq!(
+            after_wake_word("Hey Sebastian what's the weather", w).as_deref(),
+            Some("what's the weather")
+        );
+        // as a speech model writes a name it does not know well
+        assert_eq!(
+            after_wake_word("Sebastien. Set a timer.", w).as_deref(),
+            Some("Set a timer.")
+        );
+        assert_eq!(after_wake_word("Sebastian.", w).as_deref(), Some(""));
+        // the word in the middle of something said to someone else
+        assert_eq!(after_wake_word("and then Sebastian said hello", w), None);
+        assert_eq!(after_wake_word("Okay, so the keys are where?", w), None);
+        // a word of two words, written with a comma between them
+        assert_eq!(
+            after_wake_word("Good, Morning. What is the time?", "Good Morning").as_deref(),
+            Some("What is the time?")
+        );
+    }
+}

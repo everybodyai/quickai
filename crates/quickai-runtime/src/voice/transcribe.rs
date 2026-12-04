@@ -111,7 +111,7 @@ impl Transcriber {
 pub fn program_for(engine: SpeechEngine) -> Option<PathBuf> {
     match engine {
         SpeechEngine::Whisper => program(),
-        SpeechEngine::Omnilingual => super::voices::program(),
+        SpeechEngine::Omnilingual | SpeechEngine::Spotter => super::voices::program(),
     }
 }
 
@@ -384,6 +384,9 @@ pub fn missing_for(engine: SpeechEngine) -> String {
         SpeechEngine::Whisper => missing(),
         SpeechEngine::Omnilingual => "QuickAI's voice program (quickai-voice), which the Omnilingual model needs, is \
                                       not on this computer: download the model again in Settings › Voice"
+            .into(),
+        SpeechEngine::Spotter => "QuickAI's voice program (quickai-voice), which listens for the wake word, is not \
+                                  on this computer: turn the wake word off and on in Settings › Voice"
             .into(),
     }
 }

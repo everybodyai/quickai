@@ -44,7 +44,8 @@ computer; it goes online only for what you ask of it, such as downloads and the 
 - **Voice (experimental).** Once you enable voice in **Settings → Voice**, the microphone in the chat transcribes
   what you say in any of 135 languages, **Read aloud** reads answers with one of 206 voices for 98 languages, each
   downloaded on request (Kokoro, Piper, Meta's MMS and others), or with one of your own, and hands-free mode lets you
-  hold a conversation without pressing anything. QuickAI is designed to keep your voice on your computer as well.
+  hold a conversation without pressing anything. A wake word, if you turn it on, starts a spoken conversation that ends
+  by itself. QuickAI is designed to keep your voice on your computer as well.
 - **Runs on everyday hardware.** GPU acceleration through Vulkan on AMD, NVIDIA and Intel, and Metal on Apple
   silicon. Before you start a model, QuickAI suggests one that fits your memory and estimates how fast it will run
   on the graphics card, the processor, or both.
@@ -146,6 +147,10 @@ speak, or hold **Ctrl+Space**. Your words appear in the box, where you can edit 
 below a response reads it with a voice you install, highlighting the sentence being read. **Hands-free** (in the **⋯**
 menu, or Ctrl+Shift+Space) listens, sends what you said when you pause, reads the response aloud and listens again;
 **Back to chat**, or **Esc**, stops the voice and returns to the chat, where the response stays.
+**Listen for a wake word** (off by default) waits for a word, **Sebastian** unless you choose another, and then holds a
+spoken conversation in the open chat: it ends when you say "thanks" or "that is all", when the model judges that you
+are done, or after a few seconds of silence. While it waits, the microphone stays open and its sound stays on your
+computer; a chip at the top right of the chat shows it and pauses it.
 
 All processing happens on your computer: [quickai-whisper](https://github.com/everybodyai/quickai-whisper), built on
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp), transcribes your speech on the processor. The speech model

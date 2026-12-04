@@ -69,13 +69,38 @@ pub(super) enum Phase {
 pub(super) struct HandsFree {
     pub(super) phase: Phase,
     /// The person's message the answer is to: the turns after it are its answer.
-    after: Option<usize>,
+    pub(super) after: Option<usize>,
     /// The answer that was read (or shown, muted), so that it is not read twice.
-    read_turn: Option<usize>,
+    pub(super) read_turn: Option<usize>,
     /// What was heard last.
-    heard: String,
+    pub(super) heard: String,
     /// Something to say under the sign (nothing was heard; the answer failed).
-    note: Option<String>,
+    pub(super) note: Option<String>,
+    /// The wake word started it (C231): it ends by itself, and it waits for the word again after.
+    pub(super) woken: bool,
+    /// Listening for more without the wake word: since when, and for how long.
+    pub(super) follow_up: Option<(Instant, Duration)>,
+    /// What is written down next must begin with the wake word (it was just heard), which is then taken off.
+    pub(super) check_wake: bool,
+    /// The model ended its answer with the end mark: the conversation ends once it is read.
+    pub(super) model_closed: bool,
+}
+
+impl HandsFree {
+    /// Hands-free at `phase`, nothing heard yet, not started by the wake word.
+    pub(super) fn new(phase: Phase) -> HandsFree {
+        HandsFree {
+            phase,
+            after: None,
+            read_turn: None,
+            heard: String::new(),
+            note: None,
+            woken: false,
+            follow_up: None,
+            check_wake: false,
+            model_closed: false,
+        }
+    }
 }
 
 /// A reading aloud going on.
@@ -87,7 +112,7 @@ pub(super) struct Reading {
     index: Option<usize>,
     /// An answer still being written: its sentences as they come, and how much of its text was taken.
     feed: Option<(SentenceFeed, usize)>,
-    hands_free: bool,
+    pub(super) hands_free: bool,
 }
 
 impl Reading {
@@ -121,16 +146,16 @@ pub(super) enum Card {
 }
 
 #[cfg(feature = "voice")]
-struct Listening {
-    rec: capture::Recording,
-    purpose: Purpose,
-    started: Instant,
-    samples: Vec<f32>,
-    vad: Vad,
+pub(super) struct Listening {
+    pub(super) rec: capture::Recording,
+    pub(super) purpose: Purpose,
+    pub(super) started: Instant,
+    pub(super) samples: Vec<f32>,
+    pub(super) vad: Vad,
     /// Someone began to talk.
-    voiced: bool,
+    pub(super) voiced: bool,
     /// How loud the last moments were, for the bars.
-    levels: VecDeque<f32>,
+    pub(super) levels: VecDeque<f32>,
 }
 
 /// Talking to QuickAI: what the window keeps of it.
@@ -138,11 +163,17 @@ struct Listening {
 pub(super) struct Talk {
     pub(super) settings: VoiceSettings,
     #[cfg(feature = "voice")]
-    listening: Option<Listening>,
+    pub(super) listening: Option<Listening>,
+    /// Waiting for the wake word (C231), and the spotter between waits.
+    #[cfg(feature = "voice")]
+    pub(super) standby: Option<crate::voice::standby::Standby>,
+    #[cfg(feature = "voice")]
+    pub(super) spotter: Option<crate::voice::standby::Spotter>,
+    pub(super) wake: super::wake::WakeState,
     #[cfg(feature = "voice")]
     transcriber: Option<Transcriber>,
     /// A recording being written down, and what for.
-    writing: Option<(u64, Purpose)>,
+    pub(super) writing: Option<(u64, Purpose)>,
     next: u64,
     speaker: Option<Speaker>,
     pub(super) reading: Option<Reading>,
@@ -385,6 +416,7 @@ impl App {
     /// The person changed something of the voice: it is kept.
     fn voice_changed(&mut self) {
         self.save_settings();
+        self.wake_settings_changed();
         // what reads may have changed: the next reading starts it again, with the choice as it is now
         self.stop_reading();
         self.talk.speaker = None;
@@ -529,6 +561,11 @@ impl App {
     }
 
     /// Whether a message can be sent now: a model runs and the box takes it.
+    /// A speech model (or the wake word's) is being downloaded or unpacked.
+    pub(super) fn speech_download_busy(&self) -> bool {
+        self.talk.download.is_some() || self.talk.speech_unpacking.is_some()
+    }
+
     fn chat_ready(&self) -> bool {
         self.chat_running() && (self.chat_model().is_some() || self.setup_in_use().is_some())
     }
@@ -582,7 +619,12 @@ impl App {
                 }
                 return;
             }
-            match capture::start(self.talk.settings.microphone.as_deref()) {
+            // the microphone the wake word waits on is taken over, rather than a second one opened (C231)
+            let rec = match self.take_standby_recording() {
+                Some(rec) => Ok(rec),
+                None => capture::start(self.talk.settings.microphone.as_deref()),
+            };
+            match rec {
                 Ok(rec) => {
                     self.talk.card = None;
                     self.talk.listening = Some(Listening {
@@ -677,6 +719,22 @@ impl App {
             l.voiced = true;
         }
         let purpose = l.purpose;
+        // a conversation the wake word started listens for more only for a while (C231): talking stops the clock
+        let talking = l.vad.talking();
+        let mut timed_out = false;
+        if purpose == Purpose::HandsFree {
+            if let Some(hf) = &mut self.talk.hands_free {
+                if heard == Heard::Began && !hf.check_wake {
+                    hf.follow_up = None;
+                }
+                if let Some((since, within)) = hf.follow_up {
+                    timed_out = since.elapsed() > within && !talking;
+                }
+            }
+        }
+        let Some(l) = &mut self.talk.listening else {
+            return;
+        };
         // before anyone talks, hands-free keeps only the last half second
         if purpose == Purpose::HandsFree && !l.voiced && l.samples.len() > PRE_ROLL * 2 {
             let drop = l.samples.len() - PRE_ROLL;
@@ -710,6 +768,8 @@ impl App {
                 "only silence came from it".into(),
             )));
             self.talk.hands_free = None;
+        } else if timed_out {
+            self.follow_up_over(ctx);
         } else if ends {
             self.stop_listening(true, ctx);
         }
@@ -895,12 +955,14 @@ impl App {
             self.stop_reading();
             return;
         };
-        let mut fresh = Vec::new();
-        if turn.text.len() > *taken && turn.text.is_char_boundary(*taken) {
-            fresh = feed.push(&turn.text[*taken..]);
-            *taken = turn.text.len();
-        }
         let done = !(replying && last == Some(r.turn));
+        // the end mark a model closes a spoken conversation with is never read (C231)
+        let (text, _) = crate::voice::conversation::without_end_mark(&turn.text, done);
+        let mut fresh = Vec::new();
+        if text.len() > *taken && text.is_char_boundary(*taken) {
+            fresh = feed.push(&text[*taken..]);
+            *taken = text.len();
+        }
         if done {
             fresh.extend(feed.finish());
             r.feed = None;
@@ -988,13 +1050,7 @@ impl App {
             self.stop_listening(false, ctx);
         }
         self.stop_reading();
-        self.talk.hands_free = Some(HandsFree {
-            phase: Phase::Listening,
-            after: None,
-            read_turn: None,
-            heard: String::new(),
-            note: None,
-        });
+        self.talk.hands_free = Some(HandsFree::new(Phase::Listening));
         self.start_listening(Purpose::HandsFree, ctx);
     }
 
@@ -1073,6 +1129,10 @@ impl App {
         if self.talk.hands_free.is_none() {
             return;
         }
+        // a conversation the wake word started: the word taken off, what only ends it, what noise made (C231)
+        let Some(text) = self.wake_heard(text, ctx) else {
+            return;
+        };
         if text.is_empty() {
             if let Some(hf) = &mut self.talk.hands_free {
                 hf.note = Some("Nothing was heard. Say it again.".into());
@@ -1141,10 +1201,16 @@ impl App {
             };
         }
         if !busy && !reading && (heard_all || error.is_some()) {
+            let woken = self.talk.hands_free.as_ref().is_some_and(|h| h.woken);
             if let Some(hf) = &mut self.talk.hands_free {
-                if let Some(why) = error {
+                if let Some(why) = error.clone() {
                     hf.note = Some(why);
                 }
+            }
+            if woken {
+                // it ends, or listens for more for a while (C231)
+                self.after_spoken_answer(error, ctx);
+                return;
             }
             self.listen_again(ctx);
         } else if !busy && !reading && !heard_all {
@@ -1157,6 +1223,12 @@ impl App {
 
     pub(super) fn poll_talk(&mut self, ctx: &egui::Context) {
         self.talk_keys(ctx);
+        self.poll_talk_hidden(ctx);
+    }
+
+    /// What `poll_talk` does but the keys: also while the window is minimized and draws nothing (`App::logic`), so
+    /// that a conversation the wake word started goes on by voice (C231).
+    pub(super) fn poll_talk_hidden(&mut self, ctx: &egui::Context) {
         self.poll_speech_download(ctx);
         #[cfg(feature = "voice")]
         {
@@ -1168,6 +1240,7 @@ impl App {
         self.step_hands_free(ctx);
         self.poll_voice_download(ctx);
         self.poll_trial(ctx);
+        self.poll_wake(ctx);
     }
 
     /// Ctrl+Space held records for the box; Ctrl+Shift+Space starts and ends hands-free; Escape goes back to the chat from
@@ -1211,7 +1284,7 @@ impl App {
         });
         if toggle {
             if self.talk.hands_free.is_some() {
-                self.end_hands_free(ctx);
+                self.leave_hands_free(ctx);
             } else {
                 self.start_hands_free(ctx);
             }
@@ -1242,7 +1315,7 @@ impl App {
         if escape {
             if self.talk.hands_free.is_some() {
                 // back to the chat: the voice stops, and the answer goes on being written there
-                self.end_hands_free(ctx);
+                self.leave_hands_free(ctx);
             } else {
                 // what is read aloud and the answer that is written stop together
                 let reading = self.talk.reading.is_some();
@@ -1290,8 +1363,9 @@ impl App {
                 place: place.clone(),
             })
             .collect();
-        // Omnilingual is run by quickai-voice: it comes too when it is not here, and is unpacked once it has
-        if model.engine == SpeechEngine::Omnilingual && voices::program().is_none() {
+        // Omnilingual and the wake word are run by quickai-voice: it comes too when it is not here, and is unpacked once
+        // it has
+        if model.engine != SpeechEngine::Whisper && voices::program().is_none() {
             let Some(asset) = VOICE_PROGRAM.here() else {
                 self.talk.card = Some(Card::Said {
                     title: "The speech model cannot run here".into(),
@@ -1452,6 +1526,7 @@ impl App {
              held). Press and hold for hands-free.",
         );
         self.talk.mic_rect = Some(mic.rect);
+        self.paint_wake_dot(ui.painter(), mic.rect);
         super::help::mark_spot(ui, super::help::Spot::Mic, mic.rect);
         // a click writes what is said into the box; held down, it starts hands-free, with a ring that fills while it is
         // held, and letting go then does nothing more
@@ -1602,6 +1677,11 @@ impl App {
             .filter(|r| r.hands_free)
             .and_then(|r| r.sentence())
             .map(str::to_string);
+        // a conversation the wake word started says so, and how long it listens for more (C231)
+        let wake_words = self.wake_cover_words(phase);
+        let left = self.follow_up_left();
+        let interrupt_word = (phase == Phase::Answering && self.in_wake_conversation())
+            .then(|| format!("Say “{}” to interrupt.", self.talk.settings.wake.word));
         let mut action: Option<&str> = None;
         egui::Area::new(egui::Id::new("hands_free"))
             .fixed_pos(rect.min)
@@ -1630,6 +1710,9 @@ impl App {
                     colour.gamma_multiply(0.12),
                 );
                 painter.circle_filled(centre, side, p.card.lerp_to_gamma(colour, 0.3));
+                if let Some(part) = left {
+                    paint_ring(painter, centre, side + 6.0, part, colour);
+                }
                 if matches!(phase, Phase::Writing | Phase::Waiting) {
                     egui::Spinner::new()
                         .size(side * 0.6)
@@ -1649,6 +1732,7 @@ impl App {
                         p.text,
                     );
                 }
+                let title = wake_words.as_ref().map_or(title, |(t, _)| t.as_str());
                 let mut y = centre.y + side + 34.0;
                 let title_font = egui::FontId::new(19.0, theme::semibold(ui));
                 let g = painter.layout_no_wrap(title.to_string(), title_font, p.text);
@@ -1670,6 +1754,10 @@ impl App {
                     Phase::Waiting => format!("“{}”", heard),
                     Phase::Answering => reading.map(|s| format!("“{s}”")).unwrap_or_default(),
                 };
+                let sub = match &wake_words {
+                    Some((_, words)) if !words.is_empty() && phase != Phase::Answering => words.clone(),
+                    _ => sub,
+                };
                 let width = (area.width() - 60.0).max(120.0);
                 let body = egui::TextStyle::Body.resolve(ui.style());
                 let g = painter.layout(sub, body.clone(), p.muted, width);
@@ -1679,6 +1767,11 @@ impl App {
                     p.muted,
                 );
                 y += g.size().y + 10.0;
+                if let Some(words) = interrupt_word {
+                    let g = painter.layout(words, body.clone(), p.muted, width);
+                    painter.galley(egui::pos2(centre.x - g.size().x / 2.0, y), g.clone(), p.muted);
+                    y += g.size().y + 10.0;
+                }
                 if let Some(note) = note {
                     let g = painter.layout(note, body, p.warn, width);
                     painter.galley(egui::pos2(centre.x - g.size().x / 2.0, y), g, p.warn);
@@ -1748,7 +1841,7 @@ impl App {
         match action {
             Some("mute") => self.toggle_hands_free_mute(),
             Some("interrupt") => self.interrupt_hands_free(ctx),
-            Some("end") => self.end_hands_free(ctx),
+            Some("end") => self.leave_hands_free(ctx),
             _ => {}
         }
         if phase == Phase::Listening {
@@ -2563,6 +2656,8 @@ impl App {
             row_line(ui);
             self.show_trial(ui, &ctx);
         });
+        // the wake word (C231, W1)
+        changed |= self.show_wake_settings(ui, &ctx);
         ui.add_space(14.0);
         ui.label(theme::muted("ANSWERS").small());
         ui.add_space(4.0);
@@ -3169,11 +3264,9 @@ mod tests {
             crate::app::chat::Turn::said(false, "Two raised beds"),
         ];
         app.talk.hands_free = Some(HandsFree {
-            phase: Phase::Answering,
             after: Some(0),
-            read_turn: None,
             heard: "Plan a garden".into(),
-            note: None,
+            ..HandsFree::new(Phase::Answering)
         });
         app.end_hands_free(&ctx);
         assert!(app.talk.hands_free.is_none());
@@ -3182,11 +3275,9 @@ mod tests {
         app.chat.turns.pop();
         app.chat.waiting_for_tools = true;
         app.talk.hands_free = Some(HandsFree {
-            phase: Phase::Waiting,
             after: Some(0),
-            read_turn: None,
             heard: "Plan a garden".into(),
-            note: None,
+            ..HandsFree::new(Phase::Waiting)
         });
         app.end_hands_free(&ctx);
         assert_eq!(app.talk.auto_turn, Some(1));

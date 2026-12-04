@@ -3015,6 +3015,10 @@ impl App {
         // under the log
         let box_id = egui::Id::new(CHAT_BOX_HEIGHT);
         let box_height = ui.data(|d| d.get_temp::<f32>(box_id)).unwrap_or(64.0);
+        // the wake word's chip has a strip of its own at the top, so that it never covers a message (C231)
+        if self.wake_chip_shown() {
+            ui.add_space(super::wake::CHIP_STRIP);
+        }
         let room = (ui.available_height() - box_height).max(40.0);
         let mut regenerate = false;
         let mut edit = false;
@@ -3125,6 +3129,9 @@ impl App {
                             (Some(now), None) => now.clone(),
                             (None, _) => "…".to_string(),
                         }
+                    } else if typing && self.in_wake_conversation() {
+                        // the end mark a model closes a spoken conversation with is never shown (C231)
+                        crate::voice::conversation::without_end_mark(&turn.text, false).0
                     } else {
                         turn.text.clone()
                     };
@@ -3675,6 +3682,8 @@ impl App {
         }
         // hands-free covers the chat (C216, H1)
         self.show_hands_free(ui.ctx(), chat_rect);
+        // the wake word's chip at the top right (C231, S2)
+        self.show_wake_chip(ui.ctx(), chat_rect);
         if attach {
             if let Some(paths) = rfd::FileDialog::new()
                 .add_filter(

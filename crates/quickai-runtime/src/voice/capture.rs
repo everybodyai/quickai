@@ -7,7 +7,9 @@
 //!   that has none, and only the microphone says it cannot work there.
 //! - Windows and macOS: cpal (WASAPI, CoreAudio), resampled here.
 //! - `QUICKAI_FAKE_MIC=<file.wav>`: the file is played in the microphone's place, in real time, then silence (for
-//!   tests); `QUICKAI_FAKE_MIC=blocked` is a microphone the system keeps from the app.
+//!   tests); several files separated by `;` are one for each time the microphone is opened, in order, the last one
+//!   again after that (waiting for the wake word, then the conversation, C231); `QUICKAI_FAKE_MIC=blocked` is a
+//!   microphone the system keeps from the app.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -82,6 +84,19 @@ impl Recording {
     pub fn heard_sound(&self) -> bool {
         self.shared.sound.load(Ordering::Relaxed)
     }
+
+    /// A recording of `samples` (16 kHz mono) in a microphone's place: they come in real time, then silence (tests,
+    /// and `QUICKAI_FAKE_MIC`).
+    pub fn of_samples(samples: Vec<f32>) -> Recording {
+        let shared = Arc::new(Shared::default());
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker = fake::play_in(samples, Arc::clone(&shared), Arc::clone(&stop));
+        Recording {
+            shared,
+            stop,
+            worker: Some(worker),
+        }
+    }
 }
 
 impl Drop for Recording {
@@ -118,18 +133,21 @@ pub fn start(microphone: Option<&str>) -> Result<Recording, MicError> {
     let shared = Arc::new(Shared::default());
     let stop = Arc::new(AtomicBool::new(false));
     if let Some(fake) = std::env::var_os("QUICKAI_FAKE_MIC") {
-        let fake = std::path::PathBuf::from(fake);
-        if fake.as_os_str() == "blocked" {
+        let fake = fake.to_string_lossy().into_owned();
+        if fake == "blocked" {
             return Err(MicError::Blocked(
                 "the test's microphone is kept from apps".into(),
             ));
         }
-        let worker = fake::start(&fake, Arc::clone(&shared), Arc::clone(&stop))?;
-        return Ok(Recording {
-            shared,
-            stop,
-            worker: Some(worker),
-        });
+        static OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let files: Vec<&str> = fake.split(';').filter(|f| !f.is_empty()).collect();
+        let n = OPENED.fetch_add(1, Ordering::SeqCst);
+        let file = files
+            .get(n.min(files.len().saturating_sub(1)))
+            .copied()
+            .unwrap_or("");
+        let samples = fake::read_wav(std::path::Path::new(file)).map_err(MicError::NoMicrophone)?;
+        return Ok(Recording::of_samples(samples));
     }
     let worker = platform::start(microphone, Arc::clone(&shared), Arc::clone(&stop))?;
     Ok(Recording {
@@ -277,16 +295,18 @@ impl Resampler {
 }
 
 /// A WAV file played as the microphone.
+/// The samples of a WAV file of 16-bit PCM, at 16 kHz mono (a recording given in the microphone's place).
+pub use fake::read_wav;
+
 mod fake {
     use super::*;
 
-    pub fn start(
-        path: &std::path::Path,
+    pub fn play_in(
+        samples: Vec<f32>,
         shared: Arc<Shared>,
         stop: Arc<AtomicBool>,
-    ) -> Result<JoinHandle<()>, MicError> {
-        let samples = read_wav(path).map_err(MicError::NoMicrophone)?;
-        Ok(std::thread::spawn(move || {
+    ) -> JoinHandle<()> {
+        std::thread::spawn(move || {
             let chunk = (RATE / 50) as usize;
             let mut at = 0;
             while !stop.load(Ordering::SeqCst) {
@@ -301,7 +321,7 @@ mod fake {
                 shared.give(&piece);
                 std::thread::sleep(Duration::from_millis(20));
             }
-        }))
+        })
     }
 
     /// The samples of a WAV file of 16-bit PCM, at 16 kHz mono.

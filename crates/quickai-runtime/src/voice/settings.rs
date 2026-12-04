@@ -1,5 +1,5 @@
 //! What the person chose for talking to QuickAI (`app.voice` in the settings), and the speech models (whisper.cpp's,
-//! and Omnilingual ASR). The languages are `languages`.
+//! and Omnilingual ASR), and the wake word's model (C231). The languages are `languages`.
 
 use std::path::{Path, PathBuf};
 
@@ -44,6 +44,119 @@ pub struct VoiceSettings {
     /// What reads the answers aloud: English with Kokoro until the person chooses otherwise (QuickAI ships no voice:
     /// Kokoro is downloaded when they ask for it, and nothing is read until it is here).
     pub reader: Reader,
+    /// The wake word (C231): off until the person turns it on.
+    pub wake: WakeSettings,
+}
+
+/// The wake word a person says to start talking to QuickAI, and how a conversation it starts goes (C231).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WakeSettings {
+    /// QuickAI listens for the word while the voice is on. Off by default: the microphone is then open all the time.
+    pub enabled: bool,
+    /// The word, as the person typed it.
+    pub word: String,
+    /// How easily it wakes, 0 (seldom by mistake) to 1 (easily).
+    pub sensitivity: f32,
+    /// After an answer, how long it listens for more without the word, in seconds.
+    pub follow_up_s: u32,
+    /// "Thanks", "that is all", "goodbye" end the conversation.
+    pub end_on_words: bool,
+    /// The model may end the conversation, when it judges the person is done.
+    pub model_ends: bool,
+    /// A soft tone when it wakes, and another when the conversation ends.
+    pub tones: bool,
+    /// It also listens while QuickAI's window is minimized.
+    pub minimized: bool,
+}
+
+/// The wake word until the person types another: a name the small English spotter knows, said alone. Measured
+/// (2026-12-04) with ten of Kokoro's voices, three ways each, against 40 minutes of other speech: Octavia woke on 28 of
+/// 30, Maximilian 27, Jarvis 25, Sebastian, Alexa and Cassandra 24, Theodore 20, Penelope 18, "Hey Sebastian" 10, and
+/// words the model has to spell from letters ("Okapi") on none; none of these names woke it by mistake.
+pub const DEFAULT_WAKE_WORD: &str = "Sebastian";
+/// The choices of how long it listens for more after an answer.
+pub const FOLLOW_UP_CHOICES: [u32; 4] = [4, 8, 15, 30];
+
+impl Default for WakeSettings {
+    fn default() -> Self {
+        WakeSettings {
+            enabled: false,
+            word: DEFAULT_WAKE_WORD.into(),
+            sensitivity: 0.5,
+            follow_up_s: 8,
+            end_on_words: true,
+            model_ends: true,
+            tones: true,
+            minimized: true,
+        }
+    }
+}
+
+impl WakeSettings {
+    fn from_value(value: Option<&Value>) -> WakeSettings {
+        let d = WakeSettings::default();
+        let Some(v) = value.and_then(Value::as_object) else {
+            return d;
+        };
+        let flag =
+            |key: &str, default: bool| v.get(key).and_then(Value::as_bool).unwrap_or(default);
+        WakeSettings {
+            enabled: flag("enabled", d.enabled),
+            word: v
+                .get("word")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|w| !w.is_empty())
+                .map(str::to_string)
+                .unwrap_or(d.word),
+            sensitivity: v
+                .get("sensitivity")
+                .and_then(Value::as_f64)
+                .map(|s| (s as f32).clamp(0.0, 1.0))
+                .unwrap_or(d.sensitivity),
+            follow_up_s: v
+                .get("follow_up_s")
+                .and_then(Value::as_u64)
+                .map(|s| (s as u32).clamp(2, 60))
+                .unwrap_or(d.follow_up_s),
+            end_on_words: flag("end_on_words", d.end_on_words),
+            model_ends: flag("model_ends", d.model_ends),
+            tones: flag("tones", d.tones),
+            minimized: flag("minimized", d.minimized),
+        }
+    }
+
+    /// Only what differs from the default; nothing when nothing does.
+    fn to_value(&self) -> Option<Value> {
+        let d = WakeSettings::default();
+        let mut map = serde_json::Map::new();
+        if self.enabled != d.enabled {
+            map.insert("enabled".into(), json!(self.enabled));
+        }
+        if self.word != d.word {
+            map.insert("word".into(), json!(self.word));
+        }
+        if (self.sensitivity - d.sensitivity).abs() > 0.001 {
+            map.insert(
+                "sensitivity".into(),
+                json!((self.sensitivity * 100.0).round() / 100.0),
+            );
+        }
+        if self.follow_up_s != d.follow_up_s {
+            map.insert("follow_up_s".into(), json!(self.follow_up_s));
+        }
+        for (key, now, default) in [
+            ("end_on_words", self.end_on_words, d.end_on_words),
+            ("model_ends", self.model_ends, d.model_ends),
+            ("tones", self.tones, d.tones),
+            ("minimized", self.minimized, d.minimized),
+        ] {
+            if now != default {
+                map.insert(key.into(), json!(now));
+            }
+        }
+        (!map.is_empty()).then_some(Value::Object(map))
+    }
 }
 
 /// What reads the answers aloud. `voice` (in `VoiceSettings`) is the voice in it: a speaker's name of a pack, the
@@ -121,6 +234,7 @@ impl Default for VoiceSettings {
             hands_free_muted: false,
             read_symbols: false,
             reader: Reader::Pack(super::voices::DEFAULT_PACK.into()),
+            wake: WakeSettings::default(),
         }
     }
 }
@@ -169,6 +283,7 @@ impl VoiceSettings {
                 None => d.reader,
                 given => Reader::from_value(given),
             },
+            wake: WakeSettings::from_value(v.get("wake")),
         }
     }
 
@@ -217,6 +332,9 @@ impl VoiceSettings {
                 map.insert("reader".into(), reader);
             }
         }
+        if let Some(wake) = self.wake.to_value() {
+            map.insert("wake".into(), wake);
+        }
         (!map.is_empty()).then_some(Value::Object(map))
     }
 }
@@ -228,6 +346,8 @@ pub enum SpeechEngine {
     /// Meta's Omnilingual ASR: 1600 languages, the ones whisper writes poorly among them; it tells the language itself,
     /// and writes without capitals or punctuation.
     Omnilingual,
+    /// Not a model that writes down: the wake word's spotter (`WAKE_MODEL`), run by quickai-voice `--wake`.
+    Spotter,
 }
 
 /// A file of a speech model, pinned: its name in the repository (and on this computer), its size and its hash.
@@ -374,6 +494,54 @@ pub const SPEECH_MODELS: [SpeechModel; 5] = [
     },
 ];
 
+/// The wake word's model (C231): sherpa-onnx's keyword spotter for English, a streaming transducer of 3.3M parameters
+/// trained on GigaSpeech (k2-fsa, Apache-2.0), in 8 bits. It spots a word typed as text, with no training: the text
+/// is made into the model's tokens with its `bpe.model` (`wake::Tokenizer`). It spots words it learnt (names among
+/// them) well, and words it has to spell from letters poorly. The archive also holds the model in 32 bits, which is
+/// not kept.
+pub const WAKE_MODEL: SpeechModel = SpeechModel {
+    id: "wake-en",
+    name: "Wake word (English)",
+    engine: SpeechEngine::Spotter,
+    source: SpeechSource::Archive {
+        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/\
+              sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2",
+        name: "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2",
+        bytes: 17_626_723,
+        sha256: "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a",
+        inner: "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01",
+    },
+    folder: "wake-gigaspeech-3.3m",
+    files: &[
+        SpeechFile {
+            name: "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+            bytes: 4_807_159,
+            sha256: "1e721676515bcd42a186979733981213c66c80db680e1cc582dfedf3be76e678",
+        },
+        SpeechFile {
+            name: "decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+            bytes: 277_985,
+            sha256: "e40ff43297abe815e8898494c17e71bba2152d9d40fa3eb803f75d0f7533329a",
+        },
+        SpeechFile {
+            name: "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+            bytes: 163_380,
+            sha256: "eae9da0c7e1e6c6a3f4cc42d167899c388f6c6701b94cb96320e4f55df79624c",
+        },
+        SpeechFile {
+            name: "tokens.txt",
+            bytes: 5_006,
+            sha256: "fd2ded4050a55d2b1578870ba8697d02371980217806b7558bd0a5cc60f3ba53",
+        },
+        SpeechFile {
+            name: "bpe.model",
+            bytes: 244_837,
+            sha256: "c8a2a0129c4ab8e463164c142f82d25649661b122c8cd0b7aab5c9e80b90ad24",
+        },
+    ],
+    about: "Listens for the wake word; English",
+};
+
 pub fn speech_model(id: &str) -> Option<&'static SpeechModel> {
     SPEECH_MODELS.iter().find(|m| m.id == id)
 }
@@ -460,6 +628,23 @@ impl SpeechModel {
             let _ = std::fs::remove_dir_all(&staging);
             return Err(format!("{name} did not hold the speech model"));
         }
+        // only its files are kept: an archive may also hold the model in another precision, and tests
+        if let Ok(entries) = std::fs::read_dir(&unpacked) {
+            for entry in entries.flatten() {
+                let keep = entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|n| self.files.iter().any(|f| f.name == n));
+                if !keep {
+                    let path = entry.path();
+                    let _ = if path.is_dir() {
+                        std::fs::remove_dir_all(&path)
+                    } else {
+                        std::fs::remove_file(&path)
+                    };
+                }
+            }
+        }
         let target = self.dir_in(root);
         let _ = std::fs::remove_dir_all(&target);
         std::fs::rename(&unpacked, &target).map_err(|e| format!("{}: {e}", target.display()))?;
@@ -521,6 +706,7 @@ pub fn suggestion(language: &str, current: &SpeechModel) -> Option<&'static Spee
         SpeechEngine::Whisper => {
             current.id == "base" || current.engine == SpeechEngine::Omnilingual
         }
+        SpeechEngine::Spotter => false,
     };
     poorer.then_some(suggested)
 }
@@ -530,7 +716,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_defaults_are_kept_as_nothing_and_a_choice_comes_back() {
+    fn p3_i79_the_defaults_are_kept_as_nothing_and_a_choice_comes_back() {
         assert_eq!(VoiceSettings::default().to_value(), None);
         assert_eq!(VoiceSettings::from_value(None), VoiceSettings::default());
         let chosen = VoiceSettings {
@@ -550,6 +736,16 @@ mod tests {
                 url: "http://127.0.0.1:8880".into(),
                 model: "kokoro".into(),
                 key: String::new(),
+            },
+            wake: WakeSettings {
+                enabled: true,
+                word: "Octavia".into(),
+                sensitivity: 0.75,
+                follow_up_s: 15,
+                end_on_words: false,
+                model_ends: false,
+                tones: false,
+                minimized: false,
             },
         };
         let kept = chosen.to_value().unwrap();

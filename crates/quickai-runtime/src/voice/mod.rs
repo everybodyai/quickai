@@ -10,6 +10,8 @@
 //! - `spoken`: what a model wrote, made into what should be heard, and cut into sentences, also as it streams in.
 //! - `settings`: the person's choices (`app.voice`), the speech models and the languages.
 //! - `voices`: the voices to read aloud with, none of them shipped: packs to download, and the person's own.
+//! - `standby`, `wake_word`, `conversation`: the wake word (C231): waiting for it at little cost, the word as the
+//!   spotter knows it, and when a spoken conversation it started is over.
 //!
 //! Nothing of it leaves the computer: the microphone's samples go to the speech program beside the app, and the
 //! answers to the system's speech program.
@@ -18,16 +20,20 @@
 #[cfg(feature = "voice")]
 pub mod capture;
 #[cfg(feature = "voice")]
+pub mod standby;
+#[cfg(feature = "voice")]
 pub mod transcribe;
 #[cfg(feature = "voice")]
 pub mod vad;
 // reading aloud, which every build has
+pub mod conversation;
 mod engine;
 pub mod languages;
 pub mod settings;
 pub mod speak;
 pub mod spoken;
 pub mod voices;
+pub mod wake_word;
 
 /// The samples the microphone gives, a second of them.
 #[cfg_attr(not(feature = "voice"), allow(dead_code))]

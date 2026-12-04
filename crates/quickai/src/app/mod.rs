@@ -90,7 +90,9 @@ mod theme;
 mod tools;
 // talking to QuickAI: the microphone, reading aloud and hands-free (C216)
 mod talk;
+// the wake word: waiting for it, and the spoken conversation it starts (C231)
 mod values;
+mod wake;
 mod widgets;
 mod workbench;
 
@@ -1074,6 +1076,16 @@ pub(crate) fn calm_wake(ctx: egui::Context) -> impl Fn() + Send + Sync + 'static
 }
 
 impl eframe::App for App {
+    /// Minimized, eframe draws no frame and calls only this: a conversation the wake word started goes on by voice
+    /// (C231). Shown, `ui` does all of it.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().minimized == Some(true)) {
+            self.poll_chat();
+            self.poll_tools(ctx);
+            self.poll_talk_hidden(ctx);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.heartbeat.beat(self.running_now());
         for notice in self.heartbeat.take_notices() {
@@ -1123,6 +1135,8 @@ impl eframe::App for App {
         self.show_window(ui);
         // the card over the microphone (the speech model, a microphone that does not work)
         self.show_talk_card(ui.ctx());
+        // a conversation the wake word started, on top while the window is behind others (C231, M1)
+        self.show_wake_panel(ui.ctx());
         // the ring of Help's Show me and the tour, over what the main window drew
         self.show_help_marks(ui.ctx());
         if self.delete_asked_in_window {

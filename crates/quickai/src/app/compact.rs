@@ -523,12 +523,20 @@ impl App {
     /// (only once the person chose, and only for a model that can be told).
     pub(super) fn reply_options(&self) -> Options {
         let (_, switch) = self.chat_thinking();
-        Options {
+        let mut options = Options {
             thinking: self.stored.thinking().filter(|_| switch),
             dialect: self.chat_dialect(),
             tool_media: self.tool_media_policy(),
             ..self.chat.options()
+        };
+        // a conversation the wake word started is spoken: answers that suit being read, and the end mark (C231)
+        if let Some(note) = self.spoken_note() {
+            options.instructions = Some(match options.instructions.take() {
+                Some(own) => format!("{own}\n\n{note}"),
+                None => note,
+            });
         }
+        options
     }
 
     /// Which of the pictures and sounds tools gave go to the model the chat talks to (C229): of the kinds it takes, of

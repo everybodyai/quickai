@@ -60,6 +60,15 @@ policy creates any warranty or obligation beyond those terms.
   aloud on your computer, using a voice you have installed. Neither the recordings nor the read-aloud text are sent
   anywhere. The speech recognition model is downloaded once from Hugging Face (see below), unless your package
   included it.
+- **The wake word, if you turn it on.** It is off until you turn on **Listen for a wake word** in Settings › Voice.
+  While it is on, the microphone stays open and the system's microphone light stays on. While QuickAI waits for the
+  word, the microphone's sound stays on this computer: only the last two seconds are kept, in memory, and the stretches
+  in which someone may be speaking are given to quickai-voice, which runs on your computer, makes no network
+  connections, and only says whether it heard the word. Nothing is written down, stored or sent while it waits. After the
+  word, what you say is written down on this computer, as with the microphone button, and the words are sent to the
+  model that answers, wherever it runs, as any message you type. The conversation ends by itself; a word that sounds
+  like the wake word can start one by mistake, in which case what was said is written down on this computer and is not
+  sent if it does not begin with the wake word. The chip at the top right of the chat pauses it.
 - **Ollama, if you select it.** Ollama is a separate, MIT-licensed program that QuickAI downloads at your request
   (Settings, **Look up Ollama builds**); it is never included with the app.
   - QuickAI starts it as `ollama serve`, listening on `127.0.0.1` only, with `OLLAMA_NO_CLOUD=1` set. This variable
@@ -280,7 +289,9 @@ chat. It connects only when you press a button, or press Enter in an input box, 
   290 MB), and Omnilingual large two files of
   `csukuangfj2/sherpa-onnx-omnilingual-asr-1600-languages-1B-ctc-v2-int8-2026-02-05` from Hugging Face (about 1 GB),
   each verified in the same way; QuickAI's voice program, quickai-voice, which runs them, is downloaded with either from
-  GitHub if it is not already on your computer.
+  GitHub if it is not already on your computer. The wake word's model, when you first turn the wake word on, is one archive of
+  sherpa-onnx's releases on GitHub (`github.com`, about 18 MB), verified in the same way, and quickai-voice comes with it
+  if it is not already on your computer.
 - **A voice for reading responses aloud.** No voice is included with QuickAI. When you select a language and a voice
   in Settings › Voice (Read in, Voice) and press **Download**, the voice is downloaded, verified against the checksum
   pinned in the app, from sherpa-onnx's releases on GitHub (`github.com`: Kokoro, Nabra, most Piper voices, the Coqui

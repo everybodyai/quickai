@@ -52,7 +52,7 @@ impl Vad {
         }
     }
 
-    #[cfg(test)]
+    /// Someone is talking now (they began, and have not stopped for long enough).
     pub fn talking(&self) -> bool {
         self.talking
     }
