@@ -52,6 +52,27 @@ impl Vad {
         }
     }
 
+    /// Learns how loud the room is from `samples` without listening to them: the quieter frames of them (a fifth of
+    /// them are quieter still), so that a stretch that holds a word gives the room around it. Nothing is learnt from
+    /// less than a quarter second. What is pushed after is listened to at once.
+    pub fn learn_room(&mut self, samples: &[f32]) {
+        let mut levels: Vec<f32> = samples
+            .as_chunks::<FRAME>()
+            .0
+            .iter()
+            .map(|f| (f.iter().map(|x| x * x).sum::<f32>() / FRAME as f32).sqrt())
+            .collect();
+        if levels.len() <= 12 {
+            return;
+        }
+        levels.sort_by(f32::total_cmp);
+        self.floor = levels[levels.len() / 5];
+        self.frames = self.frames.max(13);
+        self.talking = false;
+        self.loud = 0;
+        self.quiet = 0;
+    }
+
     /// Someone is talking now (they began, and have not stopped for long enough).
     pub fn talking(&self) -> bool {
         self.talking
@@ -175,5 +196,23 @@ mod tests {
             "a little louder than the room is not talking"
         );
         assert_eq!(vad.push(&sound(400, 0.3)), Heard::Began);
+    }
+
+    /// The stretch that held the wake word gives the room, not the word: what comes after it is listened to at once,
+    /// and a voice as loud as the word begins talking.
+    #[test]
+    fn the_room_is_learnt_from_a_stretch_with_a_word_in_it() {
+        let mut stretch = sound(500, 0.0);
+        stretch.extend(sound(700, 0.2));
+        stretch.extend(sound(400, 0.0));
+        let mut vad = Vad::new(1200);
+        vad.learn_room(&stretch);
+        assert!(!vad.talking());
+        assert_eq!(vad.push(&sound(200, 0.0)), Heard::Nothing);
+        assert_eq!(vad.push(&sound(200, 0.2)), Heard::Began);
+        // a quarter second or less teaches nothing: the room is learnt from what is pushed, as before
+        let mut short = Vad::new(1200);
+        short.learn_room(&sound(200, 0.2));
+        assert_eq!(short.push(&sound(200, 0.2)), Heard::Nothing);
     }
 }

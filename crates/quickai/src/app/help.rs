@@ -418,7 +418,9 @@ const PAGES: &[Page] = &[
             .at(Spot::ChatMenu),
             step(
                 "**Listen for a wake word**, in Settings › Voice, lets you start a conversation by saying the word \
-                 (**Sebastian** unless you choose another) and then your question. The conversation ends by itself \
+                 (**Sebastian** unless you choose another) and then your question. Say the word alone and pause, and \
+                 QuickAI answers aloud (\"Yes? How can I help?\" unless you change it) and waits for your question. \
+                 The conversation ends by itself \
                  when you say \"thanks\" or \"that is all\", when the model judges that you are done, or when nothing \
                  more is said for a few seconds; saying the word during a response interrupts it. The chip at the top \
                  right of the chat shows that it is waiting, and a click pauses it. It is off by default; while it is \

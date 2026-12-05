@@ -148,8 +148,10 @@ below a response reads it with a voice you install, highlighting the sentence be
 menu, or Ctrl+Shift+Space) listens, sends what you said when you pause, reads the response aloud and listens again;
 **Back to chat**, or **Esc**, stops the voice and returns to the chat, where the response stays.
 **Listen for a wake word** (off by default) waits for a word, **Sebastian** unless you choose another, and then holds a
-spoken conversation in the open chat: it ends when you say "thanks" or "that is all", when the model judges that you
-are done, or after a few seconds of silence. While it waits, the microphone stays open and its sound stays on your
+spoken conversation in the open chat. Say the word and your question together, or say the word alone and pause: QuickAI
+then answers aloud ("Yes? How can I help?", which you can change or turn off) and waits at least ten seconds for your
+question. The conversation ends when you say "thanks" or "that is all", when the model judges that you are done, or
+after a few seconds of silence. While it waits, the microphone stays open and its sound stays on your
 computer; a chip at the top right of the chat shows it and pauses it.
 
 All processing happens on your computer: [quickai-whisper](https://github.com/everybodyai/quickai-whisper), built on

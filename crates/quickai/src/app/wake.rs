@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use super::talk::{HandsFree, Phase, Purpose, CAN_HEAR};
+use super::talk::{Greeting, HandsFree, Phase, Purpose, CAN_HEAR};
 use super::theme::{self, Role};
 use super::App;
 use crate::voice::conversation::{self, Ended};
@@ -37,11 +37,15 @@ use crate::voice::wake_word;
 use crate::voice::{
     capture,
     standby::{self, Outcome, Parts, Spotter, Standby},
-    vad::Vad,
+    vad::{Heard, Vad},
 };
 
-/// How long it listens for the question after the word alone ("Sebastian." and a pause).
-const AFTER_THE_WORD: Duration = Duration::from_secs(6);
+/// How long it waits for the question after the word alone ("Sebastian." and a pause), at least: from the greeting's
+/// end, or from the word when there is no greeting; longer when the person chose a longer time to say more.
+const AFTER_THE_WORD: Duration = Duration::from_secs(10);
+/// What is listened to for the question begins this long after the word's end as the spotter tells it (it is known to
+/// a tenth of a second or two): the word's own end does not count as the question.
+const WORD_GUARD: f32 = 0.2;
 /// How much of what came before the word's end is kept for the speech model: the word, and not what was said before it.
 const BEFORE_THE_WORD_END: f32 = 2.0;
 /// How long the note that a conversation ended stays in the chip.
@@ -396,8 +400,14 @@ impl App {
         }
     }
 
+    /// How long it waits for the question after the word.
+    pub(super) fn after_the_word(&self) -> Duration {
+        Duration::from_secs(u64::from(self.talk.settings.wake.follow_up_s)).max(AFTER_THE_WORD)
+    }
+
     /// The word was heard in `samples` (ending at `word_end`): a conversation begins, or the answer being given stops,
-    /// and what is said next is listened to on the same recording.
+    /// and what is said next is listened to on the same recording. The question is waited for from after the word: a
+    /// pause after it ("Sebastian." then the question) does not end what was said, and nothing said is lost.
     #[cfg(feature = "voice")]
     fn woke(
         &mut self,
@@ -408,9 +418,18 @@ impl App {
     ) {
         let rate = crate::voice::RATE as f32;
         let word = self.talk.settings.wake.word.clone();
-        let base = Duration::from_secs(u64::from(self.talk.settings.wake.follow_up_s));
+        let after_the_word = self.after_the_word();
         let interrupting = self.talk.hands_free.is_some();
-        let kept = if interrupting {
+        // the room from the stretch the word was heard in, and then only what came after the word
+        let mut vad = Vad::new(self.talk.settings.pause_ms);
+        vad.learn_room(&samples);
+        let listen_from = (word_end + (WORD_GUARD * rate) as usize).min(samples.len());
+        let before = vad.push(&samples[listen_from..]);
+        let fresh = rec.take();
+        let now = vad.push(&fresh);
+        // the question came with the word ("Sebastian, what time is it")
+        let asking = vad.talking() || before != Heard::Nothing || now != Heard::Nothing;
+        let mut kept = if interrupting {
             // the answer stops; what is said after the word is the next question (no tone: the voice stopping says it)
             if self.chat.replying() {
                 self.chat.stop();
@@ -424,32 +443,35 @@ impl App {
                 hf.check_wake = false;
                 hf.model_closed = false;
                 hf.note = None;
-                hf.follow_up = Some((Instant::now(), base));
+                hf.greeting = None;
+                hf.follow_up = (!asking).then(|| (Instant::now(), after_the_word));
             }
             samples[word_end.min(samples.len())..].to_vec()
         } else {
             // the answer of the box being read is not heard over
             self.stop_reading();
-            self.play_tone(true);
+            let greeting = if asking { None } else { self.say_greeting(ctx) };
+            if greeting.is_none() {
+                self.play_tone(true);
+            }
             self.active_tab = super::Tab::Chat;
             self.talk.wake.ended = None;
             self.talk.card = None;
             self.talk.hands_free = Some(HandsFree {
                 woken: true,
-                follow_up: Some((Instant::now(), AFTER_THE_WORD)),
+                follow_up: Some((Instant::now(), after_the_word)),
                 check_wake: true,
+                greeting,
                 ..HandsFree::new(Phase::Listening)
             });
             let from = word_end.saturating_sub((BEFORE_THE_WORD_END * rate) as usize);
             samples[from.min(samples.len())..].to_vec()
         };
+        if let Some(hf) = &mut self.talk.hands_free {
+            hf.spoke = asking;
+        }
         self.push_log(format!("[voice] Heard “{word}”."));
         // the recording that heard the word listens on: what was said right after the word is in it already
-        let mut vad = Vad::new(self.talk.settings.pause_ms);
-        vad.push(&samples);
-        let mut kept = kept;
-        let fresh = rec.take();
-        vad.push(&fresh);
         kept.extend(fresh);
         self.talk.listening = Some(super::talk::Listening {
             rec,
@@ -457,10 +479,57 @@ impl App {
             started: Instant::now(),
             samples: kept,
             vad,
+            // what holds the word is kept for the speech model, whether or not the question has begun
             voiced: true,
             levels: Default::default(),
         });
         ctx.request_repaint();
+    }
+
+    /// Says the greeting (Settings › Voice), when it is on and something reads aloud here: what it is saying, or
+    /// `None` (the tone is played instead).
+    fn say_greeting(&mut self, ctx: &egui::Context) -> Option<Greeting> {
+        let s = &self.talk.settings;
+        let text = s.wake.greeting.trim().to_string();
+        if !s.wake.greet || text.is_empty() || !self.talk.can_read || s.hands_free_muted {
+            return None;
+        }
+        let (voice, speed, symbols) = (s.voice.clone(), s.speed, s.read_symbols);
+        if self.speaker(ctx).available().is_err() {
+            return None;
+        }
+        self.talk.next += 1;
+        let utterance = self.talk.next;
+        let sentences = crate::voice::spoken::sentences(&text)
+            .iter()
+            .map(|t| crate::voice::spoken::voiced(t, symbols))
+            .collect::<Vec<_>>();
+        if sentences.is_empty() {
+            return None;
+        }
+        self.speaker(ctx)
+            .say(utterance, sentences, false, voice, speed);
+        Some(Greeting {
+            utterance,
+            since: Instant::now(),
+            until: None,
+        })
+    }
+
+    /// The voice said `utterance` (or could not, `failed`): when it is the greeting, the question is listened for once
+    /// its last sound is gone.
+    pub(super) fn greeting_said(&mut self, utterance: u64, failed: Option<&str>) {
+        let Some(hf) = &mut self.talk.hands_free else {
+            return;
+        };
+        let Some(g) = hf.greeting.as_mut().filter(|g| g.utterance == utterance) else {
+            return;
+        };
+        g.until = Some(Instant::now() + super::talk::GREETING_ECHO);
+        if let Some(why) = failed {
+            self.push_log(format!("[voice] The greeting could not be said: {why}"));
+            self.play_tone(true);
+        }
     }
 
     fn play_tone(&mut self, rising: bool) {
@@ -496,6 +565,26 @@ impl App {
             if conversation::made_up(&text) {
                 hf.note = None;
                 hf.follow_up = Some((Instant::now(), base.max(AFTER_THE_WORD)));
+                self.listen_again_woken(ctx);
+                return None;
+            }
+        } else if let Some(rest) = wake_word::after_wake_word(&text, &word) {
+            // the word said again while it listened for more: it is taken off, and said alone, it is answered as at the
+            // start (the greeting, or the tone) and the question waited for
+            text = rest;
+            if conversation::made_up(&text) {
+                hf.note = None;
+                hf.check_wake = false;
+                self.push_log(format!("[voice] Heard “{word}” again."));
+                let greeting = self.say_greeting(ctx);
+                if greeting.is_none() {
+                    self.play_tone(true);
+                }
+                let after = self.after_the_word();
+                if let Some(hf) = &mut self.talk.hands_free {
+                    hf.greeting = greeting;
+                    hf.follow_up = Some((Instant::now(), after));
+                }
                 self.listen_again_woken(ctx);
                 return None;
             }
@@ -578,14 +667,11 @@ impl App {
         }
     }
 
-    /// The time to say more ran out: what was said with the word is written down, or the conversation ends.
+    /// The time to say more ran out: what was said is written down, or, when nothing was said after the word or the
+    /// answer, the conversation ends.
     pub(super) fn follow_up_over(&mut self, ctx: &egui::Context) {
-        let check = self
-            .talk
-            .hands_free
-            .as_ref()
-            .is_some_and(|hf| hf.check_wake);
-        if check {
+        let spoke = self.talk.hands_free.as_ref().is_some_and(|hf| hf.spoke);
+        if spoke {
             self.stop_listening(true, ctx);
         } else {
             self.end_conversation(Ended::Quiet, ctx);
@@ -749,6 +835,10 @@ impl App {
         let hf = self.talk.hands_free.as_ref().filter(|hf| hf.woken)?;
         let word = &self.talk.settings.wake.word;
         Some(match phase {
+            Phase::Listening if hf.greeting.is_some() => (
+                "Listening…".into(),
+                format!("“{}”", self.talk.settings.wake.greeting.trim()),
+            ),
             Phase::Listening if hf.check_wake => (
                 "Listening…".into(),
                 format!("Heard “{word}”. Ask anything."),
@@ -1016,14 +1106,16 @@ impl App {
                 None,
                 Some("Towards Easily, it misses the word less often and wakes by mistake more often."),
                 |ui| {
+                    // the row is laid out from the right: "Easily" is the slider's right end (1), and the slider's left
+                    // end (0) is "Seldom by mistake"
                     ui.horizontal(|ui| {
-                        ui.label(theme::muted("Seldom by mistake").small());
+                        ui.label(theme::muted("Easily").small());
                         let slider = ui.add(
                             egui::Slider::new(&mut sensitivity, 0.0..=1.0)
                                 .show_value(false)
                                 .step_by(0.05),
                         );
-                        ui.label(theme::muted("Easily").small());
+                        ui.label(theme::muted("Seldom by mistake").small());
                         if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
                             changed = true;
                         }
@@ -1052,6 +1144,46 @@ impl App {
                         });
                 },
             );
+            // the greeting: what it answers to the word said alone
+            row_line(ui);
+            let mut greet = self.talk.settings.wake.greet;
+            if switch_row(
+                ui,
+                "Answer when I say the word alone",
+                None,
+                Some("Say the word and pause, and QuickAI answers aloud before it listens for your question. Said together with the question, the word is not answered."),
+                &mut greet,
+                true,
+            ) {
+                self.talk.settings.wake.greet = greet;
+                changed = true;
+            }
+            if greet {
+                setting_row(ui, "What it says", None, None, |ui| {
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(&mut self.talk.settings.wake.greeting)
+                            .desired_width(220.0)
+                            .hint_text(crate::voice::settings::DEFAULT_GREETING),
+                    );
+                    if edit.lost_focus() {
+                        let text = self.talk.settings.wake.greeting.trim().to_string();
+                        self.talk.settings.wake.greeting = if text.is_empty() {
+                            crate::voice::settings::DEFAULT_GREETING.into()
+                        } else {
+                            text
+                        };
+                        changed = true;
+                    }
+                });
+                if !self.talk.can_read || self.talk.settings.hands_free_muted {
+                    ui.label(
+                        theme::muted(
+                            "Nothing reads aloud now, so the rising tone answers instead. Choose a voice under ANSWERS to hear it.",
+                        )
+                        .small(),
+                    );
+                }
+            }
             let switches: [(&str, &str, WakeSwitch); 4] = [
                 (
                     "End when I say “thanks” or “goodbye”",
@@ -1479,8 +1611,9 @@ mod tests {
         assert_eq!(ended(&app).as_deref(), Some("the engine stopped"));
     }
 
-    /// C231: the time to say more runs out (it ends, or what was said with the word is written down); Back to chat
-    /// ends a conversation the word started with a note, and hands-free the person started without one.
+    /// C231: the time to say more runs out: it ends when nothing was said (after an answer, or after the word), and
+    /// what was being said is written down; Back to chat ends a conversation the word started with a note, and
+    /// hands-free the person started without one.
     #[test]
     fn silence_and_back_to_chat_end_it() {
         let mut app = quiet_app("wake-quiet");
@@ -1489,11 +1622,18 @@ mod tests {
         app.follow_up_over(&ctx);
         assert!(app.talk.hands_free.is_none());
         assert_eq!(ended(&app).as_deref(), Some("nothing more was said"));
+        // the word, and nothing after it
         woken(&mut app, Phase::Listening, true);
+        app.follow_up_over(&ctx);
+        assert!(app.talk.hands_free.is_none());
+        assert_eq!(ended(&app).as_deref(), Some("nothing more was said"));
+        // the question had begun
+        woken(&mut app, Phase::Listening, true);
+        app.talk.hands_free.as_mut().unwrap().spoke = true;
         app.follow_up_over(&ctx);
         assert!(
             app.talk.hands_free.is_some(),
-            "what was said with the word is written down first"
+            "what was said is written down first"
         );
         woken(&mut app, Phase::Answering, false);
         app.leave_hands_free(&ctx);
@@ -1578,12 +1718,177 @@ mod tests {
         let hf = app.talk.hands_free.as_ref().unwrap();
         assert!(!hf.check_wake && hf.phase == Phase::Listening);
         assert_eq!(hf.read_turn, Some(1), "the answer is not read again");
-        assert!(hf.follow_up.is_some());
+        // the question came right after the word: no clock, it is listened to until it ends
+        assert!(hf.spoke && hf.follow_up.is_none());
         let l = app.talk.listening.as_ref().unwrap();
         assert!(
             l.samples.len() < rate + rate / 2,
             "only what came after the word: {}",
             l.samples.len()
+        );
+        // the word alone during an answer: the question is waited for as long as at the start
+        app.talk.listening = None;
+        woken(&mut app, Phase::Answering, false);
+        let mut alone = sound(0.6, false);
+        alone.extend(sound(0.7, true));
+        alone.extend(sound(0.5, false));
+        app.woke(
+            capture::Recording::of_samples(Vec::new()),
+            alone,
+            rate * 13 / 10,
+            &ctx,
+        );
+        let hf = app.talk.hands_free.as_ref().unwrap();
+        assert!(!hf.spoke);
+        assert_eq!(
+            hf.follow_up.map(|(_, within)| within),
+            Some(app.after_the_word())
+        );
+    }
+
+    /// `secs` of silence, or of a voice as loud as talking.
+    fn sound(secs: f32, loud: bool) -> Vec<f32> {
+        let n = (crate::voice::RATE as f32 * secs) as usize;
+        (0..n)
+            .map(|i| {
+                if loud {
+                    0.2 * (i as f32 * 0.07).sin()
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    }
+
+    /// C231 (the person's report, 2026-12-05: "it pops up and quickly disconnects"): after the word said alone, the
+    /// pause before the question does not end what is said (the word is not taken as the question), the question is
+    /// waited for at least 10 s, and it is listened to on the same recording until it ends.
+    #[cfg(feature = "voice")]
+    #[test]
+    fn p3_i83_after_the_word_alone_the_question_is_waited_for() {
+        let mut app = quiet_app("wake-pause");
+        let ctx = egui::Context::default();
+        let rate = crate::voice::RATE as usize;
+        // "Sebastian." in a quiet room, told 0.4 s after its end
+        let mut heard = sound(0.6, false);
+        heard.extend(sound(0.7, true));
+        heard.extend(sound(0.5, false));
+        // then a pause of 1.6 s (longer than the pause that ends what is said), the question, and quiet
+        let mut then = sound(1.6, false);
+        then.extend(sound(1.0, true));
+        then.extend(sound(3.0, false));
+        app.woke(
+            capture::Recording::of_samples(then),
+            heard,
+            rate * 13 / 10,
+            &ctx,
+        );
+        let hf = app.talk.hands_free.as_ref().expect("a conversation began");
+        assert!(hf.check_wake && !hf.spoke);
+        assert!(
+            hf.greeting.is_none(),
+            "nothing reads aloud in a test: the tone"
+        );
+        let within = hf.follow_up.map(|(_, w)| w).unwrap();
+        assert!(within >= Duration::from_secs(10), "{within:?}");
+        std::thread::sleep(Duration::from_millis(1400));
+        app.poll_listening(&ctx);
+        assert!(
+            app.talk.listening.is_some(),
+            "the pause after the word does not end it"
+        );
+        assert!(!app.talk.hands_free.as_ref().unwrap().spoke);
+        std::thread::sleep(Duration::from_millis(900));
+        app.poll_listening(&ctx);
+        assert!(
+            app.talk.hands_free.as_ref().unwrap().spoke,
+            "the question began"
+        );
+        let before = app.talk.listening.as_ref().unwrap().samples.len();
+        assert!(
+            before > rate * 3,
+            "the word and the question are one recording: {before}"
+        );
+        std::thread::sleep(Duration::from_millis(2000));
+        app.poll_listening(&ctx);
+        assert!(
+            app.talk.listening.is_none(),
+            "the question ended: it is written down"
+        );
+        // the same said in one breath: the question has begun when the word is heard, and nothing answers the word
+        let mut breath = sound(0.6, false);
+        breath.extend(sound(1.6, true));
+        app.talk.hands_free = None;
+        app.woke(
+            capture::Recording::of_samples(Vec::new()),
+            breath,
+            rate * 13 / 10,
+            &ctx,
+        );
+        assert!(app.talk.hands_free.as_ref().unwrap().spoke);
+    }
+
+    /// C231: while the greeting is said, what the microphone hears is its voice and is not kept; once it is over (and
+    /// its echo), the time to ask begins. The word said again while it listens for more is answered and taken off.
+    #[cfg(feature = "voice")]
+    #[test]
+    fn the_greeting_is_not_heard_and_the_word_again_is_answered() {
+        let mut app = quiet_app("wake-greeting");
+        let ctx = egui::Context::default();
+        woken(&mut app, Phase::Listening, true);
+        app.talk.hands_free.as_mut().unwrap().greeting = Some(Greeting {
+            utterance: 7,
+            since: Instant::now(),
+            until: None,
+        });
+        app.talk.listening = Some(super::super::talk::Listening {
+            rec: capture::Recording::of_samples(sound(1.0, true)),
+            purpose: Purpose::HandsFree,
+            started: Instant::now(),
+            samples: Vec::new(),
+            vad: Vad::new(1200),
+            voiced: true,
+            levels: Default::default(),
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        app.poll_listening(&ctx);
+        assert!(app.talk.listening.as_ref().unwrap().samples.is_empty());
+        app.greeting_said(8, None);
+        assert!(
+            app.talk
+                .hands_free
+                .as_ref()
+                .unwrap()
+                .greeting
+                .unwrap()
+                .until
+                .is_none(),
+            "another utterance"
+        );
+        app.greeting_said(7, None);
+        std::thread::sleep(Duration::from_millis(350));
+        app.poll_listening(&ctx);
+        let hf = app.talk.hands_free.as_ref().unwrap();
+        assert!(hf.greeting.is_none());
+        assert_eq!(
+            hf.follow_up.map(|(_, within)| within),
+            Some(app.after_the_word())
+        );
+        // the word again, while it listens for more after an answer
+        app.talk.listening = None;
+        woken(&mut app, Phase::Writing, false);
+        assert_eq!(app.wake_heard("Sebastian.".into(), &ctx), None);
+        let hf = app.talk.hands_free.as_ref().expect("it goes on");
+        assert_eq!(
+            hf.follow_up.map(|(_, within)| within),
+            Some(app.after_the_word())
+        );
+        assert_eq!(ended(&app), None);
+        woken(&mut app, Phase::Writing, false);
+        assert_eq!(
+            app.wake_heard("Hey Sebastian, and tomorrow?".into(), &ctx)
+                .as_deref(),
+            Some("and tomorrow?")
         );
     }
 

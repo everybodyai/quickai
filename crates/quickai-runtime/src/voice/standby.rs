@@ -376,6 +376,10 @@ fn wait(rec: Recording, mut spotter: Spotter, threshold: f32, stop: &AtomicBool)
         spotter,
         outcome: Outcome::Failed(why),
     };
+    // what it said of the last stretch after the word was taken (the end of it) is not this waiting's
+    if let Err(why) = spotter.drain() {
+        return failed(rec, spotter, why);
+    }
     loop {
         if stop.load(Ordering::SeqCst) {
             if stretch.is_some() {

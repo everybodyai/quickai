@@ -65,6 +65,11 @@ pub struct WakeSettings {
     pub model_ends: bool,
     /// A soft tone when it wakes, and another when the conversation ends.
     pub tones: bool,
+    /// When the word is said alone, QuickAI answers it aloud (`greeting`) before it listens for the question; said
+    /// with the question, it is not answered. Read with the voice that reads the answers; without one, the tone.
+    pub greet: bool,
+    /// What it says then.
+    pub greeting: String,
     /// It also listens while QuickAI's window is minimized.
     pub minimized: bool,
 }
@@ -76,6 +81,8 @@ pub struct WakeSettings {
 pub const DEFAULT_WAKE_WORD: &str = "Sebastian";
 /// The choices of how long it listens for more after an answer.
 pub const FOLLOW_UP_CHOICES: [u32; 4] = [4, 8, 15, 30];
+/// What QuickAI says when the wake word is said alone, until the person types something else.
+pub const DEFAULT_GREETING: &str = "Yes? How can I help?";
 
 impl Default for WakeSettings {
     fn default() -> Self {
@@ -87,6 +94,8 @@ impl Default for WakeSettings {
             end_on_words: true,
             model_ends: true,
             tones: true,
+            greet: true,
+            greeting: DEFAULT_GREETING.into(),
             minimized: true,
         }
     }
@@ -122,6 +131,14 @@ impl WakeSettings {
             end_on_words: flag("end_on_words", d.end_on_words),
             model_ends: flag("model_ends", d.model_ends),
             tones: flag("tones", d.tones),
+            greet: flag("greet", d.greet),
+            greeting: v
+                .get("greeting")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|g| !g.is_empty())
+                .map(str::to_string)
+                .unwrap_or(d.greeting),
             minimized: flag("minimized", d.minimized),
         }
     }
@@ -145,10 +162,14 @@ impl WakeSettings {
         if self.follow_up_s != d.follow_up_s {
             map.insert("follow_up_s".into(), json!(self.follow_up_s));
         }
+        if self.greeting != d.greeting {
+            map.insert("greeting".into(), json!(self.greeting));
+        }
         for (key, now, default) in [
             ("end_on_words", self.end_on_words, d.end_on_words),
             ("model_ends", self.model_ends, d.model_ends),
             ("tones", self.tones, d.tones),
+            ("greet", self.greet, d.greet),
             ("minimized", self.minimized, d.minimized),
         ] {
             if now != default {
@@ -745,6 +766,8 @@ mod tests {
                 end_on_words: false,
                 model_ends: false,
                 tones: false,
+                greet: false,
+                greeting: "Good evening. What would you like?".into(),
                 minimized: false,
             },
         };

@@ -84,7 +84,25 @@ pub(super) struct HandsFree {
     pub(super) check_wake: bool,
     /// The model ended its answer with the end mark: the conversation ends once it is read.
     pub(super) model_closed: bool,
+    /// Someone began to talk since it last began listening (after the wake word, the question began).
+    pub(super) spoke: bool,
+    /// The greeting being said after the wake word said alone: it listens for the question once it is over.
+    pub(super) greeting: Option<Greeting>,
 }
+
+/// The greeting QuickAI says when the wake word is said alone (C231).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Greeting {
+    pub(super) utterance: u64,
+    pub(super) since: Instant,
+    /// When its voice is over (the last of it may still reach the microphone until then).
+    pub(super) until: Option<Instant>,
+}
+
+/// How long after the greeting's end what the microphone hears is still its voice.
+pub(super) const GREETING_ECHO: Duration = Duration::from_millis(300);
+/// The longest a greeting is waited for (its voice may never say it ended).
+const LONGEST_GREETING: Duration = Duration::from_secs(8);
 
 impl HandsFree {
     /// Hands-free at `phase`, nothing heard yet, not started by the wake word.
@@ -99,6 +117,8 @@ impl HandsFree {
             follow_up: None,
             check_wake: false,
             model_closed: false,
+            spoke: false,
+            greeting: None,
         }
     }
 }
@@ -174,7 +194,7 @@ pub(super) struct Talk {
     transcriber: Option<Transcriber>,
     /// A recording being written down, and what for.
     pub(super) writing: Option<(u64, Purpose)>,
-    next: u64,
+    pub(super) next: u64,
     speaker: Option<Speaker>,
     pub(super) reading: Option<Reading>,
     pub(super) hands_free: Option<HandsFree>,
@@ -396,7 +416,7 @@ impl App {
         model.found_in(&paths::bundled_speech_dir(), &paths::user_speech_dir())
     }
 
-    fn speaker(&mut self, ctx: &egui::Context) -> &Speaker {
+    pub(super) fn speaker(&mut self, ctx: &egui::Context) -> &Speaker {
         let ctx = ctx.clone();
         let settings = self.talk.settings.clone();
         self.talk.speaker.get_or_insert_with(|| {
@@ -627,6 +647,11 @@ impl App {
             match rec {
                 Ok(rec) => {
                     self.talk.card = None;
+                    if purpose == Purpose::HandsFree {
+                        if let Some(hf) = &mut self.talk.hands_free {
+                            hf.spoke = false;
+                        }
+                    }
                     self.talk.listening = Some(Listening {
                         rec,
                         purpose,
@@ -702,12 +727,30 @@ impl App {
     }
 
     #[cfg(feature = "voice")]
-    fn poll_listening(&mut self, ctx: &egui::Context) {
+    pub(super) fn poll_listening(&mut self, ctx: &egui::Context) {
         let send_when_stopped = self.talk.settings.send_when_stopped;
+        let after_the_word = self.after_the_word();
         let Some(l) = &mut self.talk.listening else {
             return;
         };
         ctx.request_repaint_after(Duration::from_millis(40));
+        // while the greeting is said (C231), what the microphone hears is its voice: it is not kept, and the time to ask
+        // begins when it is over
+        if let Some(hf) = &mut self.talk.hands_free {
+            if let Some(g) = hf.greeting {
+                let _ = l.rec.take();
+                let over = match g.until {
+                    Some(until) => Instant::now() >= until,
+                    None => g.since.elapsed() > LONGEST_GREETING,
+                };
+                if !over {
+                    return;
+                }
+                hf.greeting = None;
+                hf.follow_up = Some((Instant::now(), after_the_word));
+                l.started = Instant::now();
+            }
+        }
         let fresh = l.rec.take();
         let heard = l.vad.push(&fresh);
         l.levels.push_back(l.vad.level);
@@ -724,8 +767,11 @@ impl App {
         let mut timed_out = false;
         if purpose == Purpose::HandsFree {
             if let Some(hf) = &mut self.talk.hands_free {
-                if heard == Heard::Began && !hf.check_wake {
-                    hf.follow_up = None;
+                if heard == Heard::Began {
+                    hf.spoke = true;
+                    if !hf.check_wake {
+                        hf.follow_up = None;
+                    }
                 }
                 if let Some((since, within)) = hf.follow_up {
                     timed_out = since.elapsed() > within && !talking;
@@ -1006,8 +1052,10 @@ impl App {
                     {
                         self.stop_reading();
                     }
+                    self.greeting_said(utterance, None);
                 }
                 Spoken::Failed { utterance, why } => {
+                    self.greeting_said(utterance, Some(&why));
                     if self
                         .talk
                         .reading
@@ -1055,8 +1103,14 @@ impl App {
     }
 
     pub(super) fn end_hands_free(&mut self, ctx: &egui::Context) {
-        if self.talk.hands_free.take().is_none() {
+        let Some(hf) = self.talk.hands_free.take() else {
             return;
+        };
+        // the greeting stops with it
+        if hf.greeting.is_some() {
+            if let Some(s) = &self.talk.speaker {
+                s.stop();
+            }
         }
         #[cfg(feature = "voice")]
         if self
