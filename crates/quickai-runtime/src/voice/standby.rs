@@ -30,6 +30,10 @@ const PRE_ROLL: usize = RATE as usize * 6 / 10;
 const LONGEST_STRETCH: usize = RATE as usize * 15;
 /// The quiet that ends a stretch.
 const STRETCH_QUIET_MS: u32 = 600;
+/// The quietest a voice is taken to be by the gate, whatever the room: a third of the usual, for a quiet microphone
+/// (2026-12-05: the gate never opened for a voice 20 dB under a usual one, which the spotter heard well; the spotter,
+/// not the gate, says whether the word was said).
+const LEAST_VOICE: f32 = 0.004;
 /// What is kept of the microphone: two seconds.
 const KEPT: usize = RATE as usize * 2;
 /// How long after the word's end the spotter tells it (`at` is how much of the stretch it had been given then): 0.28 to
@@ -366,7 +370,7 @@ impl Drop for Standby {
 
 /// The thread: stretches of sound to the spotter until it hears the word, or is stopped.
 fn wait(rec: Recording, mut spotter: Spotter, threshold: f32, stop: &AtomicBool) -> Parts {
-    let mut vad = Vad::new(STRETCH_QUIET_MS);
+    let mut vad = Vad::with_least_voice(STRETCH_QUIET_MS, LEAST_VOICE);
     let mut kept: VecDeque<f32> = VecDeque::with_capacity(KEPT + RATE as usize);
     // the stretch being heard, and the one before it (the word may be told after its stretch ended)
     let mut stretch: Option<Vec<f32>> = None;

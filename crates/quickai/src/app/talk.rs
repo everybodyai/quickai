@@ -38,9 +38,16 @@ use crate::voice::voices::{self, Voice, VoicePack, VOICE_PROGRAM};
 #[cfg(feature = "voice")]
 use crate::voice::{
     capture::{self, MicError, Microphone},
+    clean,
     transcribe::{Transcriber, Written},
     vad::{Heard, Vad},
 };
+
+/// What "Clean up the microphone" does (Settings › Voice, C232).
+#[cfg(feature = "voice")]
+const CLEAN_ABOUT: &str = "QuickAI evens out how loud your voice is, lowers steady noise, and takes the answer it reads \
+     aloud out of what the microphone hears, so that the wake word is heard from a quiet microphone and can stop an \
+     answer. If it cannot be done, the microphone is used as it is.";
 
 /// What the words heard are for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -435,6 +442,9 @@ impl App {
 
     /// The person changed something of the voice: it is kept.
     fn voice_changed(&mut self) {
+        // the microphone is cleaned up, or not, from the next time it is opened (the wake word's, at once below)
+        #[cfg(feature = "voice")]
+        clean::set_enabled(self.talk.settings.clean_mic);
         self.save_settings();
         self.wake_settings_changed();
         // what reads may have changed: the next reading starts it again, with the choice as it is now
@@ -2531,6 +2541,30 @@ impl App {
                             }
                         });
                 });
+                // C232: the microphone cleaned up (`clean`), on by default
+                row_line(ui);
+                let mut cleaned = self.talk.settings.clean_mic;
+                if switch_row(
+                    ui,
+                    "Clean up the microphone",
+                    None,
+                    Some(CLEAN_ABOUT),
+                    &mut cleaned,
+                    true,
+                ) {
+                    self.talk.settings.clean_mic = cleaned;
+                    changed = true;
+                }
+                if cleaned {
+                    if let Some(why) = clean::failed() {
+                        ui.label(
+                            theme::muted(format!(
+                                "It could not be done here, so the microphone is used as it is ({why})."
+                            ))
+                            .small(),
+                        );
+                    }
+                }
             }
             row_line(ui);
             let language = self.talk.settings.language.clone();

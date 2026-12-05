@@ -25,6 +25,8 @@ pub struct Vad {
     quiet: u32,
     /// How many quiet frames end what was said.
     end_after: u32,
+    /// The quietest a voice is taken to be, whatever the room.
+    least: f32,
     /// The samples of a frame not yet whole.
     partial: Vec<f32>,
     /// How loud the last frame was, 0 to 1, for the bars.
@@ -40,7 +42,15 @@ const BEGIN_FRAMES: u32 = 7;
 impl Vad {
     /// One that ends what was said after `silence_ms` of quiet.
     pub fn new(silence_ms: u32) -> Vad {
+        Vad::with_least_voice(silence_ms, LEAST_VOICE)
+    }
+
+    /// `new`, taking a voice as quiet as `least` (a root mean square of samples of -1 to 1) for one, when the room is
+    /// quieter still: the wake word's gate, which only decides what the spotter hears (a quiet microphone gives a voice
+    /// well under `LEAST_VOICE`).
+    pub fn with_least_voice(silence_ms: u32, least: f32) -> Vad {
         Vad {
+            least,
             floor: 0.0,
             frames: 0,
             talking: false,
@@ -115,8 +125,8 @@ impl Vad {
                 self.floor * 0.995 + rms * 0.005
             };
         }
-        let begin = (self.floor * 3.0).max(LEAST_VOICE);
-        let keep = (self.floor * 2.0).max(LEAST_VOICE * 0.6);
+        let begin = (self.floor * 3.0).max(self.least);
+        let keep = (self.floor * 2.0).max(self.least * 0.6);
         if !self.talking {
             // nothing counts before the room is known
             if self.frames > 12 && rms > begin {
@@ -196,6 +206,20 @@ mod tests {
             "a little louder than the room is not talking"
         );
         assert_eq!(vad.push(&sound(400, 0.3)), Heard::Began);
+    }
+
+    /// The wake word's gate takes a quiet voice that the usual one does not (a quiet microphone), as long as it is
+    /// louder than the room.
+    #[test]
+    fn a_quiet_voice_opens_the_wake_words_gate() {
+        let mut usual = Vad::new(600);
+        let mut gate = Vad::with_least_voice(600, 0.004);
+        for vad in [&mut usual, &mut gate] {
+            assert_eq!(vad.push(&sound(500, 0.0)), Heard::Nothing, "the room");
+        }
+        let quiet = sound(400, 0.012);
+        assert_eq!(usual.push(&quiet), Heard::Nothing);
+        assert_eq!(gate.push(&quiet), Heard::Began);
     }
 
     /// The stretch that held the wake word gives the room, not the word: what comes after it is listened to at once,

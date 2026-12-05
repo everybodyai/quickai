@@ -20,6 +20,8 @@
 #[cfg(feature = "voice")]
 pub mod capture;
 #[cfg(feature = "voice")]
+pub mod clean;
+#[cfg(feature = "voice")]
 pub mod standby;
 #[cfg(feature = "voice")]
 pub mod transcribe;

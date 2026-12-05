@@ -41,6 +41,9 @@ pub struct VoiceSettings {
     pub hands_free_muted: bool,
     /// Symbols are read too (`#`, `/`, arrows, emoji…), by their names; off, they are left out.
     pub read_symbols: bool,
+    /// What the microphone hears is cleaned up (`clean`, C232): the voice evened out, steady noise lowered, and the
+    /// answer QuickAI reads taken out of it. On by default; when it cannot work, the microphone is used as it is.
+    pub clean_mic: bool,
     /// What reads the answers aloud: English with Kokoro until the person chooses otherwise (QuickAI ships no voice:
     /// Kokoro is downloaded when they ask for it, and nothing is read until it is here).
     pub reader: Reader,
@@ -254,6 +257,7 @@ impl Default for VoiceSettings {
             speed: 1.0,
             hands_free_muted: false,
             read_symbols: false,
+            clean_mic: true,
             reader: Reader::Pack(super::voices::DEFAULT_PACK.into()),
             wake: WakeSettings::default(),
         }
@@ -299,6 +303,7 @@ impl VoiceSettings {
                 .unwrap_or(d.speed),
             hands_free_muted: flag("hands_free_muted", d.hands_free_muted),
             read_symbols: flag("read_symbols", d.read_symbols),
+            clean_mic: flag("clean_mic", d.clean_mic),
             // English with Kokoro unless something else was chosen (none, among them)
             reader: match v.get("reader") {
                 None => d.reader,
@@ -341,6 +346,9 @@ impl VoiceSettings {
         }
         if (self.speed - d.speed).abs() > 0.001 {
             map.insert("speed".into(), json!((self.speed * 100.0).round() / 100.0));
+        }
+        if self.clean_mic != d.clean_mic {
+            map.insert("clean_mic".into(), json!(self.clean_mic));
         }
         if self.hands_free_muted != d.hands_free_muted {
             map.insert("hands_free_muted".into(), json!(self.hands_free_muted));
@@ -753,6 +761,7 @@ mod tests {
             speed: 1.25,
             hands_free_muted: true,
             read_symbols: true,
+            clean_mic: false,
             reader: Reader::Server {
                 url: "http://127.0.0.1:8880".into(),
                 model: "kokoro".into(),

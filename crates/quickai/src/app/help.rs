@@ -429,7 +429,9 @@ const PAGES: &[Page] = &[
             ),
             step(
                 "**Settings › Voice** also covers the microphone, the pause that sends your message, and the speed of \
-                 reading.",
+                 reading. **Clean up the microphone** (on by default) evens out how loud your voice is, lowers steady \
+                 noise, and takes the response being read aloud out of what the microphone hears, so that the wake \
+                 word is heard from a quiet microphone and can interrupt a response.",
             ),
         ],
         numbered: true,

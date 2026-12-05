@@ -482,6 +482,8 @@ impl App {
     ) -> Self {
         let mut log_lines = config_log_lines(&registry);
         let voice = crate::voice::settings::VoiceSettings::from_value(settings.voice());
+        #[cfg(feature = "voice")]
+        crate::voice::clean::set_enabled(voice.clean_mic);
         let (engine, note) = config::engine_in_use(&registry, &settings);
         log_lines.extend(note);
         let values = FieldValues::from_settings(&settings, registry.engine(&engine));

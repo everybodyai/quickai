@@ -5,7 +5,8 @@
 //! quickai-voice's protocol (its README): requests are lines on its input, `load\t<json>`, `say\t<id>\t<speaker>\t
 //! <speed>\t<text>`, `play\t<id>\t<bytes>` and that many bytes of a WAV file, `stop`, `quit`; it answers with JSON
 //! lines: `{"ready":true,…,"sound":true}`, `{"loaded":true,…}`, `{"id":7,"began":true}`, `{"id":7,"ended":true}`,
-//! `{"id":7,"error":"…"}`, `{"stopped":true}`.
+//! `{"id":7,"error":"…"}`, `{"stopped":true}`. From 0.4.0, `monitor\ton` has it say what its sound device plays,
+//! `{"played":"<base64>"}` every 20 ms while there is sound: that goes to `clean`, for the microphone (C232).
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -60,6 +61,18 @@ impl Engine {
                     let Ok(said) = serde_json::from_str::<Value>(line.trim()) else {
                         continue;
                     };
+                    // what its sound device plays (0.4.0, `monitor on`), for the microphone's cleaning (C232)
+                    #[cfg(feature = "voice")]
+                    {
+                        if let Some(played) = said.get("played").and_then(Value::as_str) {
+                            super::clean::played_base64(played);
+                            continue;
+                        }
+                        if let Some(on) = said.get("monitor").and_then(Value::as_bool) {
+                            super::clean::set_monitored(on);
+                            continue;
+                        }
+                    }
                     let about_itself = said.get("ready").is_some() || said.get("loaded").is_some();
                     let delivered = if about_itself {
                         control_tx.send(said).is_ok()
@@ -70,6 +83,8 @@ impl Engine {
                         break;
                     }
                 }
+                #[cfg(feature = "voice")]
+                super::clean::set_monitored(false);
                 let _ = feed.send(Input::Gone);
             })
             .map_err(|e| e.to_string())?;
@@ -91,6 +106,11 @@ impl Engine {
         if ready.get("sound").and_then(Value::as_bool) == Some(false) {
             engine.end();
             return Err("there is no sound device to read aloud to".into());
+        }
+        // it says what it plays, for the microphone's cleaning to take it out (C232); an older one is not asked
+        #[cfg(feature = "voice")]
+        if says_what_it_plays(ready.get("version").and_then(Value::as_str)) {
+            engine.line("monitor\ton")?;
         }
         if let Backend::Voice { spec, .. } = backend {
             engine.line(&format!("load\t{}", spec.to_json()))?;
@@ -138,6 +158,20 @@ impl Drop for Engine {
     fn drop(&mut self) {
         self.end();
     }
+}
+
+/// quickai-voice `version` has `monitor on` (0.4.0 and later).
+#[cfg_attr(not(feature = "voice"), allow(dead_code))]
+fn says_what_it_plays(version: Option<&str>) -> bool {
+    let Some(version) = version else {
+        return false;
+    };
+    let parts: Vec<u64> = version
+        .split(['.', '-', '+'])
+        .take(2)
+        .map(|p| p.parse().unwrap_or(0))
+        .collect();
+    matches!(parts.as_slice(), [major, minor] if (*major, *minor) >= (0, 4))
 }
 
 fn said_error(said: &Value, otherwise: &str) -> String {
@@ -576,6 +610,22 @@ while True:
     }
 
     #[cfg(unix)]
+    /// C232: only quickai-voice 0.4.0 and later is asked to say what it plays (an older one does not know `monitor`).
+    #[test]
+    fn only_a_voice_program_that_can_is_asked_what_it_plays() {
+        for (version, can) in [
+            (Some("0.4.0"), true),
+            (Some("0.4.1-dev"), true),
+            (Some("1.0.0"), true),
+            (Some("0.3.0"), false),
+            (Some("0.10"), true),
+            (Some("x"), false),
+            (None, false),
+        ] {
+            assert_eq!(says_what_it_plays(version), can, "{version:?}");
+        }
+    }
+
     fn heard_until(
         speaker: &Speaker,
         wake: &Receiver<()>,

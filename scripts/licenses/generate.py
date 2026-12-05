@@ -46,6 +46,11 @@ NOTICES_BY_REPOSITORY = {
     "jrmuizel/type1-encoding-parser": "Copyright (c) Jeff Muizelaar",
     "jedisct1/rust-siphash": "Copyright 2012-2016 The Rust Project Developers.\nCopyright 2016-2026 Frank Denis.",
     "madsmtm/objc2": "Copyright 2026 Mads Marquart",
+    # sonora, WebRTC's audio processing in Rust (the microphone cleaned up, C232): its crates have no license file; the
+    # repository's LICENSE (BSD-3-Clause)
+    "dignifiedquire/sonora": "Copyright (c) 2011, The WebRTC Project Authors. All rights reserved.\n"
+    "Copyright (c) 2016, Arun Raghavan and contributors. All rights reserved.\n"
+    "Copyright (c) 2026, dignifiedquire. All rights reserved.",
     "retep998/winapi-rs": "Copyright (c) 2015-2018 The winapi-rs Developers",
     "rustaudio/sample": "Copyright (c) 2016 RustAudio Developers",
 }

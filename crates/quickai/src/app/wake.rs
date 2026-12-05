@@ -72,6 +72,8 @@ pub(super) struct WakeState {
     strict: bool,
     /// A setting changed: the waiting starts again with it.
     restart: bool,
+    /// The microphone's cleaning failing was said in the log (C232).
+    clean_failure_logged: bool,
     /// The window is minimized (no frames are drawn).
     hidden: bool,
     /// Where the wake word's model is, looked for again every few seconds while it is not here.
@@ -177,13 +179,16 @@ impl App {
         {
             return None;
         }
+        // over an answer read aloud the word is heard more strictly, unless the answer is taken out of what the
+        // microphone hears (C232: the microphone cleaned up, and quickai-voice says what it plays)
+        let over_voice = !crate::voice::clean::cancels_echo();
         match &self.talk.hands_free {
-            // while it answers, the word interrupts it, heard more strictly over the voice
+            // while it answers, the word interrupts it
             Some(hf) if hf.woken && matches!(hf.phase, Phase::Waiting | Phase::Answering) => {
-                Some(true)
+                Some(over_voice)
             }
             Some(_) => None,
-            None => Some(self.talk.reading.is_some()),
+            None => Some(self.talk.reading.is_some() && over_voice),
         }
     }
 
@@ -208,6 +213,14 @@ impl App {
             }
             self.take_end_mark();
             self.poll_wake_trial(ctx);
+            if !self.talk.wake.clean_failure_logged {
+                if let Some(why) = crate::voice::clean::failed() {
+                    self.talk.wake.clean_failure_logged = true;
+                    self.push_log(format!(
+                        "[voice] The microphone is not cleaned up ({why}): it is used as it is."
+                    ));
+                }
+            }
             if !self.talk.settings.enabled || !self.talk.settings.wake.enabled {
                 self.stop_standby();
                 return;

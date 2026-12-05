@@ -151,8 +151,12 @@ menu, or Ctrl+Shift+Space) listens, sends what you said when you pause, reads th
 spoken conversation in the open chat. Say the word and your question together, or say the word alone and pause: QuickAI
 then answers aloud ("Yes? How can I help?", which you can change or turn off) and waits at least ten seconds for your
 question. The conversation ends when you say "thanks" or "that is all", when the model judges that you are done, or
-after a few seconds of silence. While it waits, the microphone stays open and its sound stays on your
-computer; a chip at the top right of the chat shows it and pauses it.
+after a few seconds of silence; saying the word during a response interrupts it. While it waits, the microphone stays
+open and its sound stays on your computer; a chip at the top right of the chat shows it and pauses it. **Clean up the
+microphone** (Settings → Voice, on by default) evens out how loud your voice is, lowers steady noise, and takes the
+response being read aloud out of what the microphone hears, with
+[sonora](https://github.com/dignifiedquire/sonora), WebRTC's audio processing in Rust: the wake word is then heard from
+a quiet microphone and over a response.
 
 All processing happens on your computer: [quickai-whisper](https://github.com/everybodyai/quickai-whisper), built on
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp), transcribes your speech on the processor. The speech model

@@ -9,7 +9,8 @@
 //! - `QUICKAI_FAKE_MIC=<file.wav>`: the file is played in the microphone's place, in real time, then silence (for
 //!   tests); several files separated by `;` are one for each time the microphone is opened, in order, the last one
 //!   again after that (waiting for the wake word, then the conversation, C231); `QUICKAI_FAKE_MIC=blocked` is a
-//!   microphone the system keeps from the app.
+//!   microphone the system keeps from the app. Such a recording is cleaned up (`clean`) only with
+//!   `QUICKAI_CLEAN_FAKE_MIC` set; a microphone's is when the person wants it (Settings › Voice, on by default).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -56,6 +57,9 @@ struct Shared {
     error: Mutex<Option<MicError>>,
     /// Some sample was not silence: a blocked microphone on macOS gives silence and no error.
     sound: AtomicBool,
+    /// What cleans the samples as they come (`clean`, C232), when the person wants it and it could be set up; it is
+    /// dropped, and the samples given as they are, once it fails.
+    cleaner: Mutex<Option<super::clean::Cleaner>>,
 }
 
 /// A recording that goes on until it is dropped.
@@ -88,7 +92,12 @@ impl Recording {
     /// A recording of `samples` (16 kHz mono) in a microphone's place: they come in real time, then silence (tests,
     /// and `QUICKAI_FAKE_MIC`).
     pub fn of_samples(samples: Vec<f32>) -> Recording {
-        let shared = Arc::new(Shared::default());
+        Recording::of_samples_cleaned(samples, false)
+    }
+
+    /// `of_samples`, cleaned up as a microphone is (`clean`) when `clean` is true.
+    fn of_samples_cleaned(samples: Vec<f32>, clean: bool) -> Recording {
+        let shared = Arc::new(Shared::with_cleaner(clean));
         let stop = Arc::new(AtomicBool::new(false));
         let worker = fake::play_in(samples, Arc::clone(&shared), Arc::clone(&stop));
         Recording {
@@ -109,10 +118,35 @@ impl Drop for Recording {
 }
 
 impl Shared {
+    /// For a recording whose samples are cleaned up (`clean`) when `clean` is true and a cleaner could be set up.
+    fn with_cleaner(clean: bool) -> Shared {
+        Shared {
+            cleaner: Mutex::new(if clean {
+                super::clean::Cleaner::new()
+            } else {
+                None
+            }),
+            ..Shared::default()
+        }
+    }
+
     fn give(&self, samples: &[f32]) {
         if samples.iter().any(|s| s.abs() > 1e-4) {
             self.sound.store(true, Ordering::Relaxed);
         }
+        let cleaned = match self.cleaner.lock() {
+            Ok(mut cleaner) => match cleaner.as_mut().map(|c| c.clean(samples)) {
+                Some(Some(out)) => Some(out),
+                // it failed: the samples as they are, from now on
+                Some(None) => {
+                    *cleaner = None;
+                    None
+                }
+                None => None,
+            },
+            Err(_) => None,
+        };
+        let samples = cleaned.as_deref().unwrap_or(samples);
         if let Ok(mut all) = self.samples.lock() {
             // a window that stopped taking them (it hangs) does not fill the memory: ten minutes at most
             if all.len() < RATE as usize * 600 {
@@ -130,7 +164,7 @@ impl Shared {
 
 /// Starts recording from `microphone` (`None`: the system's own choice).
 pub fn start(microphone: Option<&str>) -> Result<Recording, MicError> {
-    let shared = Arc::new(Shared::default());
+    let clean = super::clean::enabled();
     let stop = Arc::new(AtomicBool::new(false));
     if let Some(fake) = std::env::var_os("QUICKAI_FAKE_MIC") {
         let fake = fake.to_string_lossy().into_owned();
@@ -147,8 +181,11 @@ pub fn start(microphone: Option<&str>) -> Result<Recording, MicError> {
             .copied()
             .unwrap_or("");
         let samples = fake::read_wav(std::path::Path::new(file)).map_err(MicError::NoMicrophone)?;
-        return Ok(Recording::of_samples(samples));
+        // a test's recording is cleaned only when the test asks (QUICKAI_CLEAN_FAKE_MIC): the others expect it as it is
+        let clean = clean && std::env::var_os("QUICKAI_CLEAN_FAKE_MIC").is_some();
+        return Ok(Recording::of_samples_cleaned(samples, clean));
     }
+    let shared = Arc::new(Shared::with_cleaner(clean));
     let worker = platform::start(microphone, Arc::clone(&shared), Arc::clone(&stop))?;
     Ok(Recording {
         shared,
@@ -901,6 +938,34 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    /// C232: a recording opened to be cleaned up gives what the cleaner made of it (a quiet sound brought up, in whole
+    /// frames of 10 ms); one opened without gives its samples as they are.
+    #[test]
+    fn a_recording_is_cleaned_up_when_asked_and_given_as_it_is_otherwise() {
+        let quiet: Vec<f32> = (0..RATE as usize * 2)
+            .map(|i| (i as f32 * 0.05).sin() * 0.01 * ((i / 1600) % 2) as f32)
+            .collect();
+        // as much as was given (a debug build cleans slower than the sound comes)
+        let take_all = |rec: Recording| {
+            let mut got = Vec::new();
+            let until = std::time::Instant::now() + Duration::from_secs(60);
+            while got.len() < quiet.len() && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(50));
+                got.extend(rec.take());
+            }
+            got
+        };
+        let plain = take_all(Recording::of_samples_cleaned(quiet.clone(), false));
+        assert_eq!(&plain[..quiet.len()], &quiet[..]);
+        let cleaned = take_all(Recording::of_samples_cleaned(quiet.clone(), true));
+        assert!(
+            cleaned.len() >= quiet.len() - 160 && cleaned.len() % 160 == 0,
+            "{}",
+            cleaned.len()
+        );
+        assert_ne!(&cleaned[..quiet.len() - 160], &quiet[..quiet.len() - 160]);
     }
 
     /// A recording played back ends by itself, or at once when stopped.
