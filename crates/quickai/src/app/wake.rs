@@ -54,6 +54,8 @@ const WORD_GUARD: f32 = 0.2;
 const BEFORE_THE_WORD_END: f32 = 2.0;
 /// How long the note that a conversation ended stays in the chip.
 const ENDED_SHOWN: Duration = Duration::from_secs(8);
+/// How long the note that it woke by mistake stays: it was waiting for the word again all along.
+const MISTAKE_SHOWN: Duration = Duration::from_secs(4);
 /// The strip at the top of the chat that the chip takes (the conversation begins under it).
 pub(super) const CHIP_STRIP: f32 = 34.0;
 
@@ -69,7 +71,7 @@ pub(super) struct WakeState {
     /// the chip is clicked.
     pub(super) failed: Option<String>,
     /// The last conversation ended: when, and why.
-    pub(super) ended: Option<(Instant, String)>,
+    pub(super) ended: Option<(Instant, String, Duration)>,
     /// The waiting going on is the stricter one (a conversation runs, or an answer is read aloud).
     strict: bool,
     /// A setting changed: the waiting starts again with it.
@@ -829,11 +831,17 @@ impl App {
     pub(super) fn end_conversation(&mut self, why: Ended, ctx: &egui::Context) {
         let words = why.words();
         self.end_hands_free(ctx);
+        // woken by mistake: it waits for the word again at once, and says so only briefly
+        let shown = if why == Ended::NotMeant {
+            MISTAKE_SHOWN
+        } else {
+            ENDED_SHOWN
+        };
         self.play_tone(false);
-        self.talk.wake.ended = Some((Instant::now(), words.clone()));
+        self.talk.wake.ended = Some((Instant::now(), words.clone(), shown));
         self.push_log(format!("[voice] The conversation ended: {words}."));
         ctx.request_repaint();
-        ctx.request_repaint_after(ENDED_SHOWN);
+        ctx.request_repaint_after(shown);
     }
 
     // ---- what is drawn ------------------------------------------------------------------------------------------
@@ -851,8 +859,14 @@ impl App {
         let ended = w
             .ended
             .as_ref()
-            .filter(|(at, _)| at.elapsed() < ENDED_SHOWN)
-            .map(|(_, why)| why.clone());
+            .filter(|(at, _, shown)| at.elapsed() < *shown)
+            .map(|(at, why, shown)| {
+                // drawn again when the note is over (nothing else may draw the window then)
+                ctx.request_repaint_after(
+                    shown.saturating_sub(at.elapsed()) + Duration::from_millis(50),
+                );
+                why.clone()
+            });
         let waiting = self.wake_waiting();
         let talking = self.in_wake_conversation();
         let (dot, label, hover): (egui::Color32, String, String) = if talking {
@@ -2217,7 +2231,7 @@ mod tests {
     }
 
     fn ended(app: &App) -> Option<String> {
-        app.talk.wake.ended.as_ref().map(|(_, why)| why.clone())
+        app.talk.wake.ended.as_ref().map(|(_, why, _)| why.clone())
     }
 
     /// C231: what was written down after a wake must begin with the word: the word is taken off, and what does not
@@ -2248,6 +2262,11 @@ mod tests {
         );
         assert!(app.talk.hands_free.is_none());
         assert_eq!(ended(&app).as_deref(), Some("it was not for QuickAI"));
+        assert_eq!(
+            app.talk.wake.ended.as_ref().map(|(_, _, shown)| *shown),
+            Some(MISTAKE_SHOWN),
+            "said briefly: it waits for the word again at once"
+        );
         assert!(app.chat.turns.is_empty(), "nothing was sent");
         // hands-free the person started is not touched
         app.talk.hands_free = Some(HandsFree::new(Phase::Writing));
