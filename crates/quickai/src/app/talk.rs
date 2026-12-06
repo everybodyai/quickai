@@ -102,14 +102,26 @@ pub(super) struct HandsFree {
 pub(super) struct Greeting {
     pub(super) utterance: u64,
     pub(super) since: Instant,
+    /// When its last sentence so far began to be heard (the voice may first have to be loaded, which takes a while).
+    pub(super) began: Option<Instant>,
+    /// The longest it is heard from then, by its length ("Yes?" is short, a sentence longer), for a voice that never
+    /// says it ended: normally its end is waited for, whatever it is.
+    pub(super) longest: Duration,
     /// When its voice is over (the last of it may still reach the microphone until then).
     pub(super) until: Option<Instant>,
 }
 
 /// How long after the greeting's end what the microphone hears is still its voice.
 pub(super) const GREETING_ECHO: Duration = Duration::from_millis(300);
-/// The longest a greeting is waited for (its voice may never say it ended).
-const LONGEST_GREETING: Duration = Duration::from_secs(8);
+/// The longest a greeting is waited for to begin: the voice that says it may first be loaded (the first time it reads).
+const GREETING_START: Duration = Duration::from_secs(30);
+
+/// The longest a greeting of `text` is heard when its voice never says it ended: well over the time it takes to say
+/// (about 15 characters a second), and 3 s at least.
+pub(super) fn longest_greeting(text: &str) -> Duration {
+    let chars = text.chars().count() as u64;
+    Duration::from_millis(2000 + chars * 120).max(Duration::from_secs(3))
+}
 
 impl HandsFree {
     /// Hands-free at `phase`, nothing heard yet, not started by the wake word.
@@ -743,6 +755,15 @@ impl App {
     pub(super) fn poll_listening(&mut self, ctx: &egui::Context) {
         let send_when_stopped = self.talk.settings.send_when_stopped;
         let after_the_word = self.after_the_word();
+        // the time to say more does not run while QuickAI's own voice is heard (an answer, a tone): it waits for its
+        // last sound
+        let speaking = self.talk.reading.is_some()
+            || self
+                .talk
+                .wake
+                .tone
+                .as_ref()
+                .is_some_and(|t| t.finished().is_none());
         let Some(l) = &mut self.talk.listening else {
             return;
         };
@@ -752,9 +773,10 @@ impl App {
         if let Some(hf) = &mut self.talk.hands_free {
             if let Some(g) = hf.greeting {
                 let _ = l.rec.take();
-                let over = match g.until {
-                    Some(until) => Instant::now() >= until,
-                    None => g.since.elapsed() > LONGEST_GREETING,
+                let over = match (g.until, g.began) {
+                    (Some(until), _) => Instant::now() >= until,
+                    (None, Some(began)) => began.elapsed() > g.longest,
+                    (None, None) => g.since.elapsed() > GREETING_START,
                 };
                 if !over {
                     return;
@@ -787,7 +809,11 @@ impl App {
                     }
                 }
                 if let Some((since, within)) = hf.follow_up {
-                    timed_out = since.elapsed() > within && !talking;
+                    if speaking {
+                        hf.follow_up = Some((Instant::now(), within));
+                    } else {
+                        timed_out = since.elapsed() > within && !talking;
+                    }
                 }
             }
         }
@@ -1047,6 +1073,7 @@ impl App {
         for event in s.take() {
             match event {
                 Spoken::Began { utterance, index } => {
+                    self.greeting_began(utterance);
                     if let Some(r) = self
                         .talk
                         .reading
@@ -3378,6 +3405,82 @@ mod tests {
             Some(dir.join("settings.json")),
             Some(dir.join("data").display().to_string()),
         )
+    }
+
+    /// A greeting that never says it ended is heard for as long as it takes to say: "Yes?" briefly, a sentence longer.
+    #[test]
+    fn the_longest_a_greeting_is_heard_follows_its_length() {
+        assert_eq!(longest_greeting("Yes?"), Duration::from_secs(3));
+        let usual = longest_greeting("Yes? How can I help?");
+        assert!(
+            usual > Duration::from_secs(3) && usual < Duration::from_secs(6),
+            "{usual:?}"
+        );
+        let long = longest_greeting(
+            &"Good evening, what would you like me to do for you tonight? ".repeat(2),
+        );
+        assert!(long > Duration::from_secs(12), "{long:?}");
+    }
+
+    /// The person's report of 2026-12-06 (an answer read aloud takes a while): the time to say more after an answer
+    /// does not run while QuickAI's voice is heard; it runs once the last sound is gone.
+    #[cfg(feature = "voice")]
+    #[test]
+    fn the_time_to_say_more_waits_for_the_whole_answer_read_aloud() {
+        let mut app = quiet_app("talk-read-whole");
+        let ctx = egui::Context::default();
+        let quiet = vec![0.0; crate::voice::RATE as usize * 3];
+        app.talk.hands_free = Some(HandsFree {
+            woken: true,
+            follow_up: Some((
+                Instant::now() - Duration::from_secs(20),
+                Duration::from_secs(4),
+            )),
+            ..HandsFree::new(Phase::Listening)
+        });
+        let listen = |app: &mut App| {
+            app.talk.listening = Some(Listening {
+                rec: capture::Recording::of_samples(quiet.clone()),
+                purpose: Purpose::HandsFree,
+                started: Instant::now(),
+                samples: Vec::new(),
+                vad: crate::voice::vad::Vad::new(1200),
+                voiced: false,
+                levels: Default::default(),
+            });
+        };
+        listen(&mut app);
+        // still read aloud: the clock does not run, however long ago it was set
+        app.talk.reading = Some(Reading {
+            utterance: 3,
+            turn: 1,
+            sentences: vec!["A long answer.".into()],
+            index: Some(0),
+            feed: None,
+            hands_free: true,
+        });
+        app.poll_listening(&ctx);
+        assert!(app.talk.listening.is_some(), "not over while it reads");
+        let (since, _) = app.talk.hands_free.as_ref().unwrap().follow_up.unwrap();
+        assert!(
+            since.elapsed() < Duration::from_secs(1),
+            "the clock starts again"
+        );
+        // read to the end: the time runs from then, and runs out
+        app.talk.reading = None;
+        app.poll_listening(&ctx);
+        assert!(
+            app.talk.listening.is_some(),
+            "4 s from the end of the reading"
+        );
+        if let Some(hf) = &mut app.talk.hands_free {
+            hf.follow_up = Some((
+                Instant::now() - Duration::from_secs(5),
+                Duration::from_secs(4),
+            ));
+        }
+        app.poll_listening(&ctx);
+        assert!(app.talk.listening.is_none(), "nothing more said: it ends");
     }
 
     /// C224: Back to chat (and Esc) ends hands-free while it reads an answer that is still being written: the voice stops,

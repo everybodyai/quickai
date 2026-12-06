@@ -149,9 +149,10 @@ menu, or Ctrl+Shift+Space) listens, sends what you said when you pause, reads th
 **Back to chat**, or **Esc**, stops the voice and returns to the chat, where the response stays.
 **Listen for a wake word** (off by default) waits for a word, **Sebastian** unless you choose another, and then holds a
 spoken conversation in the open chat. Say the word and your question together, or say the word alone and pause: QuickAI
-then answers aloud ("Yes? How can I help?", which you can change or turn off) and waits at least ten seconds for your
-question. The conversation ends when you say "thanks" or "that is all", when the model judges that you are done, or
-after a few seconds of silence; saying the word during a response interrupts it. While it waits, the microphone stays
+then answers aloud ("Yes? How can I help?", which you can change, shorten to "Yes?" or turn off) and, once it has said
+it, waits six seconds for your question (talking stops the clock). After each answer, read aloud to its last word, it
+listens for more for a while; the conversation ends when you say "thanks" or "that is all", when the model judges that
+you are done, or when nothing more is said in that time. Saying the word while an answer is read interrupts it at once. While it waits, the microphone stays
 open and its sound stays on your computer; a chip at the top right of the chat shows it and pauses it. **Clean up the
 microphone** (Settings → Voice, on by default) evens out how loud your voice is, lowers steady noise, and takes the
 response being read aloud out of what the microphone hears, with

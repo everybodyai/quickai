@@ -43,8 +43,10 @@ use crate::voice::{
 };
 
 /// How long it waits for the question after the word alone ("Sebastian." and a pause), at least: from the greeting's
-/// end, or from the word when there is no greeting; longer when the person chose a longer time to say more.
-const AFTER_THE_WORD: Duration = Duration::from_secs(10);
+/// end (or the tone's), the clock stopped while the person talks. Shorter than the time to say more after an answer
+/// (the person who said the word has the question ready; after a long answer they may think): half of that, when the
+/// person chose a long one.
+const AFTER_THE_WORD: Duration = Duration::from_secs(6);
 /// What is listened to for the question begins this long after the word's end as the spotter tells it (it is known to
 /// a tenth of a second or two): the word's own end does not count as the question.
 const WORD_GUARD: f32 = 0.2;
@@ -91,7 +93,7 @@ pub(super) struct WakeState {
     starting: Option<Receiver<Result<Spotter, String>>>,
     /// The tone being played.
     #[cfg(feature = "voice")]
-    tone: Option<capture::Playback>,
+    pub(super) tone: Option<capture::Playback>,
     /// The word as it is typed in Settings › Voice, until it is taken, and why it was not.
     pub(super) typed: Option<String>,
     word_note: Option<String>,
@@ -518,7 +520,8 @@ impl App {
 
     /// How long it waits for the question after the word.
     pub(super) fn after_the_word(&self) -> Duration {
-        Duration::from_secs(u64::from(self.talk.settings.wake.follow_up_s)).max(AFTER_THE_WORD)
+        (Duration::from_secs(u64::from(self.talk.settings.wake.follow_up_s)) / 2)
+            .max(AFTER_THE_WORD)
     }
 
     /// The word was heard in `samples` (ending at `word_end`): a conversation begins, or the answer being given stops,
@@ -628,8 +631,24 @@ impl App {
         Some(Greeting {
             utterance,
             since: Instant::now(),
+            began: None,
+            longest: super::talk::longest_greeting(&text),
             until: None,
         })
+    }
+
+    /// The voice began to say a sentence of `utterance`: when it is the greeting, how long it is still heard is counted
+    /// from now (what came before was the voice being loaded, or its sentences before this one).
+    pub(super) fn greeting_began(&mut self, utterance: u64) {
+        if let Some(g) = self
+            .talk
+            .hands_free
+            .as_mut()
+            .and_then(|hf| hf.greeting.as_mut())
+            .filter(|g| g.utterance == utterance)
+        {
+            g.began = Some(Instant::now());
+        }
     }
 
     /// The voice said `utterance` (or could not, `failed`): when it is the greeting, the question is listened for once
@@ -665,7 +684,10 @@ impl App {
             return Some(text);
         }
         let word = self.talk.settings.wake.word.clone();
-        let base = Duration::from_secs(u64::from(self.talk.settings.wake.follow_up_s));
+        let after_the_word = self.after_the_word();
+        let Some(hf) = &mut self.talk.hands_free else {
+            return Some(text);
+        };
         let mut text = text;
         if std::mem::take(&mut hf.check_wake) {
             let Some(rest) = wake_word::after_wake_word(&text, &word) else {
@@ -680,7 +702,7 @@ impl App {
             // the word alone: it listens for the question
             if conversation::made_up(&text) {
                 hf.note = None;
-                hf.follow_up = Some((Instant::now(), base.max(AFTER_THE_WORD)));
+                hf.follow_up = Some((Instant::now(), after_the_word));
                 self.listen_again_woken(ctx);
                 return None;
             }
@@ -2461,7 +2483,7 @@ mod tests {
 
     /// C231 (the person's report, 2026-12-05: "it pops up and quickly disconnects"): after the word said alone, the
     /// pause before the question does not end what is said (the word is not taken as the question), the question is
-    /// waited for at least 10 s, and it is listened to on the same recording until it ends.
+    /// waited for (`AFTER_THE_WORD`, from the greeting's end), and it is listened to on the same recording until it ends.
     #[cfg(feature = "voice")]
     #[test]
     fn p3_i83_after_the_word_alone_the_question_is_waited_for() {
@@ -2489,7 +2511,7 @@ mod tests {
             "nothing reads aloud in a test: the tone"
         );
         let within = hf.follow_up.map(|(_, w)| w).unwrap();
-        assert!(within >= Duration::from_secs(10), "{within:?}");
+        assert!(within >= AFTER_THE_WORD, "{within:?}");
         std::thread::sleep(Duration::from_millis(1400));
         app.poll_listening(&ctx);
         assert!(
@@ -2527,6 +2549,52 @@ mod tests {
         assert!(app.talk.hands_free.as_ref().unwrap().spoke);
     }
 
+    /// The person's report of 2026-12-06: the greeting is waited for to its end, however long its voice takes to load
+    /// (it is no longer cut 8 s after it was asked); how long it is heard counts from when it began.
+    #[cfg(feature = "voice")]
+    #[test]
+    fn a_greeting_whose_voice_loads_slowly_is_waited_for() {
+        let mut app = quiet_app("wake-greeting-slow");
+        let ctx = egui::Context::default();
+        woken(&mut app, Phase::Listening, false);
+        app.talk.hands_free.as_mut().unwrap().greeting = Some(Greeting {
+            utterance: 5,
+            since: Instant::now() - Duration::from_secs(12),
+            began: None,
+            longest: Duration::from_secs(8),
+            until: None,
+        });
+        app.talk.listening = Some(super::super::talk::Listening {
+            rec: capture::Recording::of_samples(sound(1.0, true)),
+            purpose: Purpose::HandsFree,
+            started: Instant::now(),
+            samples: Vec::new(),
+            vad: Vad::new(1200),
+            voiced: true,
+            levels: Default::default(),
+        });
+        app.poll_listening(&ctx);
+        let hf = app.talk.hands_free.as_ref().unwrap();
+        assert!(
+            hf.greeting.is_some(),
+            "asked 12 s ago and not begun: the voice still loads"
+        );
+        // it began: heard for a few seconds, still waited for
+        app.greeting_began(5);
+        app.poll_listening(&ctx);
+        assert!(app.talk.hands_free.as_ref().unwrap().greeting.is_some());
+        // said: the time to ask begins after its echo, and is the shorter wait for the first question
+        app.greeting_said(5, None);
+        std::thread::sleep(super::super::talk::GREETING_ECHO + Duration::from_millis(50));
+        app.poll_listening(&ctx);
+        let hf = app.talk.hands_free.as_ref().unwrap();
+        assert!(hf.greeting.is_none());
+        let (since, within) = hf.follow_up.unwrap();
+        assert!(since.elapsed() < Duration::from_secs(1));
+        assert_eq!(within, AFTER_THE_WORD);
+        assert!(within < Duration::from_secs(u64::from(app.talk.settings.wake.follow_up_s)));
+    }
+
     /// C231: while the greeting is said, what the microphone hears is its voice and is not kept; once it is over (and
     /// its echo), the time to ask begins. The word said again while it listens for more is answered and taken off.
     #[cfg(feature = "voice")]
@@ -2538,6 +2606,8 @@ mod tests {
         app.talk.hands_free.as_mut().unwrap().greeting = Some(Greeting {
             utterance: 7,
             since: Instant::now(),
+            began: None,
+            longest: Duration::from_secs(8),
             until: None,
         });
         app.talk.listening = Some(super::super::talk::Listening {
