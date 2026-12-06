@@ -1716,7 +1716,11 @@ impl App {
                     * seconds
             };
             if response.drag_started() {
-                done.drag = response.interact_pointer_pos().map(at);
+                // where it was pressed: the drag is seen only once the pointer moved a few pixels
+                done.drag = ui
+                    .input(|i| i.pointer.press_origin())
+                    .or(response.interact_pointer_pos())
+                    .map(at);
             }
             if response.drag_stopped() {
                 if let (Some(from), Some(pos)) = (done.drag.take(), response.interact_pointer_pos())
@@ -1738,9 +1742,12 @@ impl App {
                     if let Some(k) = done.marks.iter().position(|m| t >= m.from && t <= m.to) {
                         done.marks.remove(k);
                     } else {
+                        // the word under the click, else a second around it
+                        let (from, to) = wake_try::word_at(&done.levels, t)
+                            .unwrap_or(((t - 0.5).max(0.0), (t + 0.5).min(seconds)));
                         done.marks.push(wake_try::Mark {
-                            from: (t - 0.5).max(0.0),
-                            to: (t + 0.5).min(seconds),
+                            from,
+                            to,
                             score: None,
                         });
                     }
@@ -1754,7 +1761,7 @@ impl App {
             ui.label(
                 theme::muted(format!(
                     "{} recorded · it would have woken {} (green). Drag across the strip where you said “{word}” to \
-                     mark it (blue); click a mark to take it away.",
+                     mark it (blue), or click the word; click a mark to take it away.",
                     clock(seconds),
                     times(heard)
                 ))
@@ -1840,10 +1847,59 @@ impl App {
                 ))
                 .small(),
             );
-            if theme::button_sized(ui, Role::Quiet, true, "Delete them", egui::vec2(0.0, 22.0))
+            let mut save = false;
+            ui.horizontal(|ui| {
+                if theme::button_sized(
+                    ui,
+                    Role::Quiet,
+                    true,
+                    "Save the recording…",
+                    egui::vec2(0.0, 22.0),
+                )
+                .on_hover_text(
+                    "A WAV file of this try, with what was heard and marked beside it (.json)",
+                )
                 .clicked()
-            {
-                delete = true;
+                {
+                    save = true;
+                }
+                if theme::button_sized(
+                    ui,
+                    Role::Quiet,
+                    true,
+                    "Open the folder",
+                    egui::vec2(0.0, 22.0),
+                )
+                .clicked()
+                {
+                    let dir = wake_try::tries_dir();
+                    let _ = std::fs::create_dir_all(&dir);
+                    super::workbench::open_folder(&dir);
+                }
+                if theme::button_sized(ui, Role::Quiet, true, "Delete them", egui::vec2(0.0, 22.0))
+                    .clicked()
+                {
+                    delete = true;
+                }
+            });
+            if save {
+                let name = format!(
+                    "wake-try-{}.wav",
+                    word.to_lowercase()
+                        .replace(|c: char| !c.is_ascii_alphanumeric(), "-")
+                );
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name(&name)
+                    .add_filter("WAV", &["wav"])
+                    .save_file()
+                {
+                    let saved =
+                        wake_try::save_as(&path, &done.t, &word, done.threshold, &done.marks);
+                    self.talk.wake.trial.note = Some(match saved {
+                        Ok(()) => format!("Saved: {}", path.display()),
+                        Err(why) => format!("It could not be saved: {why}"),
+                    });
+                }
             }
             if marks_changed {
                 if let Some(folder) = &done.folder {

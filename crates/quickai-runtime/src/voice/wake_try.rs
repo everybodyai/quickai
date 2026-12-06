@@ -376,6 +376,67 @@ pub fn levels_of(samples: &[f32]) -> Vec<f32> {
         .collect()
 }
 
+/// The word under `t` (seconds) in a recording's `levels` (a level for each 20 ms): the stretch louder than the room
+/// around it, short pauses inside a word ("Se-bas-tian") kept, with a little either side. `None` when nothing is
+/// louder than the room within 0.3 s of it.
+pub fn word_at(levels: &[f32], t: f64) -> Option<(f64, f64)> {
+    let n = levels.len();
+    if n < 10 {
+        return None;
+    }
+    let mut sorted = levels.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let floor = sorted[n / 5];
+    let peak = sorted[(n * 98 / 100).min(n - 1)];
+    if peak <= floor * 2.0 + 1e-4 {
+        return None;
+    }
+    let loud = floor + (peak - floor) * 0.12;
+    let at = ((t * 50.0) as usize).min(n - 1);
+    // the nearest loud frame within 0.3 s
+    let near = (0..=15usize).find_map(|d| {
+        [at.checked_sub(d), Some(at + d).filter(|&i| i < n)]
+            .into_iter()
+            .flatten()
+            .find(|&i| levels[i] > loud)
+    })?;
+    // out from it while it is loud, over pauses of up to 160 ms
+    const PAUSE: usize = 8;
+    let (mut left, mut quiet) = (near, 0);
+    let mut k = near;
+    while k > 0 && near - k < 125 {
+        k -= 1;
+        if levels[k] > loud {
+            left = k;
+            quiet = 0;
+        } else {
+            quiet += 1;
+            if quiet > PAUSE {
+                break;
+            }
+        }
+    }
+    let (mut right, mut quiet) = (near, 0);
+    let mut k = near;
+    while k + 1 < n && k - near < 125 {
+        k += 1;
+        if levels[k] > loud {
+            right = k;
+            quiet = 0;
+        } else {
+            quiet += 1;
+            if quiet > PAUSE {
+                break;
+            }
+        }
+    }
+    let seconds = n as f64 / 50.0;
+    Some((
+        (left as f64 / 50.0 - 0.06).max(0.0),
+        ((right + 1) as f64 / 50.0 + 0.06).min(seconds),
+    ))
+}
+
 // ---- what the marks say ---------------------------------------------------------------------------------------------
 
 /// Where the person said the word, in seconds, and how easily it wakes the spotter there (the highest threshold that
@@ -474,6 +535,23 @@ pub fn save_in(root: &Path, t: &Try, word: &str, threshold: f32) -> Result<PathB
     Ok(folder)
 }
 
+/// Saves a try where the person chose: the recording at `wav`, and what was heard and marked beside it (the same name,
+/// `.json`).
+pub fn save_as(
+    wav: &Path,
+    t: &Try,
+    word: &str,
+    threshold: f32,
+    marks: &[Mark],
+) -> Result<(), String> {
+    std::fs::write(wav, super::speak::wav16(&t.samples, RATE))
+        .map_err(|e| format!("{}: {e}", wav.display()))?;
+    let text = serde_json::to_string_pretty(&marks_json(t, word, threshold, marks))
+        .map_err(|e| e.to_string())?;
+    let json = wav.with_extension("json");
+    std::fs::write(&json, text).map_err(|e| format!("{}: {e}", json.display()))
+}
+
 /// Writes what was heard and marked in a try's folder (`try.json`).
 pub fn write_marks(
     folder: &Path,
@@ -482,6 +560,13 @@ pub fn write_marks(
     threshold: f32,
     marks: &[Mark],
 ) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(&marks_json(t, word, threshold, marks))
+        .map_err(|e| e.to_string())?;
+    std::fs::write(folder.join("try.json"), text).map_err(|e| format!("{}: {e}", folder.display()))
+}
+
+/// What `try.json` holds.
+fn marks_json(t: &Try, word: &str, threshold: f32, marks: &[Mark]) -> serde_json::Value {
     let marked: Vec<_> = marks
         .iter()
         .map(|m| {
@@ -492,7 +577,7 @@ pub fn write_marks(
             })
         })
         .collect();
-    let value = json!({
+    json!({
         "word": word,
         "threshold": threshold,
         "seconds": (t.seconds() * 100.0).round() / 100.0,
@@ -500,9 +585,7 @@ pub fn write_marks(
         "heard": t.heard.iter().map(|h| (h * 100.0).round() / 100.0).collect::<Vec<_>>(),
         "marked": marked,
         "app": env!("CARGO_PKG_VERSION"),
-    });
-    let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
-    std::fs::write(folder.join("try.json"), text).map_err(|e| format!("{}: {e}", folder.display()))
+    })
 }
 
 /// Removes every try kept.
@@ -595,6 +678,33 @@ mod tests {
         let left = std::fs::read_dir(&root).unwrap().count();
         assert_eq!(left, KEPT_TRIES);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A click marks the word under it: "Se-bas-tian" with its short pauses, not the room around, nor the next word.
+    #[test]
+    fn a_click_marks_the_word_under_it() {
+        // 4 s: room, a word of three parts at 1.0-1.6 s, room, another word at 2.5-2.9 s
+        let mut levels = vec![0.01f32; 200];
+        for (from, to) in [(50, 62), (66, 72), (75, 80), (125, 145)] {
+            for l in &mut levels[from..to] {
+                *l = 0.5;
+            }
+        }
+        let (a, b) = word_at(&levels, 1.3).unwrap();
+        assert!(
+            (a - 0.94).abs() < 0.01 && (b - 1.66).abs() < 0.01,
+            "{a} {b}"
+        );
+        // a click a little before the word finds it
+        assert_eq!(word_at(&levels, 0.85), Some((a, b)));
+        let (c, d) = word_at(&levels, 2.7).unwrap();
+        assert!(
+            (c - 2.44).abs() < 0.01 && (d - 2.96).abs() < 0.01,
+            "{c} {d}"
+        );
+        // in the room, far from both
+        assert_eq!(word_at(&levels, 2.0), None);
+        assert_eq!(word_at(&[0.01; 200], 1.0), None);
     }
 
     #[test]
