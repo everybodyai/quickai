@@ -425,7 +425,10 @@ const PAGES: &[Page] = &[
                  more is said for a few seconds; saying the word during a response interrupts it. The chip at the top \
                  right of the chat shows that it is waiting, and a click pauses it. It is off by default; while it is \
                  on, the microphone stays open, and its sound stays on this computer until you say the word. \
-                 **Try it** shows how reliably the word is recognized.",
+                 **Try it** records you saying the word as often as you like and marks each time it would have \
+                 woken; you can play the recording back and mark where you said the word, and QuickAI suggests the \
+                 setting of **Wakes** that catches them. Your tries are kept on this computer, in \
+                 ~/.quickai/voice/wake-tries, until you delete them.",
             ),
             step(
                 "**Settings › Voice** also covers the microphone, the pause that sends your message, and the speed of \

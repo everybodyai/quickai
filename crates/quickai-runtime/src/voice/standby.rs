@@ -38,7 +38,7 @@ const LEAST_VOICE: f32 = 0.004;
 const KEPT: usize = RATE as usize * 2;
 /// How long after the word's end the spotter tells it (`at` is how much of the stretch it had been given then): 0.28 to
 /// 0.52 s for "Sebastian" said by ten voices, about 0.55 s for "lovely child" (2026-12-04).
-const FOUND_AFTER: f64 = 0.4;
+pub const FOUND_AFTER: f64 = 0.4;
 
 /// quickai-voice `--wake`, running with the wake word's model.
 pub struct Spotter {
@@ -246,6 +246,56 @@ impl Spotter {
                 }
                 Err(TryRecvError::Empty) => return Ok(woke),
                 Err(TryRecvError::Disconnected) => return Err(self.why_it_stopped()),
+            }
+        }
+    }
+
+    /// Every time it heard the word since it was last asked, without waiting: the seconds into the stretch at which it
+    /// told each (Try it, which marks them all).
+    pub fn heard_all(&mut self) -> Result<Vec<f64>, String> {
+        let mut heard = Vec::new();
+        loop {
+            match self.lines.try_recv() {
+                Ok(line) => {
+                    let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    if v.get("woke").is_some() {
+                        heard.push(v.get("at").and_then(Value::as_f64).unwrap_or(0.0));
+                    } else if let Some(e) = v.get("error").and_then(Value::as_str) {
+                        return Err(e.to_string());
+                    }
+                }
+                Err(TryRecvError::Empty) => return Ok(heard),
+                Err(TryRecvError::Disconnected) => return Err(self.why_it_stopped()),
+            }
+        }
+    }
+
+    /// Ends the stretch and waits until it is heard to its end: the times it heard the word in its last part.
+    pub fn finish(&mut self) -> Result<Vec<f64>, String> {
+        self.end()?;
+        let mut heard = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) => {
+                    let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    if v.get("woke").is_some() {
+                        heard.push(v.get("at").and_then(Value::as_f64).unwrap_or(0.0));
+                    } else if v.get("ended").is_some() {
+                        return Ok(heard);
+                    } else if let Some(e) = v.get("error").and_then(Value::as_str) {
+                        return Err(e.to_string());
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    return Err("the voice program did not answer in time".into())
+                }
+                Err(RecvTimeoutError::Disconnected) => return Err(self.why_it_stopped()),
             }
         }
     }

@@ -156,7 +156,10 @@ open and its sound stays on your computer; a chip at the top right of the chat s
 microphone** (Settings → Voice, on by default) evens out how loud your voice is, lowers steady noise, and takes the
 response being read aloud out of what the microphone hears, with
 [sonora](https://github.com/dignifiedquire/sonora), WebRTC's audio processing in Rust: the wake word is then heard from
-a quiet microphone and over a response.
+a quiet microphone and over a response. **Try it**, beside the word, records you saying it as often as you like, marks
+each time it would have woken, plays the recording back, and lets you mark where you said the word: it then suggests the
+setting of **Wakes** that catches them. Tries are kept in `~/.quickai/voice/wake-tries` on your computer, to tune the
+wake word with later, until you delete them.
 
 All processing happens on your computer: [quickai-whisper](https://github.com/everybodyai/quickai-whisper), built on
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp), transcribes your speech on the processor. The speech model

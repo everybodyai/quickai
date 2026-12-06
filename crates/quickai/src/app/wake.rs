@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use super::icons::{self, Icon};
 use super::talk::{Greeting, HandsFree, Phase, Purpose, CAN_HEAR};
 use super::theme::{self, Role};
 use super::App;
@@ -38,6 +39,7 @@ use crate::voice::{
     capture,
     standby::{self, Outcome, Parts, Spotter, Standby},
     vad::{Heard, Vad},
+    wake_try,
 };
 
 /// How long it waits for the question after the word alone ("Sebastian." and a pause), at least: from the greeting's
@@ -52,8 +54,6 @@ const BEFORE_THE_WORD_END: f32 = 2.0;
 const ENDED_SHOWN: Duration = Duration::from_secs(8);
 /// The strip at the top of the chat that the chip takes (the conversation begins under it).
 pub(super) const CHIP_STRIP: f32 = 34.0;
-/// How long Try it records.
-const TRY_FOR: Duration = Duration::from_millis(2500);
 
 /// One of the wake word's switches in Settings: the setting it turns on and off.
 type WakeSwitch = fn(&mut crate::voice::settings::WakeSettings) -> &mut bool;
@@ -98,23 +98,68 @@ pub(super) struct WakeState {
     pub(super) trial: WakeTrial,
 }
 
-/// Settings › Voice › Try it (W2): the word said once, recorded, and how close it came to waking it.
+/// Settings › Voice › Try it (C233): the word said as often as one likes in one recording, heard as it comes; then
+/// played back and marked where the word was said.
 #[derive(Default)]
 pub(super) struct WakeTrial {
     #[cfg(feature = "voice")]
-    recording: Option<(capture::Recording, Instant)>,
-    scoring: Option<Receiver<Result<f32, String>>>,
-    /// The tries' scores (the highest threshold that woke, 0 when none did), newest last, or why it could not.
-    results: Vec<Result<f32, String>>,
+    live: Option<wake_try::Listening>,
+    #[cfg(feature = "voice")]
+    done: Option<TryShown>,
+    /// Why the last try could not be made.
+    note: Option<String>,
+}
+
+/// A whole try, as Settings shows it.
+#[cfg(feature = "voice")]
+struct TryShown {
+    t: wake_try::Try,
+    levels: Vec<f32>,
+    /// Where it is kept (none when it could not be).
+    folder: Option<PathBuf>,
+    /// The threshold it was heard at.
+    threshold: f32,
+    marks: Vec<wake_try::Mark>,
+    playing: Option<(capture::Playback, Instant)>,
+    /// Where a drag across the strip began, in seconds.
+    drag: Option<f64>,
+    /// The marks being scored: the spotter back (to be kept), and each mark's score.
+    #[allow(clippy::type_complexity)]
+    scoring: Option<Receiver<(Option<Spotter>, Vec<(usize, Result<f32, String>)>)>>,
 }
 
 impl WakeTrial {
+    /// Recording, playing back or scoring: the waiting is paused (played back, the word would wake it).
     fn busy(&self) -> bool {
         #[cfg(feature = "voice")]
-        let recording = self.recording.is_some();
+        {
+            self.live.is_some()
+                || self
+                    .done
+                    .as_ref()
+                    .is_some_and(|d| d.playing.is_some() || d.scoring.is_some())
+        }
         #[cfg(not(feature = "voice"))]
-        let recording = false;
-        recording || self.scoring.is_some()
+        false
+    }
+
+    /// Recording (or opening the microphone, or hearing the last of it).
+    fn recording(&self) -> bool {
+        #[cfg(feature = "voice")]
+        {
+            self.live.is_some()
+        }
+        #[cfg(not(feature = "voice"))]
+        false
+    }
+
+    /// Forgets the try shown (the word changed: what was heard and marked was for another).
+    fn forget(&mut self) {
+        #[cfg(feature = "voice")]
+        {
+            self.done = None;
+        }
+        self.note = None;
     }
 }
 
@@ -1100,7 +1145,7 @@ impl App {
                 .typed
                 .clone()
                 .unwrap_or_else(|| self.talk.settings.wake.word.clone());
-            let mut trial = false;
+            let mut trial = TrialAsk::Nothing;
             setting_row(
                 ui,
                 "Wake word",
@@ -1119,13 +1164,7 @@ impl App {
                         if edit.lost_focus() {
                             changed |= self.take_typed_word();
                         }
-                        let can = !self.talk.wake.trial.busy() && !standby_model_missing();
-                        if theme::button_sized(ui, Role::Normal, can, "Try it", egui::vec2(0.0, 24.0))
-                            .on_hover_text("Say the word once, as you would across the room: it shows how close it came to waking.")
-                            .clicked()
-                        {
-                            trial = true;
-                        }
+                        trial = self.wake_trial_buttons(ui);
                     });
                 },
             );
@@ -1146,10 +1185,13 @@ impl App {
                     .small(),
                 );
             }
-            if trial {
-                self.start_wake_trial(ctx);
+            match trial {
+                TrialAsk::Start => self.start_wake_trial(ctx),
+                TrialAsk::Stop => self.stop_wake_trial(),
+                TrialAsk::Play => self.play_wake_trial(ctx),
+                TrialAsk::Nothing => {}
             }
-            self.show_wake_trial(ui);
+            changed |= self.show_wake_trial(ui, ctx);
             row_line(ui);
             let mut sensitivity = self.talk.settings.wake.sensitivity;
             setting_row(
@@ -1320,7 +1362,7 @@ impl App {
         }
         self.talk.settings.wake.word = word;
         self.talk.wake.failed = None;
-        self.talk.wake.trial.results.clear();
+        self.talk.wake.trial.forget();
         true
     }
 
@@ -1330,154 +1372,602 @@ impl App {
         self.talk.wake.restart = true;
     }
 
+    /// Try it's buttons, beside the word: record (Stop while it does), and play the recording back.
+    fn wake_trial_buttons(&mut self, ui: &mut egui::Ui) -> TrialAsk {
+        // the row is laid out from the right: the first added is the rightmost, so play, then record, then the label
+        // read "Try it  record  play" before the word
+        let size = egui::vec2(30.0, 24.0);
+        let trial = &self.talk.wake.trial;
+        let mut ask = TrialAsk::Nothing;
+        #[cfg(feature = "voice")]
+        {
+            let done = trial.done.as_ref();
+            if done.is_some_and(|d| d.playing.is_some()) {
+                if icons::icon_button(ui, Icon::Stop, size, true, true)
+                    .on_hover_text("Stop playing")
+                    .clicked()
+                {
+                    ask = TrialAsk::Play;
+                }
+            } else if icons::icon_button(
+                ui,
+                Icon::Play,
+                size,
+                done.is_some() && !trial.recording(),
+                false,
+            )
+            .on_hover_text("Play the recording: what the wake word heard")
+            .clicked()
+            {
+                ask = TrialAsk::Play;
+            }
+        }
+        if trial.recording() {
+            if icons::icon_button(ui, Icon::Stop, size, true, true)
+                .on_hover_text("Stop recording")
+                .clicked()
+            {
+                ask = TrialAsk::Stop;
+            }
+        } else {
+            let can = !trial.busy() && !standby_model_missing();
+            if icons::icon_button(ui, Icon::Mic, size, can, false)
+                .on_hover_text(
+                    "Say the word as often as you like, until you stop. Each time it would wake is marked, and you \
+                     can play the recording back.",
+                )
+                .clicked()
+            {
+                ask = TrialAsk::Start;
+            }
+        }
+        ui.label(theme::muted("Try it").small());
+        ask
+    }
+
+    /// Starts a try at once: the waiting gives its microphone and spotter, else both are opened on the try's thread.
     fn start_wake_trial(&mut self, ctx: &egui::Context) {
         #[cfg(feature = "voice")]
         {
-            // the waiting gives its microphone to the try
-            let rec = match self.take_standby_recording() {
-                Some(rec) => Ok(rec),
-                None => capture::start(self.talk.settings.microphone.as_deref()),
+            let trial = &mut self.talk.wake.trial;
+            trial.note = None;
+            trial.done = None;
+            let Some(dir) = self.talk.wake.model.clone().or_else(wake_model_dir) else {
+                return;
             };
-            match rec {
-                Ok(rec) => {
-                    let _ = rec.take();
-                    self.talk.wake.trial.recording = Some((rec, Instant::now()));
-                    ctx.request_repaint();
+            let keywords = match self.wake_keywords(&dir) {
+                Ok(lines) => lines,
+                Err(why) => {
+                    self.talk.wake.trial.note = Some(why);
+                    return;
                 }
-                Err(e) => self
-                    .talk
-                    .wake
-                    .trial
-                    .results
-                    .push(Err(format!("The microphone does not work: {}", e.detail()))),
-            }
+            };
+            let Some(program) = voices::program() else {
+                self.talk.wake.trial.note =
+                    Some("QuickAI's voice program is not on this computer yet.".into());
+                return;
+            };
+            let rec = self.take_standby_recording();
+            let spotter = self.talk.spotter.take();
+            let threshold = wake_word::threshold(self.talk.settings.wake.sensitivity, false);
+            let wake = ctx.clone();
+            self.talk.wake.trial.live = Some(wake_try::Listening::start(
+                rec,
+                self.talk.settings.microphone.clone(),
+                spotter,
+                wake_try::SpotterFrom { program, dir },
+                keywords,
+                threshold,
+                move || wake.request_repaint(),
+            ));
+            ctx.request_repaint();
+        }
+        #[cfg(not(feature = "voice"))]
+        let _ = ctx;
+    }
+
+    fn stop_wake_trial(&mut self) {
+        #[cfg(feature = "voice")]
+        if let Some(live) = &self.talk.wake.trial.live {
+            live.stop();
         }
     }
 
-    /// Try it: the recording ends after a few seconds and is scored on a thread, by a spotter of its own.
+    /// Plays the recording back, or stops it playing.
+    fn play_wake_trial(&mut self, ctx: &egui::Context) {
+        #[cfg(feature = "voice")]
+        if let Some(done) = &mut self.talk.wake.trial.done {
+            if done.playing.take().is_none() {
+                done.playing = Some((capture::play(done.t.samples.clone()), Instant::now()));
+                ctx.request_repaint();
+            }
+        }
+        #[cfg(not(feature = "voice"))]
+        let _ = ctx;
+    }
+
+    /// Try it, each frame: the try that ended is kept and shown; the playing and the scoring of marks are followed.
     #[cfg(feature = "voice")]
     fn poll_wake_trial(&mut self, ctx: &egui::Context) {
+        let threshold = wake_word::threshold(self.talk.settings.wake.sensitivity, false);
+        let word = self.talk.settings.wake.word.clone();
         let trial = &mut self.talk.wake.trial;
-        if let Some(rx) = &trial.scoring {
-            if let Ok(score) = rx.try_recv() {
-                trial.scoring = None;
-                trial.results.push(score);
-                let over = trial.results.len().saturating_sub(3);
-                trial.results.drain(..over);
+        if trial
+            .live
+            .as_ref()
+            .is_some_and(wake_try::Listening::finished)
+        {
+            if let Some(live) = trial.live.take() {
+                let (t, spotter) = live.take();
+                if spotter.is_some() {
+                    self.talk.spotter = spotter;
+                }
+                match t {
+                    Ok(t) => {
+                        let folder =
+                            wake_try::save_in(&wake_try::tries_dir(), &t, &word, threshold);
+                        if let Err(why) = &folder {
+                            self.push_log(format!("[voice] The try was not kept: {why}"));
+                        }
+                        self.talk.wake.trial.done = Some(TryShown {
+                            levels: wake_try::levels_of(&t.samples),
+                            t,
+                            folder: folder.ok(),
+                            threshold,
+                            marks: Vec::new(),
+                            playing: None,
+                            drag: None,
+                            scoring: None,
+                        });
+                    }
+                    Err(why) => self.talk.wake.trial.note = Some(why),
+                }
             }
             return;
         }
-        let Some((rec, since)) = &trial.recording else {
-            return;
-        };
-        ctx.request_repaint_after(Duration::from_millis(100));
-        if since.elapsed() < TRY_FOR {
-            return;
+        if trial.live.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(50));
         }
-        let samples = rec.take();
-        trial.recording = None;
-        let Some(dir) = self.talk.wake.model.clone().or_else(wake_model_dir) else {
+        let Some(done) = &mut trial.done else {
             return;
         };
-        let lines = match self.wake_keywords(&dir) {
-            Ok(lines) => lines,
-            Err(why) => {
-                self.talk.wake.trial.results.push(Err(why));
-                return;
+        if let Some((playback, _)) = &done.playing {
+            ctx.request_repaint_after(Duration::from_millis(30));
+            if let Some(result) = playback.finished() {
+                done.playing = None;
+                if let Err(why) = result {
+                    trial.note = Some(format!("It could not be played: {why}"));
+                }
             }
-        };
-        let Some(program) = voices::program() else {
-            self.talk.wake.trial.results.push(Err(
-                "QuickAI's voice program is not on this computer.".into(),
-            ));
+        }
+        let Some(done) = &mut trial.done else {
             return;
         };
-        let (tx, rx) = std::sync::mpsc::channel();
-        let wake = ctx.clone();
-        std::thread::spawn(move || {
-            let score = Spotter::start(&program, &dir).and_then(|mut s| {
-                s.set_keywords(&lines)?;
-                s.score(&samples)
-            });
-            let _ = tx.send(score);
-            wake.request_repaint();
-        });
-        self.talk.wake.trial.scoring = Some(rx);
+        if let Some(rx) = &done.scoring {
+            if let Ok((spotter, scores)) = rx.try_recv() {
+                done.scoring = None;
+                for (k, score) in scores {
+                    if let Some(m) = done.marks.get_mut(k) {
+                        m.score = Some(score);
+                    }
+                }
+                if let Some(folder) = &done.folder {
+                    let _ =
+                        wake_try::write_marks(folder, &done.t, &word, done.threshold, &done.marks);
+                }
+                if self.talk.spotter.is_none() {
+                    self.talk.spotter = spotter;
+                }
+                self.score_marks(ctx);
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
+        }
     }
 
     #[cfg(not(feature = "voice"))]
     fn poll_wake_trial(&mut self, _ctx: &egui::Context) {}
 
-    /// Try it's tries: how close each came to waking it, against the line where it wakes now.
-    fn show_wake_trial(&self, ui: &mut egui::Ui) {
-        let p = theme::palette();
-        let trial = &self.talk.wake.trial;
-        let word = &self.talk.settings.wake.word;
-        #[cfg(feature = "voice")]
-        if trial.recording.is_some() {
-            ui.label(egui::RichText::new(format!("Say “{word}” now…")).color(p.text));
+    /// Scores the marks not scored yet, on a thread, with the spotter that is not in use (or one started for it).
+    #[cfg(feature = "voice")]
+    fn score_marks(&mut self, ctx: &egui::Context) {
+        let Some(done) = &self.talk.wake.trial.done else {
+            return;
+        };
+        if done.scoring.is_some() {
             return;
         }
-        if trial.scoring.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(theme::muted("Listening to it…").small());
-            });
+        let todo: Vec<(usize, Vec<f32>)> = done
+            .marks
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.score.is_none())
+            .map(|(k, m)| (k, done.t.stretch(m.from, m.to)))
+            .collect();
+        if todo.is_empty() {
             return;
         }
-        if trial.results.is_empty() {
+        let Some(dir) = self.talk.wake.model.clone().or_else(wake_model_dir) else {
             return;
-        }
-        let line = wake_word::threshold(self.talk.settings.wake.sensitivity, false);
-        let mut missed = false;
-        for (k, result) in trial.results.iter().enumerate() {
-            ui.horizontal(|ui| {
-                match result {
-                    Ok(score) => {
-                        let woke = *score >= line - 1e-3;
-                        missed |= !woke;
-                        // a bar of how close it came, with the line where it wakes
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(120.0, 10.0), egui::Sense::hover());
-                        let painter = ui.painter();
-                        painter.rect_filled(rect, 3.0, p.line);
-                        // a lower threshold wakes more easily: how close is shown as 1 - threshold
-                        let part = |t: f32| ((0.95 - t) / 0.9).clamp(0.0, 1.0);
-                        let reached = if *score > 0.0 {
-                            1.0 - part(*score)
-                        } else {
-                            0.0
-                        };
-                        let mut fill = rect;
-                        fill.set_width(rect.width() * reached.max(0.02));
-                        painter.rect_filled(fill, 3.0, if woke { p.ok } else { p.muted });
-                        let x = rect.left() + rect.width() * (1.0 - part(line));
-                        painter.vline(
-                            x,
-                            rect.y_range().expand(3.0),
-                            egui::Stroke::new(2.0, p.text),
-                        );
-                        ui.label(
-                            theme::muted(format!(
-                                "{} · {}",
-                                k + 1,
-                                if woke { "woke" } else { "missed" }
-                            ))
-                            .small(),
-                        );
+        };
+        let keywords = match self.wake_keywords(&dir) {
+            Ok(lines) => lines,
+            Err(_) => return,
+        };
+        let program = voices::program();
+        // the waiting's spotter, when it is not waiting with it
+        let spotter = if self.talk.standby.is_none() {
+            self.talk.spotter.take()
+        } else {
+            None
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let wake = ctx.clone();
+        std::thread::spawn(move || {
+            let mut spotter = match spotter {
+                Some(s) => Ok(s),
+                None => program
+                    .ok_or_else(|| "QuickAI's voice program is not on this computer".to_string())
+                    .and_then(|p| Spotter::start(&p, &dir)),
+            };
+            let mut scores = Vec::new();
+            for (k, samples) in todo {
+                let score = match &mut spotter {
+                    Ok(s) => if s.keywords.as_deref() == Some(keywords.as_str()) {
+                        Ok(())
+                    } else {
+                        s.set_keywords(&keywords)
                     }
-                    Err(why) => {
-                        ui.label(egui::RichText::new(why).small().color(p.warn));
+                    .and_then(|()| s.score(&samples)),
+                    Err(why) => Err(why.clone()),
+                };
+                scores.push((k, score));
+            }
+            let _ = tx.send((spotter.ok(), scores));
+            wake.request_repaint();
+        });
+        if let Some(done) = &mut self.talk.wake.trial.done {
+            done.scoring = Some(rx);
+        }
+    }
+
+    /// Try it under the word: the recording as it comes and after, where it would have woken, and the marks; true when
+    /// a setting changed (Wakes, set from the marks).
+    fn show_wake_trial(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
+        let p = theme::palette();
+        let word = self.talk.settings.wake.word.clone();
+        if let Some(why) = &self.talk.wake.trial.note {
+            ui.label(egui::RichText::new(why.as_str()).small().color(p.warn));
+        }
+        #[cfg(feature = "voice")]
+        {
+            if let Some(live) = &self.talk.wake.trial.live {
+                let view = live.view();
+                match view.phase {
+                    wake_try::Phase::Opening => {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new().size(12.0).color(p.muted));
+                            ui.label(theme::muted("Opening the microphone…").small());
+                        });
+                    }
+                    wake_try::Phase::Listening => {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("●").small().color(p.bad));
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Listening: say “{word}” as often as you like, then stop."
+                                ))
+                                .small()
+                                .color(p.text),
+                            );
+                            ui.label(theme::muted(clock(view.seconds)).small());
+                        });
+                    }
+                    wake_try::Phase::Finishing | wake_try::Phase::Done => {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new().size(12.0).color(p.muted));
+                            ui.label(theme::muted("Hearing the last of it…").small());
+                        });
                     }
                 }
-            });
-        }
-        if missed {
-            ui.label(
-                theme::muted("It missed: moving Wakes towards Easily would help, or say it a little more clearly.")
-                    .small(),
+                let scale = view.seconds.max(8.0);
+                strip(ui, &view.levels, scale, &view.heard, &[], None, None, false);
+                let heard = view.heard.len();
+                let said = if view.phase == wake_try::Phase::Listening && !view.hearing {
+                    "The wake word's program is starting; it hears this too.".to_string()
+                } else if heard == 0 {
+                    "Not woken yet.".to_string()
+                } else {
+                    format!("Woke {} (green).", times(heard))
+                };
+                ui.label(theme::muted(said).small());
+                if let Some(why) = &view.error {
+                    ui.label(egui::RichText::new(why.as_str()).small().color(p.warn));
+                }
+                return false;
+            }
+            let sensitivity = self.talk.settings.wake.sensitivity;
+            let mut set_to = None;
+            let mut delete = false;
+            let mut marks_changed = false;
+            let Some(done) = &mut self.talk.wake.trial.done else {
+                return false;
+            };
+            let seconds = done.t.seconds();
+            let playhead = done
+                .playing
+                .as_ref()
+                .map(|(_, since)| since.elapsed().as_secs_f64().min(seconds));
+            let drag_preview = done.drag;
+            let response = strip(
+                ui,
+                &done.levels,
+                seconds,
+                &done.t.heard,
+                &done.marks,
+                playhead,
+                drag_preview,
+                true,
             );
+            // marking: a drag across the strip marks that stretch; a click marks a second around it, or takes away
+            // the mark clicked
+            let at = |pos: egui::Pos2| {
+                f64::from((pos.x - response.rect.left()) / response.rect.width()).clamp(0.0, 1.0)
+                    * seconds
+            };
+            if response.drag_started() {
+                done.drag = response.interact_pointer_pos().map(at);
+            }
+            if response.drag_stopped() {
+                if let (Some(from), Some(pos)) = (done.drag.take(), response.interact_pointer_pos())
+                {
+                    let to = at(pos);
+                    let (from, to) = (from.min(to), from.max(to));
+                    if to - from >= 0.15 {
+                        done.marks.push(wake_try::Mark {
+                            from,
+                            to,
+                            score: None,
+                        });
+                        marks_changed = true;
+                    }
+                }
+            } else if response.clicked() {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    let t = at(pos);
+                    if let Some(k) = done.marks.iter().position(|m| t >= m.from && t <= m.to) {
+                        done.marks.remove(k);
+                    } else {
+                        done.marks.push(wake_try::Mark {
+                            from: (t - 0.5).max(0.0),
+                            to: (t + 0.5).min(seconds),
+                            score: None,
+                        });
+                    }
+                    marks_changed = true;
+                }
+            }
+            if marks_changed {
+                done.marks.sort_by(|a, b| a.from.total_cmp(&b.from));
+            }
+            let heard = done.t.heard.len();
+            ui.label(
+                theme::muted(format!(
+                    "{} recorded · it would have woken {} (green). Drag across the strip where you said “{word}” to \
+                     mark it (blue); click a mark to take it away.",
+                    clock(seconds),
+                    times(heard)
+                ))
+                .small(),
+            );
+            if !done.marks.is_empty() {
+                let scored: Vec<f32> = done
+                    .marks
+                    .iter()
+                    .filter_map(|m| m.score.as_ref().and_then(|s| s.as_ref().ok().copied()))
+                    .collect();
+                let woke = done
+                    .marks
+                    .iter()
+                    .filter(|m| done.t.heard.iter().any(|&h| wake_try::within(h, m)))
+                    .count();
+                let mut line = format!(
+                    "You marked {}: it woke on {woke} of them.",
+                    done.marks.len()
+                );
+                let mistaken = wake_try::mistaken(&done.t.heard, &done.marks);
+                if mistaken > 0 {
+                    line.push_str(&format!(
+                        " It woke {} where you did not mark the word.",
+                        times(mistaken)
+                    ));
+                }
+                ui.label(theme::muted(line).small());
+                if done.scoring.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Spinner::new().size(12.0).color(p.muted));
+                        ui.label(theme::muted("Seeing how easily each wakes it…").small());
+                    });
+                } else if let Some(why) = done
+                    .marks
+                    .iter()
+                    .find_map(|m| m.score.as_ref().and_then(|s| s.as_ref().err()))
+                {
+                    ui.label(egui::RichText::new(why.as_str()).small().color(p.warn));
+                } else {
+                    match wake_try::advice(&scored, sensitivity) {
+                        Some(wake_try::Advice::AllWake) => {
+                            ui.label(
+                                theme::muted("Every word you marked wakes it at this setting.")
+                                    .small(),
+                            );
+                        }
+                        Some(wake_try::Advice::MoveTo(s)) => {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    theme::muted(format!(
+                                        "Wakes at {:.0}% towards Easily would wake on every word you marked.",
+                                        s * 100.0
+                                    ))
+                                    .small(),
+                                );
+                                if theme::button_sized(ui, Role::Normal, true, "Set it", egui::vec2(0.0, 22.0))
+                                    .on_hover_text("Moves Wakes there. It may then wake by mistake a little more often.")
+                                    .clicked()
+                                {
+                                    set_to = Some(s);
+                                }
+                            });
+                        }
+                        Some(wake_try::Advice::OutOfReach) => {
+                            ui.label(
+                                theme::muted(
+                                    "Some words you marked do not wake it even at Easily: say it a little more \
+                                     clearly or closer to the microphone, or try another word.",
+                                )
+                                .small(),
+                            );
+                        }
+                        None => {}
+                    }
+                }
+            }
+            ui.label(
+                theme::muted(format!(
+                    "Your tries ({}) are kept on this computer only, in ~/.quickai/voice/wake-tries, to tune the wake \
+                     word with later.",
+                    wake_try::kept()
+                ))
+                .small(),
+            );
+            if theme::button_sized(ui, Role::Quiet, true, "Delete them", egui::vec2(0.0, 22.0))
+                .clicked()
+            {
+                delete = true;
+            }
+            if marks_changed {
+                if let Some(folder) = &done.folder {
+                    let _ =
+                        wake_try::write_marks(folder, &done.t, &word, done.threshold, &done.marks);
+                }
+                self.score_marks(ctx);
+            }
+            if delete {
+                if let Err(why) = wake_try::delete_all() {
+                    self.talk.wake.trial.note =
+                        Some(format!("They could not all be deleted: {why}"));
+                }
+                self.talk.wake.trial.done = None;
+            }
+            if let Some(s) = set_to {
+                self.talk.settings.wake.sensitivity = s;
+                return true;
+            }
         }
+        #[cfg(not(feature = "voice"))]
+        let _ = (ctx, word, p);
+        false
+    }
+}
+
+/// What Try it is asked by its buttons.
+enum TrialAsk {
+    Nothing,
+    Start,
+    Stop,
+    Play,
+}
+
+/// "once", "twice", "3 times".
+#[cfg(feature = "voice")]
+fn times(n: usize) -> String {
+    match n {
+        1 => "once".into(),
+        2 => "twice".into(),
+        n => format!("{n} times"),
+    }
+}
+
+/// Seconds as 0:07.
+#[cfg(feature = "voice")]
+fn clock(seconds: f64) -> String {
+    let s = seconds.max(0.0) as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// The blue of the marks the person makes on Try it's strip (green is where it would have woken).
+#[cfg(feature = "voice")]
+const MARK_BLUE: egui::Color32 = egui::Color32::from_rgb(96, 156, 232);
+
+/// Try it's strip: the sound (a bar for each column, from `levels`, a level for each 20 ms) over `scale` seconds, the
+/// marks (blue bands, numbered), where it would have woken (green lines at the word's end), the drag going on (from
+/// `drag_from` to the pointer), and where it plays (`playhead`).
+#[cfg(feature = "voice")]
+#[allow(clippy::too_many_arguments)]
+fn strip(
+    ui: &mut egui::Ui,
+    levels: &[f32],
+    scale: f64,
+    heard: &[f64],
+    marks: &[wake_try::Mark],
+    playhead: Option<f64>,
+    drag_from: Option<f64>,
+    interactive: bool,
+) -> egui::Response {
+    let p = theme::palette();
+    let width = ui.available_width().clamp(200.0, 520.0);
+    let sense = if interactive {
+        egui::Sense::click_and_drag()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 44.0), sense);
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4.0, p.line.gamma_multiply(0.35));
+    let x_of = |t: f64| rect.left() + (t / scale.max(0.01)) as f32 * rect.width();
+    let t_of = |x: f32| f64::from((x - rect.left()) / rect.width()) * scale;
+    for (k, m) in marks.iter().enumerate() {
+        let band = egui::Rect::from_x_y_ranges(x_of(m.from)..=x_of(m.to), rect.y_range());
+        painter.rect_filled(band, 3.0, MARK_BLUE.gamma_multiply(0.3));
+        painter.text(
+            band.left_top() + egui::vec2(3.0, 2.0),
+            egui::Align2::LEFT_TOP,
+            format!("{}", k + 1),
+            egui::FontId::proportional(10.0),
+            MARK_BLUE,
+        );
+    }
+    if let (Some(from), Some(pos)) = (drag_from, ui.ctx().pointer_latest_pos()) {
+        let (a, b) = (x_of(from), pos.x.clamp(rect.left(), rect.right()));
+        let band = egui::Rect::from_x_y_ranges(a.min(b)..=a.max(b), rect.y_range());
+        painter.rect_filled(band, 3.0, MARK_BLUE.gamma_multiply(0.2));
+    }
+    // the sound: the loudest 20 ms under each column, on a root scale so that a quiet voice shows
+    let mid = rect.center().y;
+    let half = rect.height() / 2.0 - 4.0;
+    let mut x = rect.left() + 1.0;
+    while x < rect.right() - 1.0 {
+        let (a, b) = (t_of(x), t_of(x + 2.0));
+        let from = ((a * 50.0) as usize).min(levels.len());
+        let to = ((b * 50.0).ceil() as usize).clamp(from, levels.len());
+        let level = levels[from..to].iter().copied().fold(0f32, f32::max);
+        if to > from {
+            let h = (level.sqrt() * half).max(0.5);
+            painter.vline(x, (mid - h)..=(mid + h), egui::Stroke::new(1.5, p.muted));
+        }
+        x += 2.0;
+    }
+    for &end in heard {
+        let x = x_of(end);
+        painter.vline(x, rect.y_range(), egui::Stroke::new(2.0, p.ok));
+    }
+    if let Some(t) = playhead {
+        painter.vline(x_of(t), rect.y_range(), egui::Stroke::new(1.5, p.text));
+    }
+    if interactive {
+        response.on_hover_cursor(egui::CursorIcon::Crosshair)
+    } else {
+        response
     }
 }
 
