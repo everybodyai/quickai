@@ -164,7 +164,8 @@ a few times (or keep the words you marked in a try), and the ways the wake word'
 word are listened for too. It says how many of your recordings wake it now and how many did before, checked one at a
 time against what the others taught; on ten voices saying "Sebastian", what was learnt from two recordings took the
 third from 15 of 30 woken to 25 of 30, with none of 20 recordings of other speech waking it. The recordings are kept in
-`~/.quickai/voice/wake-voice` until you press **Forget it**. Learning needs quickai-voice 0.5.0 or later.
+`~/.quickai/voice/wake-voice` until you press **Forget it**. Learning uses quickai-voice 0.5.0 or later, which QuickAI
+downloads by itself when an older one is here.
 
 All processing happens on your computer: [quickai-whisper](https://github.com/everybodyai/quickai-whisper), built on
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp), transcribes your speech on the processor. The speech model

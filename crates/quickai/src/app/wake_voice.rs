@@ -18,6 +18,7 @@ use super::icons::{self, Icon};
 use super::settings_window::{row_line, setting_row, switch_row};
 use super::theme::{self, Role};
 use super::App;
+use crate::voice::settings::WAKE_MODEL;
 use crate::voice::standby::Spotter;
 use crate::voice::{capture, voices, wake_learn, wake_word, RATE};
 
@@ -54,6 +55,9 @@ pub(super) struct Teach {
     /// The recording playing.
     playing: Option<(PathBuf, capture::Playback)>,
     pub(super) learning: Option<Learning>,
+    /// Learning waits for the newer voice program (it learns with `spell`, 0.5.0), being downloaded: what was not the
+    /// word, to learn with once it came.
+    after_program: Option<Vec<Vec<f32>>>,
     /// What the last thing done says (a recording with nothing in it, a failure).
     pub(super) note: Option<String>,
 }
@@ -79,6 +83,7 @@ impl Teach {
             || self.held.is_some()
             || self.playing.is_some()
             || self.learning.is_some()
+            || self.after_program.is_some()
     }
 
     /// The word changed: its recordings are another's.
@@ -206,6 +211,27 @@ impl App {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
         }
+        if t.after_program.is_some() && !self.speech_download_busy() {
+            let other = self
+                .talk
+                .wake
+                .trial
+                .teach
+                .after_program
+                .take()
+                .unwrap_or_default();
+            if voices::program_current() {
+                self.learn_your_voice(other, ctx);
+            } else {
+                self.talk.wake.trial.teach.note = Some(format!(
+                    "QuickAI's voice program {}, which learns how you say it, could not be downloaded. Press Learn to \
+                     try again.",
+                    voices::VOICE_PROGRAM.version
+                ));
+            }
+            return;
+        }
+        let t = &mut self.talk.wake.trial.teach;
         if let Some(rx) = &t.learning {
             if let Ok((spotter, learnt)) = rx.try_recv() {
                 t.learning = None;
@@ -288,6 +314,20 @@ impl App {
             ));
             return;
         }
+        // the voice program that learns (0.5.0) comes first, by itself, when the one here is older or missing; learning
+        // begins once it came
+        if !voices::program_current() {
+            self.talk.wake.trial.teach.note = None;
+            self.talk.wake.trial.teach.after_program = Some(other);
+            if !self.speech_download_busy() {
+                self.push_log(format!(
+                    "[voice] Downloading QuickAI's voice program {}, which learns how the wake word is said.",
+                    voices::VOICE_PROGRAM.version
+                ));
+                self.download_speech_model(&WAKE_MODEL, None, ctx);
+            }
+            return;
+        }
         let Some(program) = voices::program() else {
             self.talk.wake.trial.teach.note =
                 Some("QuickAI's voice program is not on this computer yet.".into());
@@ -304,9 +344,10 @@ impl App {
                 .iter()
                 .filter_map(|p| capture::read_wav(p).ok())
                 .collect();
+            // a spotter of an older program (it ran before the new one came) cannot spell: a new one is started
             let mut spotter = match spotter {
-                Some(s) => Ok(s),
-                None => Spotter::start(&program, &dir),
+                Some(s) if s.can_spell() => Ok(s),
+                _ => Spotter::start(&program, &dir),
             };
             let learnt = match &mut spotter {
                 Ok(s) => wake_learn::learn(s, &word, &stock, threshold, &recordings, &other),
@@ -419,8 +460,20 @@ impl App {
             });
         }
         let learning = self.talk.wake.trial.teach.learning.is_some();
+        let fetching = self.talk.wake.trial.teach.after_program.is_some();
         let learnt = self.learnt_now().cloned();
-        if learning {
+        if fetching {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(12.0).color(p.muted));
+                ui.label(
+                    theme::muted(format!(
+                        "Downloading QuickAI's voice program {}, which learns how you say it; it learns once that is done…",
+                        voices::VOICE_PROGRAM.version
+                    ))
+                    .small(),
+                );
+            });
+        } else if learning {
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(12.0).color(p.muted));
                 ui.label(theme::muted(format!("Learning how you say “{word}”…")).small());
@@ -480,7 +533,7 @@ impl App {
                 && theme::button_sized(
                     ui,
                     Role::Normal,
-                    enough && !learning && !held,
+                    enough && !learning && !fetching && !held,
                     learn_label,
                     egui::vec2(0.0, 22.0),
                 )

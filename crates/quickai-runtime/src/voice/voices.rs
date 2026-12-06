@@ -1105,7 +1105,8 @@ pub struct ProgramAsset {
 
 /// The release of quickai-voice QuickAI downloads (everybodyai/quickai-voice, GPL-3.0: it is a program of its own,
 /// started by QuickAI, as llama.cpp's server is). 0.3.0 or later: Omnilingual needs its `--hear`, the wake word its
-/// `--wake`; 0.4.0 says what it plays (`monitor`), so the microphone's cleaner takes the answer back out.
+/// `--wake`; 0.4.0 says what it plays (`monitor`), so the microphone's cleaner takes the answer back out;
+/// 0.5.0 spells what the wake word's model hears (`spell`), so QuickAI learns how a person says the word (C234).
 pub struct VoiceProgram {
     pub version: &'static str,
     pub linux: Option<ProgramAsset>,
@@ -1114,21 +1115,21 @@ pub struct VoiceProgram {
 }
 
 pub const VOICE_PROGRAM: VoiceProgram = VoiceProgram {
-    version: "0.4.0",
+    version: "0.5.0",
     linux: Some(ProgramAsset {
-        archive: "quickai-voice-0.4.0-linux-x86_64.tar.gz",
-        bytes: 10_974_979,
-        sha256: "a8cacef7f6cb612fe1d6f5922a37e61284a8bd171faffac481ca4f2690196e40",
+        archive: "quickai-voice-0.5.0-linux-x86_64.tar.gz",
+        bytes: 10_973_452,
+        sha256: "6150580fee7bc966d145806b68beb9d87503d654860ffa62ff8a43a25667305e",
     }),
     windows: Some(ProgramAsset {
-        archive: "quickai-voice-0.4.0-windows-x86_64.zip",
-        bytes: 8_550_693,
-        sha256: "2593b9791b9449700abec03a30e639dc92b868143e21faf86aeb42f55a5b2972",
+        archive: "quickai-voice-0.5.0-windows-x86_64.zip",
+        bytes: 8_552_257,
+        sha256: "bf2e7bb45b5e51b4f5a8eb5c0b2ab0ccc2f4e96f8a599a1bce0379b01fbc32d1",
     }),
     macos: Some(ProgramAsset {
-        archive: "quickai-voice-0.4.0-macos-universal.tar.gz",
-        bytes: 20_850_699,
-        sha256: "3c22f2072e374d65f0a52d18fc0d09d326a5b3663d678688685981789e7c3348",
+        archive: "quickai-voice-0.5.0-macos-universal.tar.gz",
+        bytes: 20_851_258,
+        sha256: "790ef68297a6da5150f145604cbfe31f6bba592700d13c25b78b8a182da89199",
     }),
 };
 
