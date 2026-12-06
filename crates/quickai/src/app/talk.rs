@@ -161,6 +161,8 @@ pub(super) enum Card {
     Downloading {
         model: &'static SpeechModel,
         purpose: Option<Purpose>,
+        /// Only the voice program comes (the model is here): QuickAI updated wants a newer one.
+        program_only: bool,
     },
     /// The microphone does not work: why, and where its switch is.
     Blocked {
@@ -471,7 +473,8 @@ impl App {
             place: None,
         };
         let mut files = Vec::new();
-        let program = voices::program().is_none();
+        // not here, or older than the release this QuickAI downloads
+        let program = !voices::program_current();
         if program {
             let Some(asset) = VOICE_PROGRAM.here() else {
                 self.talk.voice_note = Some(
@@ -1413,9 +1416,14 @@ impl App {
             }
             _ => None,
         };
+        // a model already here is not downloaded again (only the voice program it needs, when that is missing or old)
+        let here = model
+            .found_in(&paths::bundled_speech_dir(), &paths::user_speech_dir())
+            .is_some();
         let mut files: Vec<Piece> = model
             .downloads()
             .into_iter()
+            .filter(|_| !here)
             .map(|(url, name, bytes, sha256)| Piece {
                 kind: None,
                 label: "speech model".into(),
@@ -1429,7 +1437,7 @@ impl App {
             .collect();
         // Omnilingual and the wake word are run by quickai-voice: it comes too when it is not here, and is unpacked once
         // it has
-        if model.engine != SpeechEngine::Whisper && voices::program().is_none() {
+        if model.engine != SpeechEngine::Whisper && !voices::program_current() {
             let Some(asset) = VOICE_PROGRAM.here() else {
                 self.talk.card = Some(Card::Said {
                     title: "The speech model cannot run here".into(),
@@ -1448,6 +1456,9 @@ impl App {
                 sha256: Some(asset.sha256.into()),
                 place: None,
             });
+        }
+        if files.is_empty() {
+            return;
         }
         let source = match model.source {
             SpeechSource::HuggingFace { repo, .. } => format!("huggingface:{repo}"),
@@ -1470,7 +1481,11 @@ impl App {
             super::calm_wake(ctx.clone()),
         ));
         self.talk.downloading = Some(model);
-        self.talk.card = Some(Card::Downloading { model, purpose });
+        self.talk.card = Some(Card::Downloading {
+            model,
+            purpose,
+            program_only: here,
+        });
     }
 
     fn poll_speech_download(&mut self, ctx: &egui::Context) {
@@ -1480,7 +1495,14 @@ impl App {
             let purpose = *purpose;
             if let Ok(done) = rx.try_recv() {
                 self.talk.speech_unpacking = None;
-                self.talk.downloading = None;
+                let program = self
+                    .talk
+                    .downloading
+                    .take()
+                    .is_some_and(|m| m.engine != SpeechEngine::Whisper);
+                if program && done.is_ok() {
+                    self.voice_program_came();
+                }
                 self.speech_model_came(done, purpose, ctx);
             }
             return;
@@ -1518,8 +1540,11 @@ impl App {
                 done = voices::install_program(&archive);
             }
             if let (Ok(()), Some(model)) = (&done, model) {
+                // (not when only the voice program came, for a model already here)
                 if let SpeechSource::Archive { name, .. } = model.source {
-                    done = model.install_archive(&root.join(name), &root);
+                    if root.join(name).is_file() {
+                        done = model.install_archive(&root.join(name), &root);
+                    }
                 }
             }
             let _ = tx.send(done);
@@ -1962,13 +1987,27 @@ impl App {
                                     }
                                 });
                             }
+                            Card::Downloading { program_only: true, .. } if unpacking => {
+                                head(ui, Icon::Download, p.body, "Unpacking QuickAI's voice program");
+                                ui.add(egui::ProgressBar::new(1.0).desired_height(6.0).animate(true));
+                                ui.label(egui::RichText::new("Downloaded; this takes a moment.").small().color(p.faint));
+                            }
                             Card::Downloading { .. } if unpacking => {
                                 head(ui, Icon::Download, p.body, "Unpacking the speech model");
                                 ui.add(egui::ProgressBar::new(1.0).desired_height(6.0).animate(true));
                                 ui.label(egui::RichText::new("Downloaded; this takes a moment.").small().color(p.faint));
                             }
-                            Card::Downloading { model, .. } => {
-                                head(ui, Icon::Download, p.body, "Downloading the speech model");
+                            Card::Downloading { model, program_only, .. } => {
+                                head(
+                                    ui,
+                                    Icon::Download,
+                                    p.body,
+                                    if *program_only {
+                                        "Downloading QuickAI's voice program"
+                                    } else {
+                                        "Downloading the speech model"
+                                    },
+                                );
                                 let (done, total) = progress.unwrap_or((0, Some(model.bytes())));
                                 let total = total.unwrap_or(model.bytes()).max(1);
                                 ui.add(egui::ProgressBar::new(done as f32 / total as f32).desired_height(6.0));

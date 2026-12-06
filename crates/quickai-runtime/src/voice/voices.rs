@@ -1331,7 +1331,7 @@ pub fn install_program(archive: &Path) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::rename(&staging, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let _ = std::fs::remove_file(archive);
-    if program().is_none() {
+    if current_program().is_none() {
         return Err("the voice program's archive did not hold it".into());
     }
     // the releases downloaded before this one are no longer used
@@ -1351,23 +1351,68 @@ fn program_name() -> String {
 }
 
 /// Where quickai-voice is: `QUICKAI_VOICE_BIN`, else the release downloaded into `~/.quickai/voice/bin/<version>`
-/// (the archive's folder, or the folder itself), else next to the app.
+/// (the archive's folder, or the folder itself), else next to the app; else, until that release is downloaded, an
+/// older one still there (0.3.0 or later), so that QuickAI updated does not lose its voice, nor its wake word.
 pub fn program() -> Option<PathBuf> {
     if let Some(named) = std::env::var_os("QUICKAI_VOICE_BIN") {
         return Some(PathBuf::from(named)).filter(|p| p.is_file());
     }
-    let dir = VOICE_PROGRAM.dir();
+    current_program().or_else(|| older_program(&voice_dir().join("bin")))
+}
+
+/// The release QuickAI downloads is here (or a program of one's own is named): false asks for it to be downloaded,
+/// even while an older one still runs.
+pub fn program_current() -> bool {
+    std::env::var_os("QUICKAI_VOICE_BIN").is_some() || current_program().is_some()
+}
+
+fn current_program() -> Option<PathBuf> {
+    let mut places = program_places(&VOICE_PROGRAM.dir());
+    if let Some(exe) = paths::exe_dir() {
+        places.push(exe.join(program_name()));
+    }
+    places.into_iter().find(|p| p.is_file())
+}
+
+/// The program in a release's folder: in it, or in the archive's folder in it.
+fn program_places(dir: &Path) -> Vec<PathBuf> {
     let name = program_name();
     let mut places = vec![dir.join(&name)];
-    if let Ok(entries) = std::fs::read_dir(&dir) {
+    if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             places.push(entry.path().join(&name));
         }
     }
-    if let Some(exe) = paths::exe_dir() {
-        places.push(exe.join(&name));
-    }
-    places.into_iter().find(|p| p.is_file())
+    places
+}
+
+/// The oldest release still used while the one QuickAI downloads is not here: the wake word and Omnilingual need its
+/// `--wake` and `--hear`.
+const OLDEST_KEPT: (u64, u64, u64) = (0, 3, 0);
+
+/// A release's version from its folder's name ("0.3.0").
+fn version_of(name: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = name.split('.').map(|p| p.parse::<u64>().ok());
+    let version = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(version)
+}
+
+/// The newest release in `bin` older than the one QuickAI downloads and no older than `OLDEST_KEPT`.
+fn older_program(bin: &Path) -> Option<PathBuf> {
+    let wanted = version_of(VOICE_PROGRAM.version)?;
+    let mut older: Vec<((u64, u64, u64), PathBuf)> = std::fs::read_dir(bin)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let version = version_of(entry.file_name().to_str()?)?;
+            (version >= OLDEST_KEPT && version < wanted).then(|| (version, entry.path()))
+        })
+        .collect();
+    older.sort_by_key(|o| std::cmp::Reverse(o.0));
+    older
+        .into_iter()
+        .flat_map(|(_, dir)| program_places(&dir))
+        .find(|p| p.is_file())
 }
 
 #[cfg(test)]
@@ -1388,6 +1433,36 @@ mod tests {
             }
         }
         dir
+    }
+
+    /// QuickAI updated wants a newer voice program: until it is downloaded, the newest older one that has the wake
+    /// word and Omnilingual (0.3.0 or later) is used, in the archive's folder or not; one older still is not.
+    #[test]
+    fn an_older_voice_program_is_used_until_the_new_one_comes() {
+        let bin = folder_of("older", &["0.1.0/", "0.3.0/inner/", "0.3.1/", "notes/"]);
+        let name = program_name();
+        std::fs::write(bin.join("0.1.0").join(&name), b"x").unwrap();
+        std::fs::write(bin.join("0.3.0/inner").join(&name), b"x").unwrap();
+        assert_eq!(
+            older_program(&bin),
+            Some(bin.join("0.3.0/inner").join(&name))
+        );
+        std::fs::write(bin.join("0.3.1").join(&name), b"x").unwrap();
+        assert_eq!(older_program(&bin), Some(bin.join("0.3.1").join(&name)));
+        // the release QuickAI downloads, and anything newer, is not "older"
+        let wanted = bin.join(VOICE_PROGRAM.version);
+        std::fs::create_dir_all(&wanted).unwrap();
+        std::fs::write(wanted.join(&name), b"x").unwrap();
+        std::fs::create_dir_all(bin.join("9.0.0")).unwrap();
+        std::fs::write(bin.join("9.0.0").join(&name), b"x").unwrap();
+        assert_eq!(older_program(&bin), Some(bin.join("0.3.1").join(&name)));
+        std::fs::remove_dir_all(bin.join("0.3.1")).unwrap();
+        std::fs::remove_dir_all(bin.join("0.3.0")).unwrap();
+        assert_eq!(older_program(&bin), None, "0.1.0 has no wake word");
+        assert_eq!(version_of("0.3.0"), Some((0, 3, 0)));
+        assert_eq!(version_of("0.3"), None);
+        assert_eq!(version_of("0.3.0.1"), None);
+        let _ = std::fs::remove_dir_all(&bin);
     }
 
     #[test]
