@@ -93,6 +93,9 @@ mod talk;
 // the wake word: waiting for it, and the spoken conversation it starts (C231)
 mod values;
 mod wake;
+// Your voice: the wake word as the person says it, recorded and learnt from (C234)
+#[cfg(feature = "voice")]
+mod wake_voice;
 mod widgets;
 mod workbench;
 

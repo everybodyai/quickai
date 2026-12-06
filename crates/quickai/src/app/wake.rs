@@ -39,7 +39,7 @@ use crate::voice::{
     capture,
     standby::{self, Outcome, Parts, Spotter, Standby},
     vad::{Heard, Vad},
-    wake_try,
+    wake_learn, wake_try,
 };
 
 /// How long it waits for the question after the word alone ("Sebastian." and a pause), at least: from the greeting's
@@ -82,7 +82,7 @@ pub(super) struct WakeState {
     /// The window is minimized (no frames are drawn).
     hidden: bool,
     /// Where the wake word's model is, looked for again every few seconds while it is not here.
-    model: Option<PathBuf>,
+    pub(super) model: Option<PathBuf>,
     looked: Option<Instant>,
     /// The word's pieces of the model's vocabulary, from its `bpe.model`.
     tokenizer: Option<wake_word::Tokenizer>,
@@ -96,6 +96,9 @@ pub(super) struct WakeState {
     pub(super) typed: Option<String>,
     word_note: Option<String>,
     pub(super) trial: WakeTrial,
+    /// What was learnt of how the person says the word (C234), read once a word: the word, and what (if anything).
+    #[cfg(feature = "voice")]
+    pub(super) learnt: Option<(String, Option<wake_learn::Learnt>)>,
 }
 
 /// Settings › Voice › Try it (C233): the word said as often as one likes in one recording, heard as it comes; then
@@ -108,6 +111,9 @@ pub(super) struct WakeTrial {
     done: Option<TryShown>,
     /// Why the last try could not be made.
     note: Option<String>,
+    /// Your voice (C234): the word held and said, and what is learnt from it.
+    #[cfg(feature = "voice")]
+    pub(super) teach: super::wake_voice::Teach,
 }
 
 /// A whole try, as Settings shows it.
@@ -123,6 +129,8 @@ struct TryShown {
     playing: Option<(capture::Playback, Instant)>,
     /// Where a drag across the strip began, in seconds.
     drag: Option<f64>,
+    /// The marks as they are were kept as recordings of the person's voice (C234): not again until they change.
+    marks_kept: bool,
     /// The marks being scored: the spotter back (to be kept), and each mark's score.
     #[allow(clippy::type_complexity)]
     scoring: Option<Receiver<(Option<Spotter>, Vec<(usize, Result<f32, String>)>)>>,
@@ -134,6 +142,7 @@ impl WakeTrial {
         #[cfg(feature = "voice")]
         {
             self.live.is_some()
+                || self.teach.busy()
                 || self
                     .done
                     .as_ref()
@@ -144,7 +153,7 @@ impl WakeTrial {
     }
 
     /// Recording (or opening the microphone, or hearing the last of it).
-    fn recording(&self) -> bool {
+    pub(super) fn recording(&self) -> bool {
         #[cfg(feature = "voice")]
         {
             self.live.is_some()
@@ -158,6 +167,7 @@ impl WakeTrial {
         #[cfg(feature = "voice")]
         {
             self.done = None;
+            self.teach.forget();
         }
         self.note = None;
     }
@@ -344,8 +354,18 @@ impl App {
         w.model = standby::model_dir();
     }
 
-    /// The keyword lines for the word chosen, from the model's vocabulary.
+    /// The keyword lines for the word chosen: from the model's vocabulary, and the ways the person was heard saying it
+    /// (C234) when those are listened for.
     fn wake_keywords(&mut self, dir: &std::path::Path) -> Result<String, String> {
+        let stock = self.stock_keywords(dir)?;
+        #[cfg(feature = "voice")]
+        return Ok(stock + &self.learnt_keywords());
+        #[cfg(not(feature = "voice"))]
+        Ok(stock)
+    }
+
+    /// The keyword line for the word chosen, from the model's vocabulary alone.
+    pub(super) fn stock_keywords(&mut self, dir: &std::path::Path) -> Result<String, String> {
         if self.talk.wake.tokenizer.is_none() {
             let t = wake_word::Tokenizer::load(&dir.join(WAKE_MODEL.files[4].name))?;
             self.talk.wake.tokenizer = Some(t);
@@ -1192,6 +1212,10 @@ impl App {
                 TrialAsk::Nothing => {}
             }
             changed |= self.show_wake_trial(ui, ctx);
+            #[cfg(feature = "voice")]
+            {
+                changed |= self.show_your_voice(ui, ctx);
+            }
             row_line(ui);
             let mut sensitivity = self.talk.settings.wake.sensitivity;
             setting_row(
@@ -1489,6 +1513,7 @@ impl App {
     /// Try it, each frame: the try that ended is kept and shown; the playing and the scoring of marks are followed.
     #[cfg(feature = "voice")]
     fn poll_wake_trial(&mut self, ctx: &egui::Context) {
+        self.poll_your_voice(ctx);
         let threshold = wake_word::threshold(self.talk.settings.wake.sensitivity, false);
         let word = self.talk.settings.wake.word.clone();
         let trial = &mut self.talk.wake.trial;
@@ -1517,6 +1542,7 @@ impl App {
                             marks: Vec::new(),
                             playing: None,
                             drag: None,
+                            marks_kept: false,
                             scoring: None,
                         });
                     }
@@ -1567,6 +1593,30 @@ impl App {
 
     #[cfg(not(feature = "voice"))]
     fn poll_wake_trial(&mut self, _ctx: &egui::Context) {}
+
+    /// The words listened for changed (something was learnt or forgotten, or it is no longer listened for): the
+    /// waiting starts again with them, and the try's marks are scored again.
+    #[cfg(feature = "voice")]
+    pub(super) fn wake_keywords_changed(&mut self, ctx: &egui::Context) {
+        self.talk.wake.restart = true;
+        if let Some(done) = &mut self.talk.wake.trial.done {
+            if done.scoring.is_none() {
+                for m in &mut done.marks {
+                    m.score = None;
+                }
+            }
+        }
+        self.score_marks(ctx);
+    }
+
+    /// What was said in the try shown that was not the word: its unmarked stretches, when the person marked any.
+    #[cfg(feature = "voice")]
+    pub(super) fn unmarked_of_try(&self) -> Vec<Vec<f32>> {
+        match &self.talk.wake.trial.done {
+            Some(done) if !done.marks.is_empty() => done.t.unmarked(&done.marks),
+            _ => Vec::new(),
+        }
+    }
 
     /// Scores the marks not scored yet, on a thread, with the spotter that is not in use (or one started for it).
     #[cfg(feature = "voice")]
@@ -1689,6 +1739,7 @@ impl App {
             let sensitivity = self.talk.settings.wake.sensitivity;
             let mut set_to = None;
             let mut delete = false;
+            let mut learn_marked = false;
             let mut marks_changed = false;
             let Some(done) = &mut self.talk.wake.trial.done else {
                 return false;
@@ -1838,6 +1889,22 @@ impl App {
                         None => {}
                     }
                 }
+                let busy = self.talk.wake.trial.teach.learning.is_some();
+                if theme::button_sized(
+                    ui,
+                    Role::Normal,
+                    !busy && !done.marks_kept && done.scoring.is_none(),
+                    "Learn from the words you marked",
+                    egui::vec2(0.0, 22.0),
+                )
+                .on_hover_text(
+                    "Keeps each word you marked as a recording of your voice (below), and learns how you say it. \
+                     What you did not mark is used to check that what is learnt does not wake on other speech.",
+                )
+                .clicked()
+                {
+                    learn_marked = true;
+                }
             }
             ui.label(
                 theme::muted(format!(
@@ -1901,6 +1968,19 @@ impl App {
                     });
                 }
             }
+            // the words marked are kept as recordings of the person's voice; what was not marked checks what is learnt
+            if marks_changed {
+                done.marks_kept = false;
+            }
+            let learn_job = learn_marked.then(|| {
+                done.marks_kept = true;
+                let kept: Result<Vec<_>, String> = done
+                    .marks
+                    .iter()
+                    .map(|m| wake_learn::keep(&word, &done.t.stretch(m.from, m.to)))
+                    .collect();
+                kept.map(|_| done.t.unmarked(&done.marks))
+            });
             if marks_changed {
                 if let Some(folder) = &done.folder {
                     let _ =
@@ -1914,6 +1994,16 @@ impl App {
                         Some(format!("They could not all be deleted: {why}"));
                 }
                 self.talk.wake.trial.done = None;
+            }
+            if let Some(job) = learn_job {
+                self.talk.wake.trial.teach.forget();
+                match job {
+                    Ok(other) => self.learn_your_voice(other, ctx),
+                    Err(why) => {
+                        self.talk.wake.trial.teach.note =
+                            Some(format!("The words could not be kept: {why}"))
+                    }
+                }
             }
             if let Some(s) = set_to {
                 self.talk.settings.wake.sensitivity = s;
@@ -2039,11 +2129,11 @@ fn wake_program_current() -> bool {
     }
 }
 
-fn standby_model_missing() -> bool {
+pub(super) fn standby_model_missing() -> bool {
     wake_model_dir().is_none()
 }
 
-fn wake_model_dir() -> Option<PathBuf> {
+pub(super) fn wake_model_dir() -> Option<PathBuf> {
     #[cfg(feature = "voice")]
     {
         standby::model_dir()

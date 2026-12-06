@@ -1,0 +1,546 @@
+//! Settings › Voice › Your voice (C234): the person says the wake word a few times, holding a button while they do (or
+//! marks it in Try it), and QuickAI learns how they say it (`crate::voice::wake_learn`): the ways the wake word's model
+//! hears it that are close to the word are listened for too. What was learnt is said plainly, checked on the
+//! recordings themselves, and can be forgotten.
+//!
+//! - The microphone opens when the pointer comes over the button, so that the start of the word is not lost; what came
+//!   in the last moment before the press is kept, and a little after the release. It closes a few seconds after the
+//!   pointer leaves. While it is open, the wake word does not wait (`WakeTrial::busy`).
+//! - Each recording is cut to the sound in it and kept in `~/.quickai/voice/wake-voice/<word>`, on this computer.
+
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+
+use super::icons::{self, Icon};
+use super::settings_window::{row_line, setting_row, switch_row};
+use super::theme::{self, Role};
+use super::App;
+use crate::voice::standby::Spotter;
+use crate::voice::{capture, voices, wake_learn, wake_word, RATE};
+
+/// What is kept from before the button was pressed: the word may begin as it is pressed.
+const BEFORE_PRESS: f32 = 0.35;
+/// How long it goes on recording after the button is let go: the word may end as it is let go.
+const AFTER_RELEASE: Duration = Duration::from_millis(300);
+/// The microphone opened for the button is closed this long after the pointer left it.
+const MIC_KEPT: Duration = Duration::from_secs(3);
+/// A press longer than this is let go by itself: one word is said, not a sentence.
+const LONGEST_HOLD: f32 = 8.0;
+/// Learning needs this many recordings at least (each is checked against what the others teach).
+const FEWEST: usize = 2;
+/// The recordings shown, the newest.
+const SHOWN: usize = 12;
+
+/// The learning job's answer: the spotter back, and what was learnt.
+type Learning = Receiver<(Option<Spotter>, Result<wake_learn::Learnt, String>)>;
+
+/// Your voice, as the window keeps it.
+#[derive(Default)]
+pub(super) struct Teach {
+    /// The microphone, open while the pointer is over the button (and a little after), or being opened.
+    mic: Option<capture::Recording>,
+    opening: Option<Receiver<Result<capture::Recording, String>>>,
+    /// The last moment of sound before a press.
+    before: Vec<f32>,
+    /// The pointer was last over the button then.
+    wanted: Option<Instant>,
+    /// The word being said: what was recorded since the press (and just before), and when the button was let go.
+    held: Option<(Vec<f32>, Option<Instant>)>,
+    /// The word's recordings, looked at again when they changed.
+    list: Option<(String, Vec<PathBuf>)>,
+    /// The recording playing.
+    playing: Option<(PathBuf, capture::Playback)>,
+    pub(super) learning: Option<Learning>,
+    /// What the last thing done says (a recording with nothing in it, a failure).
+    pub(super) note: Option<String>,
+}
+
+/// What the buttons of Your voice ask for.
+enum Ask {
+    Nothing,
+    /// The pointer is over the hold button.
+    Warm,
+    Press,
+    Release,
+    Play(PathBuf),
+    Remove(PathBuf),
+    Learn,
+    Forget,
+}
+
+impl Teach {
+    /// The microphone is open for it, or something plays or learns: the wake word does not wait meanwhile.
+    pub(super) fn busy(&self) -> bool {
+        self.mic.is_some()
+            || self.opening.is_some()
+            || self.held.is_some()
+            || self.playing.is_some()
+            || self.learning.is_some()
+    }
+
+    /// The word changed: its recordings are another's.
+    pub(super) fn forget(&mut self) {
+        self.list = None;
+        self.note = None;
+        self.playing = None;
+    }
+
+    fn recordings(&mut self, word: &str) -> &[PathBuf] {
+        if self.list.as_ref().is_none_or(|(w, _)| w != word) {
+            self.list = Some((word.to_string(), wake_learn::recordings(word)));
+        }
+        self.list.as_ref().map_or(&[], |(_, l)| l.as_slice())
+    }
+}
+
+impl App {
+    /// What was learnt of how the person says the word in use, when anything was (read once a word).
+    pub(super) fn learnt_now(&mut self) -> Option<&wake_learn::Learnt> {
+        let word = &self.talk.settings.wake.word;
+        if self
+            .talk
+            .wake
+            .learnt
+            .as_ref()
+            .is_none_or(|(w, _)| w != word)
+        {
+            self.talk.wake.learnt = Some((word.clone(), wake_learn::load(word)));
+        }
+        self.talk.wake.learnt.as_ref().and_then(|(_, l)| l.as_ref())
+    }
+
+    /// The keyword lines learnt for the word in use, when they are listened for.
+    pub(super) fn learnt_keywords(&mut self) -> String {
+        if !self.talk.settings.wake.learnt {
+            return String::new();
+        }
+        self.learnt_now()
+            .map(|l| l.lines.concat())
+            .unwrap_or_default()
+    }
+
+    /// Each frame: the microphone opened or closed, the word held recorded and kept, the playing and the learning
+    /// followed.
+    pub(super) fn poll_your_voice(&mut self, ctx: &egui::Context) {
+        let word = self.talk.settings.wake.word.clone();
+        let t = &mut self.talk.wake.trial.teach;
+        if let Some(rx) = &t.opening {
+            if let Ok(opened) = rx.try_recv() {
+                t.opening = None;
+                match opened {
+                    Ok(rec) => t.mic = Some(rec),
+                    Err(why) => {
+                        t.note = Some(format!("The microphone does not work: {why}"));
+                        t.held = None;
+                    }
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+        }
+        if let Some(why) = t.mic.as_ref().and_then(capture::Recording::error) {
+            t.note = Some(format!("The microphone does not work: {}", why.detail()));
+            t.mic = None;
+            t.held = None;
+        }
+        let mut finished = None;
+        if let Some((samples, released)) = &mut t.held {
+            if let Some(rec) = &t.mic {
+                samples.extend(rec.take());
+            }
+            if released.is_none() && samples.len() as f32 > LONGEST_HOLD * RATE as f32 {
+                *released = Some(Instant::now());
+                t.note =
+                    Some("Hold the button only while you say the word: one word is kept, not a sentence.".into());
+            }
+            if released.is_some_and(|at| at.elapsed() >= AFTER_RELEASE) {
+                finished = t.held.take().map(|(s, _)| s);
+                t.wanted = Some(Instant::now());
+            } else if t.mic.is_none() && t.opening.is_none() {
+                t.held = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(30));
+            }
+        } else if let Some(rec) = &t.mic {
+            // only the last moment is kept until a press
+            t.before.extend(rec.take());
+            let keep = (BEFORE_PRESS * RATE as f32) as usize;
+            if t.before.len() > keep {
+                t.before.drain(..t.before.len() - keep);
+            }
+            if t.wanted.is_none_or(|at| at.elapsed() > MIC_KEPT) {
+                t.mic = None;
+                t.before.clear();
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
+        } else if t.opening.is_none() {
+            t.before.clear();
+        }
+        if let Some(samples) = finished {
+            t.note = None;
+            match wake_learn::word_span(&samples) {
+                Some((from, to)) if to - from >= RATE as usize / 5 => {
+                    if let Err(why) = wake_learn::keep(&word, &samples[from..to]) {
+                        t.note = Some(format!("It could not be kept: {why}"));
+                    }
+                    t.list = None;
+                }
+                _ => {
+                    t.note = Some(format!(
+                        "Nothing was heard. Hold the button down while you say “{word}”, and let go after it."
+                    ));
+                }
+            }
+        }
+        if let Some((_, playback)) = &t.playing {
+            if let Some(result) = playback.finished() {
+                if let Err(why) = result {
+                    t.note = Some(format!("It could not be played: {why}"));
+                }
+                t.playing = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
+        }
+        if let Some(rx) = &t.learning {
+            if let Ok((spotter, learnt)) = rx.try_recv() {
+                t.learning = None;
+                if self.talk.spotter.is_none() {
+                    self.talk.spotter = spotter;
+                }
+                match learnt {
+                    Ok(l) => {
+                        self.push_log(format!(
+                            "[voice] Learnt how “{}” is said from {} recordings: {} ways heard, it wakes on {} of \
+                             them (before, {}).",
+                            l.word,
+                            l.samples,
+                            l.lines.len(),
+                            l.after,
+                            l.before
+                        ));
+                        self.talk.wake.learnt = Some((word, Some(l)));
+                        self.wake_keywords_changed(ctx);
+                    }
+                    Err(why) => {
+                        self.talk.wake.trial.teach.note =
+                            Some(format!("It could not learn: {why}"));
+                    }
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(150));
+            }
+        }
+    }
+
+    /// The pointer is over the hold button: the microphone is opened (the waiting's, when it waits, else a new one on a
+    /// thread), so that it is recording when the button is pressed.
+    fn warm_teach_mic(&mut self, ctx: &egui::Context) {
+        self.talk.wake.trial.teach.wanted = Some(Instant::now());
+        let t = &self.talk.wake.trial.teach;
+        if t.mic.is_some() || t.opening.is_some() {
+            return;
+        }
+        if let Some(rec) = self.take_standby_recording() {
+            self.talk.wake.trial.teach.mic = Some(rec);
+            return;
+        }
+        let microphone = self.talk.settings.microphone.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let wake = ctx.clone();
+        std::thread::spawn(move || {
+            let opened = capture::start(microphone.as_deref()).map_err(|e| e.detail().to_string());
+            let _ = tx.send(opened);
+            wake.request_repaint();
+        });
+        self.talk.wake.trial.teach.opening = Some(rx);
+    }
+
+    /// The person recorded the word, or marked it, enough times: what is learnt from the recordings is worked out on a
+    /// thread, with the spotter that is not in use (or one started for it). `other` is what they said that was not
+    /// the word (the unmarked rest of a try), for what is learnt not to wake on it.
+    pub(super) fn learn_your_voice(&mut self, other: Vec<Vec<f32>>, ctx: &egui::Context) {
+        let word = self.talk.settings.wake.word.clone();
+        let Some(dir) = self
+            .talk
+            .wake
+            .model
+            .clone()
+            .or_else(super::wake::wake_model_dir)
+        else {
+            return;
+        };
+        let stock = match self.stock_keywords(&dir) {
+            Ok(lines) => lines,
+            Err(why) => {
+                self.talk.wake.trial.teach.note = Some(why);
+                return;
+            }
+        };
+        let paths = wake_learn::recordings(&word);
+        if paths.len() < FEWEST {
+            self.talk.wake.trial.teach.note = Some(format!(
+                "Record “{word}” at least {FEWEST} times first: each is checked against what the others teach."
+            ));
+            return;
+        }
+        let Some(program) = voices::program() else {
+            self.talk.wake.trial.teach.note =
+                Some("QuickAI's voice program is not on this computer yet.".into());
+            return;
+        };
+        // the waiting gives its spotter back
+        self.stop_standby();
+        let spotter = self.talk.spotter.take();
+        let threshold = wake_word::threshold(self.talk.settings.wake.sensitivity, false);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let wake = ctx.clone();
+        std::thread::spawn(move || {
+            let recordings: Vec<Vec<f32>> = paths
+                .iter()
+                .filter_map(|p| capture::read_wav(p).ok())
+                .collect();
+            let mut spotter = match spotter {
+                Some(s) => Ok(s),
+                None => Spotter::start(&program, &dir),
+            };
+            let learnt = match &mut spotter {
+                Ok(s) => wake_learn::learn(s, &word, &stock, threshold, &recordings, &other),
+                Err(why) => Err(why.clone()),
+            };
+            let _ = tx.send((spotter.ok(), learnt));
+            wake.request_repaint();
+        });
+        let t = &mut self.talk.wake.trial.teach;
+        t.note = None;
+        t.learning = Some(rx);
+    }
+
+    /// Your voice, under Try it; true when a setting changed.
+    pub(super) fn show_your_voice(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
+        let p = theme::palette();
+        let word = self.talk.settings.wake.word.clone();
+        let mut ask = Ask::Nothing;
+        let mut changed = false;
+        let can = !super::wake::standby_model_missing()
+            && !self.talk.wake.trial.recording()
+            && self.talk.wake.trial.teach.learning.is_none();
+        row_line(ui);
+        let held = self.talk.wake.trial.teach.held.is_some();
+        setting_row(
+            ui,
+            "Your voice",
+            Some("Hold the button while you say the word, a few times. QuickAI learns how you say it, on this computer."),
+            None,
+            |ui| {
+                let label = if held {
+                    egui::RichText::new("●  Let go after the word").color(p.bad)
+                } else {
+                    egui::RichText::new(format!("Hold to say “{word}”"))
+                };
+                // no hover text: it would cover the recordings while the button is held
+                let r = theme::button_sized(ui, Role::Normal, can, label, egui::vec2(0.0, 24.0));
+                let down = r.is_pointer_button_down_on();
+                if can && (r.hovered() || down) {
+                    ask = Ask::Warm;
+                }
+                if can && down && !held {
+                    ask = Ask::Press;
+                } else if held && !down {
+                    ask = Ask::Release;
+                }
+            },
+        );
+        match ask {
+            Ask::Warm => self.warm_teach_mic(ctx),
+            Ask::Press => {
+                self.warm_teach_mic(ctx);
+                let t = &mut self.talk.wake.trial.teach;
+                let mut before = std::mem::take(&mut t.before);
+                if let Some(rec) = &t.mic {
+                    before.extend(rec.take());
+                }
+                let keep = (BEFORE_PRESS * RATE as f32) as usize;
+                if before.len() > keep {
+                    before.drain(..before.len() - keep);
+                }
+                t.held = Some((before, None));
+                t.note = None;
+                ctx.request_repaint();
+            }
+            Ask::Release => {
+                if let Some((_, released)) = &mut self.talk.wake.trial.teach.held {
+                    released.get_or_insert_with(Instant::now);
+                }
+                ctx.request_repaint();
+            }
+            _ => {}
+        }
+        ask = Ask::Nothing;
+        if let Some(why) = &self.talk.wake.trial.teach.note {
+            ui.label(egui::RichText::new(why.as_str()).small().color(p.warn));
+        }
+        let list: Vec<PathBuf> = self.talk.wake.trial.teach.recordings(&word).to_vec();
+        let playing = self
+            .talk
+            .wake
+            .trial
+            .teach
+            .playing
+            .as_ref()
+            .map(|(path, _)| path.clone());
+        if !list.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(theme::muted(format!("Recordings ({}):", list.len())).small());
+                let skip = list.len().saturating_sub(SHOWN);
+                for (k, path) in list.iter().enumerate().skip(skip) {
+                    let size = egui::vec2(24.0, 20.0);
+                    let on = playing.as_ref() == Some(path);
+                    let icon = if on { Icon::Stop } else { Icon::Play };
+                    if icons::icon_button(ui, icon, size, !held, on)
+                        .on_hover_text(format!("Play recording {}", k + 1))
+                        .clicked()
+                    {
+                        ask = Ask::Play(path.clone());
+                    }
+                    ui.label(theme::muted(format!("{}", k + 1)).small());
+                    if icons::icon_button(ui, Icon::Close, egui::vec2(18.0, 20.0), !held, false)
+                        .on_hover_text("Remove this recording")
+                        .clicked()
+                    {
+                        ask = Ask::Remove(path.clone());
+                    }
+                    ui.add_space(4.0);
+                }
+            });
+        }
+        let learning = self.talk.wake.trial.teach.learning.is_some();
+        let learnt = self.learnt_now().cloned();
+        if learning {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(12.0).color(p.muted));
+                ui.label(theme::muted(format!("Learning how you say “{word}”…")).small());
+            });
+        } else if let Some(l) = &learnt {
+            let mut said = if l.lines.is_empty() {
+                format!(
+                    "Nothing new was learnt from {} recordings: the model already hears “{word}” as expected, or \
+                     heard something too far from it. Record it a few more times, said as you would to wake it.",
+                    l.samples
+                )
+            } else {
+                format!(
+                    "Learnt how you say “{word}” from {} recordings. Checked one at a time against what the others \
+                     taught, it now wakes on {} of {} (before, {} of {}).",
+                    l.samples, l.after, l.samples, l.before, l.samples
+                )
+            };
+            if l.dropped > 0 {
+                said.push_str(&format!(
+                    " {} of the ways it heard you were left out: they also woke on the rest of your try.",
+                    l.dropped
+                ));
+            }
+            ui.label(egui::RichText::new(said).small().color(p.text));
+            if !l.lines.is_empty() {
+                let mut on = self.talk.settings.wake.learnt;
+                if switch_row(
+                    ui,
+                    "Also listen for how I say it",
+                    None,
+                    Some("Off, only the usual way of saying the word wakes it."),
+                    &mut on,
+                    true,
+                ) {
+                    self.talk.settings.wake.learnt = on;
+                    changed = true;
+                    self.wake_keywords_changed(ctx);
+                }
+            }
+        } else if list.len() < FEWEST {
+            ui.label(
+                theme::muted(format!(
+                    "Say it as you would to wake QuickAI. After {FEWEST} recordings or more, QuickAI can learn from them."
+                ))
+                .small(),
+            );
+        }
+        ui.horizontal(|ui| {
+            let enough = list.len() >= FEWEST;
+            let learn_label = if learnt.is_some() {
+                format!("Learn again from {}", list.len())
+            } else {
+                format!("Learn from {}", list.len())
+            };
+            if !list.is_empty()
+                && theme::button_sized(
+                    ui,
+                    Role::Normal,
+                    enough && !learning && !held,
+                    learn_label,
+                    egui::vec2(0.0, 22.0),
+                )
+                .on_hover_text(if enough {
+                    "Hears each recording, and listens too for the ways it heard you that are close to the word."
+                } else {
+                    "Record the word once more first: each recording is checked against what the others teach."
+                })
+                .clicked()
+            {
+                ask = Ask::Learn;
+            }
+            if (learnt.is_some() || !list.is_empty())
+                && theme::button_sized(ui, Role::Quiet, !learning, "Forget it", egui::vec2(0.0, 22.0))
+                    .on_hover_text("Deletes these recordings and what was learnt from them.")
+                    .clicked()
+            {
+                ask = Ask::Forget;
+            }
+            if !list.is_empty()
+                && theme::button_sized(ui, Role::Quiet, true, "Open the folder", egui::vec2(0.0, 22.0))
+                    .clicked()
+            {
+                let dir = wake_learn::dir_of(&word);
+                let _ = std::fs::create_dir_all(&dir);
+                super::workbench::open_folder(&dir);
+            }
+        });
+        match ask {
+            Ask::Play(path) => {
+                let t = &mut self.talk.wake.trial.teach;
+                let again = t.playing.as_ref().is_some_and(|(p, _)| *p == path);
+                t.playing = None;
+                if !again {
+                    match capture::read_wav(&path) {
+                        Ok(samples) => t.playing = Some((path, capture::play(samples))),
+                        Err(why) => t.note = Some(format!("It could not be played: {why}")),
+                    }
+                }
+                ctx.request_repaint();
+            }
+            Ask::Remove(path) => {
+                let t = &mut self.talk.wake.trial.teach;
+                if let Err(e) = std::fs::remove_file(&path) {
+                    t.note = Some(format!("It could not be removed: {e}"));
+                }
+                t.list = None;
+            }
+            Ask::Learn => self.learn_your_voice(self.unmarked_of_try(), ctx),
+            Ask::Forget => {
+                if let Err(why) = wake_learn::forget(&word) {
+                    self.talk.wake.trial.teach.note =
+                        Some(format!("It could not all be deleted: {why}"));
+                }
+                self.talk.wake.trial.teach.list = None;
+                self.talk.wake.learnt = Some((word, None));
+                self.wake_keywords_changed(ctx);
+            }
+            _ => {}
+        }
+        changed
+    }
+}

@@ -28,6 +28,8 @@ pub mod transcribe;
 #[cfg(feature = "voice")]
 pub mod vad;
 #[cfg(feature = "voice")]
+pub mod wake_learn;
+#[cfg(feature = "voice")]
 pub mod wake_try;
 // reading aloud, which every build has
 pub mod conversation;

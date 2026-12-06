@@ -332,9 +332,132 @@ pub fn edit_distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
+// ---- how a person says it (C234) ---------------------------------------------------------------------------------------
+
+/// The most spellings learnt from a person's recordings that are listened for.
+pub const MOST_LEARNT: usize = 8;
+
+/// The letters of tokens, as the model spells them ("▁SA", "B" → "SAB").
+fn letters_of(tokens: &[String]) -> String {
+    tokens
+        .iter()
+        .flat_map(|t| t.chars())
+        .filter(|c| c.is_ascii_alphabetic() || *c == '\'')
+        .collect()
+}
+
+/// How many letters must change to make `a` into `b`.
+fn edits(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let here = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != cb)).min(row[j] + 1).min(here + 1);
+            prev = here;
+        }
+    }
+    row[b.len()]
+}
+
+/// The run of `tokens` (from the start of a word) closest to `target` (letters): the run, and how many letters are off.
+fn closest_run(tokens: &[String], target: &str) -> Option<(Vec<String>, usize)> {
+    let mut best: Option<(Vec<String>, usize)> = None;
+    for start in 0..tokens.len() {
+        if start > 0 && !tokens[start].starts_with('▁') {
+            continue;
+        }
+        for end in start + 1..=tokens.len() {
+            let run = &tokens[start..end];
+            let off = edits(&letters_of(run), target);
+            let better = match &best {
+                None => true,
+                Some((b, o)) => off < *o || (off == *o && run.len() > b.len()),
+            };
+            if better {
+                best = Some((run.to_vec(), off));
+            }
+        }
+    }
+    best
+}
+
+/// The spellings the model heard in a person's recordings of `word` (`heard`, the tokens of each, from quickai-voice's
+/// `spell`) that it may listen for too: in each, the run closest to the word's letters, kept when a few letters off at
+/// most (a third of them) and nearly as long, so that a common phrase ("THE BEST" for "Sebastian") is not one. The
+/// spelling it listens for already (`stock`, its tokens) and repeats are left out; the most heard come first. Each is a
+/// keyword line as `Tokenizer::keyword_lines` makes them.
+pub fn learnt_lines(word: &str, heard: &[Vec<String>], stock: &[String]) -> Vec<String> {
+    let Some(text) = normalized(word) else {
+        return Vec::new();
+    };
+    let target: String = text.chars().filter(|c| *c != ' ').collect();
+    let n = target.chars().count();
+    let most_off = (n / 3).max(1);
+    let least_long = (n * 7).div_ceil(10);
+    let mut counted: Vec<(Vec<String>, usize)> = Vec::new();
+    for tokens in heard {
+        let Some((run, off)) = closest_run(tokens, &target) else {
+            continue;
+        };
+        if off > most_off
+            || letters_of(&run).chars().count() < least_long
+            || run.len() < 2
+            || run == stock
+        {
+            continue;
+        }
+        match counted.iter_mut().find(|(r, _)| *r == run) {
+            Some((_, k)) => *k += 1,
+            None => counted.push((run, 1)),
+        }
+    }
+    // the most heard first, then in the order heard
+    counted.sort_by_key(|c| std::cmp::Reverse(c.1));
+    counted
+        .into_iter()
+        .take(MOST_LEARNT)
+        .map(|(run, _)| format!("{} :{BOOST} @{}\n", run.join(" "), text.replace(' ', "_")))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn toks(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_string).collect()
+    }
+
+    /// From what the model heard in recordings of "Sebastian" (2026-12-06, ten voices): spellings close to the word are
+    /// learnt, the most heard first; a common phrase, a part of the word, and the spelling it has are not.
+    #[test]
+    fn spellings_close_to_the_word_are_learnt_and_common_phrases_are_not() {
+        let stock = toks("▁SE B AS T IAN");
+        let heard = [
+            "▁SA B AS T IAN ▁WHAT ▁IS ▁THE ▁WE A THER",
+            "▁SO ▁BA S TION",
+            "▁THE ▁BE S T",
+            "▁SA B AS",
+            "▁SE B AS T IAN",
+            "▁SA B AS T IAN",
+            "▁AND",
+        ]
+        .map(toks);
+        let lines = learnt_lines("Sebastian", &heard, &stock);
+        assert_eq!(
+            lines,
+            vec![
+                "▁SA B AS T IAN :1.5 @SEBASTIAN\n".to_string(),
+                "▁SO ▁BA S TION :1.5 @SEBASTIAN\n".to_string(),
+            ]
+        );
+        assert!(learnt_lines("Sebastian", &[], &stock).is_empty());
+        assert_eq!(edits("SABASTIAN", "SEBASTIAN"), 1);
+        assert_eq!(edits("THEBEST", "SEBASTIAN"), 6);
+    }
 
     /// A model of a few pieces, as protocol buffers: what `bpe.model` holds, small.
     fn model(pieces: &[(&str, f32, u64)]) -> Vec<u8> {

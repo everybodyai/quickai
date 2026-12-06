@@ -75,6 +75,8 @@ pub struct WakeSettings {
     pub greeting: String,
     /// It also listens while QuickAI's window is minimized.
     pub minimized: bool,
+    /// It also listens for the ways the person's own recordings of the word were heard (C234), when there are any.
+    pub learnt: bool,
 }
 
 /// The wake word until the person types another: a name the small English spotter knows, said alone. Measured
@@ -100,6 +102,7 @@ impl Default for WakeSettings {
             greet: true,
             greeting: DEFAULT_GREETING.into(),
             minimized: true,
+            learnt: true,
         }
     }
 }
@@ -143,6 +146,7 @@ impl WakeSettings {
                 .map(str::to_string)
                 .unwrap_or(d.greeting),
             minimized: flag("minimized", d.minimized),
+            learnt: flag("learnt", d.learnt),
         }
     }
 
@@ -174,6 +178,7 @@ impl WakeSettings {
             ("tones", self.tones, d.tones),
             ("greet", self.greet, d.greet),
             ("minimized", self.minimized, d.minimized),
+            ("learnt", self.learnt, d.learnt),
         ] {
             if now != default {
                 map.insert(key.into(), json!(now));
@@ -778,6 +783,7 @@ mod tests {
                 greet: false,
                 greeting: "Good evening. What would you like?".into(),
                 minimized: false,
+                learnt: false,
             },
         };
         let kept = chosen.to_value().unwrap();

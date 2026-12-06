@@ -48,6 +48,8 @@ pub struct Spotter {
     errors: Arc<Mutex<VecDeque<String>>>,
     /// The keyword lines it was given last.
     pub keywords: Option<String>,
+    /// The program's version, as it said when ready.
+    pub version: Option<String>,
 }
 
 impl Spotter {
@@ -120,8 +122,13 @@ impl Spotter {
             lines,
             errors,
             keywords: None,
+            version: None,
         };
         let ready = spotter.answer(Duration::from_secs(20), |v| v.get("ready").is_some())?;
+        spotter.version = ready
+            .get("version")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         if ready.get("ready").and_then(Value::as_bool) != Some(true) {
             return Err(ready
                 .get("error")
@@ -303,6 +310,43 @@ impl Spotter {
     /// Drops what it said and was not read (the end of a stretch).
     fn drain(&mut self) -> Result<(), String> {
         self.woken().map(|_| ())
+    }
+
+    /// It can spell (quickai-voice 0.5.0 or later): an older one would take the samples for requests, and stop.
+    pub fn can_spell(&self) -> bool {
+        let parts: Vec<u64> = self
+            .version
+            .as_deref()
+            .unwrap_or("0")
+            .split(['.', '-', '+'])
+            .take(2)
+            .map(|p| p.parse().unwrap_or(0))
+            .collect();
+        matches!(parts.as_slice(), [major, minor] if (*major, *minor) >= (0, 5))
+    }
+
+    /// What the model hears in `samples`, as its tokens (QuickAI learns how a person says the word).
+    pub fn spell(&mut self, samples: &[f32]) -> Result<Vec<String>, String> {
+        if !self.can_spell() {
+            return Err(
+                "learning how you say it needs QuickAI's voice program 0.5.0 or later".into(),
+            );
+        }
+        self.drain()?;
+        self.send(
+            &format!("spell {}", samples.len()),
+            &Spotter::samples(samples),
+        )?;
+        let v = self.answer(Duration::from_secs(60), |v| v.get("spelt").is_some())?;
+        Ok(v.get("tokens")
+            .and_then(Value::as_array)
+            .map(|t| {
+                t.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     /// How easily `samples` (a try of the word) wake it: the highest threshold at which they do, 0 when none.

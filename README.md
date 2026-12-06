@@ -159,7 +159,12 @@ response being read aloud out of what the microphone hears, with
 a quiet microphone and over a response. **Try it**, beside the word, records you saying it as often as you like, marks
 each time it would have woken, plays the recording back, and lets you mark where you said the word: it then suggests the
 setting of **Wakes** that catches them. Tries are kept in `~/.quickai/voice/wake-tries` on your computer, to tune the
-wake word with later, until you delete them.
+wake word with later, until you delete them. **Your voice** learns how you say the word: hold its button while you say it,
+a few times (or keep the words you marked in a try), and the ways the wake word's model hears you that are close to the
+word are listened for too. It says how many of your recordings wake it now and how many did before, checked one at a
+time against what the others taught; on ten voices saying "Sebastian", what was learnt from two recordings took the
+third from 15 of 30 woken to 25 of 30, with none of 20 recordings of other speech waking it. The recordings are kept in
+`~/.quickai/voice/wake-voice` until you press **Forget it**. Learning needs quickai-voice 0.5.0 or later.
 
 All processing happens on your computer: [quickai-whisper](https://github.com/everybodyai/quickai-whisper), built on
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp), transcribes your speech on the processor. The speech model

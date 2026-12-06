@@ -81,6 +81,27 @@ impl Try {
         let at = |s: f64| ((s.max(0.0) * f64::from(RATE)) as usize).min(self.samples.len());
         self.samples[at(from - 0.3)..at(to + 0.5)].to_vec()
     }
+
+    /// The stretches of a second or more where nothing was marked (a little away from each mark): what the person said
+    /// that was not the word, for what is learnt of the word not to wake on (C234).
+    pub fn unmarked(&self, marks: &[Mark]) -> Vec<Vec<f32>> {
+        let at = |s: f64| ((s.max(0.0) * f64::from(RATE)) as usize).min(self.samples.len());
+        let mut sorted: Vec<&Mark> = marks.iter().collect();
+        sorted.sort_by(|a, b| a.from.total_cmp(&b.from));
+        let mut out = Vec::new();
+        let mut from = 0.0;
+        for m in sorted
+            .iter()
+            .map(|m| (m.from - 0.3, m.to + 0.3))
+            .chain([(self.seconds(), self.seconds())])
+        {
+            if m.0 - from >= 1.0 {
+                out.push(self.samples[at(from)..at(m.0)].to_vec());
+            }
+            from = f64::max(from, m.1);
+        }
+        out
+    }
 }
 
 /// A try running on a thread of its own.
@@ -718,5 +739,25 @@ mod tests {
         assert_eq!(s[0], (RATE as f64 * 0.7) as f32);
         // at the ends, what there is
         assert_eq!(t.stretch(0.0, 2.9).len(), RATE as usize * 3);
+    }
+
+    #[test]
+    fn what_was_not_marked_is_the_stretches_of_a_second_or_more_away_from_the_marks() {
+        let t = Try {
+            samples: vec![0.0; RATE as usize * 6],
+            heard: Vec::new(),
+        };
+        let secs = |v: &Vec<Vec<f32>>| -> Vec<f64> {
+            v.iter().map(|s| s.len() as f64 / f64::from(RATE)).collect()
+        };
+        // 0..1.2 and 3.8..6; 2.3..2.7 is too short
+        let got = t.unmarked(&[mark(2.7, 3.5), mark(1.5, 2.0)]);
+        let got = secs(&got);
+        assert_eq!(got.len(), 2);
+        assert!(
+            (got[0] - 1.2).abs() < 0.01 && (got[1] - 2.2).abs() < 0.01,
+            "{got:?}"
+        );
+        assert_eq!(secs(&t.unmarked(&[])), vec![6.0]);
     }
 }
