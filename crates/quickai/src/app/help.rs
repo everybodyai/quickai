@@ -351,6 +351,13 @@ const PAGES: &[Page] = &[
                  room in the context, or export a chat to a file. The {pencil} beside it starts a new chat.",
             )
             .at(Spot::ChatMenu),
+            step(
+                "**Options…** also says how the model picks its words: as its makers recommend (the default, which \
+                 keeps many models from repeating themselves), the engine's own, or your own. A model whose thinking \
+                 goes in circles is stopped, and the answer is asked for without thinking; an answer that repeats \
+                 itself without end is stopped where it began to. Both can be changed there.",
+            )
+            .at(Spot::ChatMenu),
         ],
         numbered: true,
         tip: Some(

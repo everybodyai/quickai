@@ -424,6 +424,12 @@ pub struct Options {
     pub dialect: Dialect,
     /// Which of the pictures and sounds tools gave go to the model (C229).
     pub tool_media: MediaPolicy,
+    /// How its words are picked, when QuickAI says (C235): its makers' values, or the person's own. The temperature the
+    /// person set wins over the one here.
+    pub sampling: Option<super::circles::Sampling>,
+    /// The model is asked to answer without thinking, whatever the Thinking switch says: its thinking went in circles
+    /// (C235).
+    pub no_thought: bool,
 }
 
 /// The conversation of the tab, and the reply that is coming.
@@ -518,10 +524,35 @@ pub struct Chat {
     pub(super) retried: bool,
     /// The summary that made room for the request was just written: it is sent without another.
     pub(super) room_made: bool,
+    /// The reply that is coming went in circles (C235): it was stopped, and what still comes of it is let go.
+    pub(super) circle: Option<super::circles::Watch>,
+    /// The model's thinking went in circles since the person's last message: the replies until the next are asked for
+    /// without thinking, and a second circle is not asked again.
+    pub(super) circled: bool,
+    /// A reply whose thinking went in circles is to be asked for again without it: what it thought, and for how long.
+    pub(super) again: Option<(String, Option<u64>)>,
+    /// How long the reply's thinking and answer were when the guard last looked: it looks again as they grow.
+    pub(super) circle_looked: usize,
 }
 
 /// The most messages Up and Down in the box go back through.
 const MOST_SENT: usize = 200;
+
+/// How much a reply grows, in bytes, before the guard looks again whether it goes in circles (C235).
+const CIRCLE_LOOK_EVERY: usize = 256;
+
+/// What is said under the answer asked for again after the model's thinking went in circles (C235), by whether its
+/// engine can be told to answer without thinking.
+pub(super) const THINKING_CIRCLED: &str =
+    "Its thinking went in circles, so QuickAI stopped it and asked for the answer without thinking.";
+pub(super) const THINKING_CIRCLED_ASKED_AGAIN: &str =
+    "Its thinking went in circles, so QuickAI stopped it and asked again, with less repetition allowed.";
+/// The thinking went in circles a second time since the person's message.
+pub(super) const CIRCLED_AGAIN: &str =
+    "Its thinking went in circles again, so QuickAI stopped it. Asking in other words, or another model, may help.";
+/// An answer that went in circles was stopped where it began to.
+pub(super) const ANSWER_CIRCLED: &str =
+    "The answer began to repeat itself without end, so QuickAI stopped it there.";
 
 /// Up (`up`) or Down in the chat's box, as a terminal's history of what the person sent (`sent`, the oldest first): Up
 /// brings back the message before when the box is empty, or when it shows one brought back (`recalled`, from the newest)
@@ -629,6 +660,8 @@ impl Chat {
         self.thinking = None;
         self.waiting_for_tools = false;
         self.tools_waiting = false;
+        self.circle = None;
+        self.again = None;
         // a call that waits for the person, or runs, is left as it is: nothing is sent of it
         for call in self
             .turns
@@ -909,14 +942,35 @@ pub fn request_body_with(
     if let Some(tools) = tools {
         body["tools"] = tools.clone();
     }
+    if let Some(sampling) = &options.sampling {
+        sampling.put(&mut body);
+    }
     if let Some(t) = options.temperature {
         body["temperature"] = serde_json::json!((f64::from(t) * 100.0).round() / 100.0);
     }
     if let Some(n) = options.max_tokens {
         body["max_tokens"] = serde_json::json!(n);
     }
-    thinking_words(&mut body, options.dialect, options.thinking);
+    if options.no_thought {
+        no_thought_words(&mut body, options.dialect);
+    } else {
+        thinking_words(&mut body, options.dialect, options.thinking);
+    }
     body
+}
+
+/// Tells the engine the model is to answer without thinking (C235), whether or not its template has the switch:
+/// llama.cpp's templates read `enable_thinking`, and its server ends any thinking at once with a budget of no tokens;
+/// Ollama takes `reasoning_effort` `none`. Another server has no word for it.
+fn no_thought_words(body: &mut serde_json::Value, dialect: Dialect) {
+    match dialect {
+        Dialect::LlamaCpp => {
+            body["chat_template_kwargs"] = serde_json::json!({"enable_thinking": false});
+            body["thinking_budget_tokens"] = serde_json::json!(0);
+        }
+        Dialect::Ollama => body["reasoning_effort"] = serde_json::json!("none"),
+        Dialect::Other => {}
+    }
 }
 
 /// The message after the tool messages of a reply that carries the pictures and sounds its calls gave (C229): for each,
@@ -2163,6 +2217,8 @@ impl App {
         self.chat.given_notes.clear();
         self.chat.turns.push(turn);
         self.chat.tool_rounds = 0;
+        // a model whose thinking went in circles thinks again for the next message (C235)
+        self.chat.circled = false;
         // a message the engine refuses as too long is summarized and asked again, once
         self.chat.retried = false;
         // the MCP servers that are on start with the first message, and the reply waits for them (C204)
@@ -2239,8 +2295,43 @@ impl App {
         self.chat.pieces = 0;
         self.chat.thinking = None;
         self.chat.finish = None;
+        self.chat.circle = None;
+        self.chat.circle_looked = 0;
         // what was said under the last reply (cut off, tools not taken) is about that reply
         self.chat.notice = untaken;
+    }
+
+    /// Whether the reply that is coming goes in circles (C235), each time it grew by `CIRCLE_LOOK_EVERY`: its thinking
+    /// while it has said no word of its answer, else its answer. One that does is stopped, and cut where the circle
+    /// began; what comes of it is said when it ended (`poll_chat`).
+    fn look_for_circles(&mut self) {
+        use super::circles::{circling, Watch};
+        let Some(last) = self.chat.turns.last_mut().filter(|t| !t.from_person) else {
+            return;
+        };
+        let grown = last.thought.len() + last.text.len();
+        if grown < self.chat.circle_looked + CIRCLE_LOOK_EVERY {
+            return;
+        }
+        self.chat.circle_looked = grown;
+        let found = if last.text.is_empty() && last.calls.is_empty() {
+            circling(&last.thought, Watch::Thinking).map(|at| (Watch::Thinking, at))
+        } else {
+            circling(&last.text, Watch::Answer).map(|at| (Watch::Answer, at))
+        };
+        let Some((watch, at)) = found else {
+            return;
+        };
+        let cut = match watch {
+            Watch::Thinking => &mut last.thought,
+            Watch::Answer => &mut last.text,
+        };
+        cut.truncate(at);
+        cut.truncate(cut.trim_end().len());
+        self.chat.circle = Some(watch);
+        if let Some(cancel) = &self.chat.cancel {
+            cancel.store(true, Ordering::SeqCst);
+        }
     }
 
     /// How much more the next message takes: pictures, and text in the box.
@@ -2423,6 +2514,7 @@ impl App {
             self.chat.summary = None;
         }
         self.chat.retried = false;
+        self.chat.circled = false;
         self.ask_for_reply(ctx);
     }
 
@@ -2463,6 +2555,12 @@ impl App {
         // a request the engine refused as too long, and the length of the context when it said it
         let mut too_long: Option<Option<u64>> = None;
         while let Ok(event) = rx.try_recv() {
+            // a reply that went in circles was stopped: what was still on its way is let go (C235)
+            if self.chat.circle.is_some()
+                && matches!(event, ChatEvent::Thinking(_) | ChatEvent::Text(_))
+            {
+                continue;
+            }
             match event {
                 ChatEvent::Thinking(piece) => {
                     if self.chat.first.is_none() && self.chat.thinking.is_none() {
@@ -2533,11 +2631,39 @@ impl App {
             }
         }
         if !ended {
+            if self.chat.circle.is_none() && self.stored.stop_circles() {
+                self.look_for_circles();
+            }
             return;
         }
         self.chat.reply = None;
         self.chat.cancel = None;
         let continued = std::mem::take(&mut self.chat.continuing);
+        match self.chat.circle.take() {
+            // thinking that went in circles: asked for again without it, once since the person's message (C235)
+            Some(super::circles::Watch::Thinking) => {
+                let secs = self.chat.thinking.take().map(|t| t.elapsed().as_secs());
+                let thought = match self.chat.turns.last() {
+                    Some(last) if !last.from_person && last.text.is_empty() => {
+                        self.chat.turns.pop().map(|t| t.thought).unwrap_or_default()
+                    }
+                    _ => String::new(),
+                };
+                self.chat.finish = None;
+                self.chat.asked_tokens = None;
+                if self.chat.circled {
+                    self.chat.error = Some(CIRCLED_AGAIN.to_string());
+                } else {
+                    self.chat.circled = true;
+                    self.chat.again = Some((thought, secs));
+                }
+                return;
+            }
+            Some(super::circles::Watch::Answer) => {
+                self.chat.notice = Some(ANSWER_CIRCLED.to_string());
+            }
+            None => {}
+        }
         // a model that only thought stopped before its answer: an empty reply would be dropped unsaid, so why it
         // stopped is said, by what the engine gave as the reason (the limit the person set, or the context filled)
         let finish = self.chat.finish.take();
@@ -3713,7 +3839,7 @@ impl App {
             ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
         }
         let mut close = false;
-        let builder = theme::own_window("Chat options", [460.0, 440.0], [380.0, 360.0]);
+        let builder = theme::own_window("Chat options", [480.0, 640.0], [380.0, 360.0]);
         ctx.show_viewport_immediate(id, builder, |ui, class| {
             if class != egui::ViewportClass::EmbeddedWindow
                 && ui.input(|i| i.viewport().close_requested())
@@ -3731,12 +3857,14 @@ impl App {
                             }
                             if ui
                                 .button("Reset")
-                                .on_hover_text("Leave all three to the model again.")
+                                .on_hover_text("Give every option here its default again.")
                                 .clicked()
                             {
                                 self.chat.instructions.clear();
                                 self.chat.temperature = None;
                                 self.chat.max_tokens = None;
+                                self.set_sampling_choice(super::circles::Choice::Makers);
+                                self.set_stop_circles(true);
                             }
                         });
                     });
@@ -3836,6 +3964,159 @@ impl App {
                 }
             });
         });
+        ui.add_space(16.0);
+        self.sampling_options(ui);
+    }
+
+    /// The parts of the chat's options that keep a model from going in circles (C235): how it picks its words (its
+    /// makers' values, the engine's own, or the person's), and whether one that goes in circles is stopped.
+    fn sampling_options(&mut self, ui: &mut egui::Ui) {
+        use super::circles::{Choice, Makers, OWN_START};
+        let p = theme::palette();
+        let head = |ui: &mut egui::Ui, name: &str, said: &str| {
+            ui.label(
+                egui::RichText::new(name)
+                    .family(theme::semibold(ui))
+                    .color(p.text),
+            );
+            ui.label(theme::muted(said).small());
+            ui.add_space(4.0);
+        };
+        head(
+            ui,
+            "How it picks its words",
+            "The values its makers give keep many models from repeating themselves.",
+        );
+        let choice = self.sampling_choice();
+        let mut picked = choice;
+        ui.radio_value(&mut picked, Choice::Makers, "As its makers recommend");
+        let makers = match self.makers_now() {
+            Makers::Known(k) => {
+                let mut said = if k.thinking == k.answering {
+                    format!("{}: {}.", k.name, k.thinking.words())
+                } else {
+                    format!(
+                        "{}: while it thinks, {}; without thinking, {}.",
+                        k.name,
+                        k.thinking.words(),
+                        k.answering.words()
+                    )
+                };
+                if self.chat.temperature.is_some() {
+                    said.push_str(" The temperature set above is used in place of theirs.");
+                }
+                said
+            }
+            Makers::FileOwn => {
+                "The model's file says its own values, and the engine uses them.".to_string()
+            }
+            Makers::ServerOwn => {
+                "The server was started with values of your own (Extras), which are used.".to_string()
+            }
+            Makers::Ollama => "Ollama uses the values the model came with.".to_string(),
+            Makers::Unknown(Some(arch)) => format!(
+                "QuickAI knows none for this model ({arch}): the engine's own are used."
+            ),
+            Makers::Unknown(None) => {
+                "QuickAI knows none for this model: the engine's own are used.".to_string()
+            }
+        };
+        ui.indent("makers_values", |ui| {
+            ui.label(theme::muted(makers).small());
+        });
+        ui.radio_value(&mut picked, Choice::Engine, "The engine's own")
+            .on_hover_text("Nothing is sent: the engine picks as it was started.");
+        let own = match picked {
+            Choice::Own(s) => s,
+            _ => OWN_START,
+        };
+        if ui
+            .radio(matches!(picked, Choice::Own(_)), "My own")
+            .clicked()
+        {
+            picked = Choice::Own(own);
+        }
+        if let Choice::Own(mut s) = picked {
+            ui.indent("own_values", |ui| {
+                egui::Grid::new("own_sampling")
+                    .num_columns(2)
+                    .spacing([12.0, 6.0])
+                    .show(ui, |ui| {
+                        let row =
+                            |ui: &mut egui::Ui, name: &str, hover: &str, value: &mut f32, most: f32| {
+                                ui.label(name).on_hover_text(hover);
+                                ui.add(
+                                    egui::Slider::new(value, 0.0..=most)
+                                        .step_by(0.05)
+                                        .fixed_decimals(2),
+                                );
+                                ui.end_row();
+                            };
+                        let mut top_p = s.top_p.unwrap_or(1.0);
+                        row(
+                            ui,
+                            "Top-p",
+                            "Only the likeliest words that together make up this share are picked from (1 takes all).",
+                            &mut top_p,
+                            1.0,
+                        );
+                        s.top_p = Some(top_p);
+                        ui.label("Top-k").on_hover_text(
+                            "Only this many of the likeliest words are picked from (0 takes all).",
+                        );
+                        let mut k = s.top_k.unwrap_or(0);
+                        ui.add(egui::DragValue::new(&mut k).range(0..=200).speed(1.0));
+                        s.top_k = Some(k);
+                        ui.end_row();
+                        let mut min_p = s.min_p.unwrap_or(0.0);
+                        row(
+                            ui,
+                            "Min-p",
+                            "Words less likely than this share of the likeliest one are left out (0 leaves none out).",
+                            &mut min_p,
+                            1.0,
+                        );
+                        s.min_p = Some(min_p);
+                        let mut presence = s.presence_penalty.unwrap_or(0.0);
+                        row(
+                            ui,
+                            "Presence penalty",
+                            "Words it already used are less likely again: higher keeps it from repeating itself, \
+                             though too high can make it drift.",
+                            &mut presence,
+                            2.0,
+                        );
+                        s.presence_penalty = Some(presence);
+                        let mut repeat = s.repeat_penalty.unwrap_or(1.0);
+                        row(
+                            ui,
+                            "Repeat penalty",
+                            "Words among the last ones are less likely again: above 1 repeats less (1 leaves it be).",
+                            &mut repeat,
+                            2.0,
+                        );
+                        s.repeat_penalty = Some(repeat);
+                    });
+            });
+            picked = Choice::Own(s);
+        }
+        if picked != choice {
+            self.set_sampling_choice(picked);
+        }
+        ui.add_space(16.0);
+        head(
+            ui,
+            "When it goes in circles",
+            "Thinking that repeats itself without end is stopped, and the answer is asked for without thinking. An \
+             answer that repeats itself without end is stopped where it began to.",
+        );
+        let mut stop = self.stored.stop_circles();
+        if ui
+            .checkbox(&mut stop, "Stop a model that goes in circles")
+            .changed()
+        {
+            self.set_stop_circles(stop);
+        }
     }
 }
 

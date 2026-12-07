@@ -93,7 +93,33 @@ pub struct Behave {
     /// A chat that carries a picture is refused, as llama.cpp refuses one for a model started without its projector
     /// (C229).
     pub refuse_pictures: bool,
+    /// A chat is answered going in circles without end (C235), until the client leaves.
+    pub circles: Circles,
 }
+
+/// How the fake goes in circles (C235).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Circles {
+    #[default]
+    No,
+    /// It thinks the same few lines over and over (`reasoning`), unless told not to think (`reasoning_effort` `none`):
+    /// then it answers with `reply`.
+    Thinking,
+    /// Its answer says the same line over and over.
+    Answer,
+}
+
+/// What the fake says over and over when it goes in circles: the thinking of the report that started C235.
+pub const CIRCLE_LINES: [&str; 4] = [
+    "Wait, I will add a bit more.\n",
+    "\"To get to the other side.\"\n\n",
+    "Okay, I will just write it.\n",
+    "\"To get to the other side.\"\n\n",
+];
+
+/// What the fake goes in circles with: the lead, then the circle, as many times as the client stays.
+const CIRCLE_LEAD: &str = "The person asks a classic joke. The answer is short.\n\n";
+const MOST_CIRCLES: usize = 5000;
 
 /// What the fake does with the tools of a chat (QuickAI's own MCP, C204).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -140,6 +166,7 @@ impl Default for Behave {
             lines_sent: Arc::new(AtomicUsize::new(0)),
             tools: ToolsBehave::Ignore,
             refuse_pictures: false,
+            circles: Circles::No,
         }
     }
 }
@@ -964,6 +991,30 @@ fn v1_chat(shared: &Arc<Mutex<State>>, behave: &Behave, body: Option<Value>, res
     }
     resp.status(200).header("Content-Type", "text/event-stream");
     resp.begin_stream();
+    let no_thought = body.get("reasoning_effort").and_then(Value::as_str) == Some("none");
+    let circle = match behave.circles {
+        Circles::Thinking if !no_thought => Some("reasoning"),
+        Circles::Answer => Some("content"),
+        _ => None,
+    };
+    if let Some(key) = circle {
+        let pieces = std::iter::once(CIRCLE_LEAD).chain(CIRCLE_LINES.iter().copied().cycle());
+        for piece in pieces.take(MOST_CIRCLES) {
+            let event = json!({
+                "id": "chatcmpl-235", "object": "chat.completion.chunk", "created": created, "model": name,
+                "system_fingerprint": "fp_ollama",
+                "choices": [{"index": 0, "delta": { key: piece }, "finish_reason": null}]
+            });
+            if resp.chunk(format!("data: {event}\n\n").as_bytes()).is_err() {
+                return;
+            }
+            std::thread::sleep(behave.line_pause.max(Duration::from_millis(1)));
+        }
+        if key == "content" {
+            resp.end_stream();
+            return;
+        }
+    }
     for (i, w) in words(&reply).into_iter().enumerate() {
         let delta = if i == 0 {
             json!({"role": "assistant", "content": w})

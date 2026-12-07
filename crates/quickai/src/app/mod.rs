@@ -27,6 +27,7 @@ mod acquire;
 mod add_model;
 mod api_info;
 mod capabilities;
+mod circles;
 mod catalog_view;
 mod chat;
 mod command_line;

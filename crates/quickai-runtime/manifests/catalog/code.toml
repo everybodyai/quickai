@@ -34,6 +34,10 @@ files = [
 ref = "qwen2.5-coder:0.5b"
 size = 397821516
 
+[model.sampling]
+source = "https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct/blob/main/generation_config.json"
+answering = { temperature = 0.7, top_p = 0.8, top_k = 20, repeat_penalty = 1.05 }
+
 [[model]]
 id = "qwen2.5-coder-1.5b"
 name = "Qwen2.5-Coder 1.5B Instruct"
@@ -59,6 +63,10 @@ files = [
 ref = "qwen2.5-coder:1.5b"
 size = 986062089
 
+[model.sampling]
+source = "https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct/blob/main/generation_config.json"
+answering = { temperature = 0.7, top_p = 0.8, top_k = 20, repeat_penalty = 1.1 }
+
 [[model]]
 id = "qwen2.5-coder-7b"
 name = "Qwen2.5-Coder 7B Instruct"
@@ -83,6 +91,10 @@ files = [
 ref = "qwen2.5-coder:7b"
 size = 4683087561
 
+[model.sampling]
+source = "https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct/blob/main/generation_config.json"
+answering = { temperature = 0.7, top_p = 0.8, top_k = 20, repeat_penalty = 1.1 }
+
 [[model]]
 id = "mimo-v2.6-distill-qwen-9b"
 name = "MiMo-V2.6 Distill Qwen 9B"
@@ -102,6 +114,10 @@ files = [
   { file = "MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf", size = 5841049120, sha256 = "4bca6f18c73f72270c7a20c2ea2bea581de8246e318714277120369d34048c81", best = true },
   { file = "MiMo-V2.6-Distill-Qwen-9B-Q8_0.gguf", size = 9545979424, sha256 = "2fad0aa11bb9e7aa491ff12f768954f9dd0a6e7d4ce4a897ca73ec420f3b90ae" },
 ]
+
+[model.sampling]
+source = "https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B/blob/main/generation_config.json"
+thinking = { temperature = 0.6, top_p = 0.95, top_k = 20 }
 
 [[model]]
 id = "mellum2.1-thinking"
@@ -123,6 +139,10 @@ files = [
   { file = "Mellum2.1-12B-A2.5B-Thinking-Q4_K_M.gguf", size = 8071295264, sha256 = "ecc4d5b8107fc219e23c494b2d107552137637b6c6002ee713e0ba8af7fa2755", best = true },
   { file = "Mellum2.1-12B-A2.5B-Thinking-Q8_0.gguf", size = 12925417760, sha256 = "69e0ac02a16586c2c9e991f1e3b8a1eb403882e7ab9e69ea01eb23dbbbc6841f" },
 ]
+
+[model.sampling]
+source = "https://huggingface.co/JetBrains/Mellum2.1-12B-A2.5B-Thinking-GGUF"
+thinking = { temperature = 0.6, top_p = 0.95, top_k = 20 }
 
 [[model]]
 id = "devstral-small-2"
@@ -147,6 +167,10 @@ files = [
 ref = "devstral-small-2:24b"
 size = 15177374099
 
+[model.sampling]
+source = "https://huggingface.co/mistralai/Devstral-Small-2-24B-Instruct-2512"
+answering = { temperature = 0.15 }
+
 [[model]]
 id = "qwen3.6-35b-a3b"
 name = "Qwen3.6 35B-A3B"
@@ -169,3 +193,9 @@ files = [
 [model.run.ollama]
 ref = "qwen3.6:35b"
 size = 22621314381
+
+[model.sampling]
+source = "https://huggingface.co/Qwen/Qwen3.6-35B-A3B"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 1.5 }
+answering = { temperature = 0.7, top_p = 0.8, top_k = 20, min_p = 0.0, presence_penalty = 1.5 }
+

@@ -1348,7 +1348,7 @@ pub(super) fn segments(
 }
 
 /// What the facts of a model are kept under: its file, or for a model an engine lists by name, its name.
-fn facts_key(model: &crate::models::ModelEntry) -> PathBuf {
+pub(super) fn facts_key(model: &crate::models::ModelEntry) -> PathBuf {
     if model.path.as_os_str().is_empty() {
         PathBuf::from(format!("\u{0}listed/{}", model.filename))
     } else {

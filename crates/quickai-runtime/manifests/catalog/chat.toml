@@ -30,6 +30,10 @@ files = [
   { file = "LFM2.5-350M-Q8_0.gguf", size = 379217632, sha256 = "be036a757295e550098b85e13f6af2735d0fa73b41e1156a40c7d8e8e32a5766" },
 ]
 
+[model.sampling]
+source = "https://huggingface.co/LiquidAI/LFM2.5-350M"
+answering = { temperature = 0.1, top_k = 50, repeat_penalty = 1.05 }
+
 [[model]]
 id = "lfm2.5-1.2b-instruct"
 name = "LFM2.5 1.2B Instruct"
@@ -51,6 +55,10 @@ files = [
   { file = "LFM2.5-1.2B-Instruct-Q8_0.gguf", size = 1246253888, sha256 = "f6b981dcb86917fa463f78a362320bd5e2dc45445df147287eedb85e5a30d26a" },
 ]
 
+[model.sampling]
+source = "https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct"
+answering = { temperature = 0.1, top_k = 50, repeat_penalty = 1.05 }
+
 [[model]]
 id = "minicpm5-1b"
 name = "MiniCPM5 1B"
@@ -70,6 +78,11 @@ files = [
   { file = "MiniCPM5-1B-Q4_K_M.gguf", size = 688065920, sha256 = "81b64d05a23b17b34c475f42b3e72fbde62d4b92cc34541f7a8031d0752deafa", best = true },
   { file = "MiniCPM5-1B-Q8_0.gguf", size = 1153529216, sha256 = "0dc7638539067268774c275a14a6ec9c7e01f7eeb2cff606c8590361fa527e4c" },
 ]
+
+[model.sampling]
+source = "https://huggingface.co/openbmb/MiniCPM5-1B"
+thinking = { temperature = 0.9, top_p = 0.95 }
+answering = { temperature = 0.7, top_p = 0.95 }
 
 [[model]]
 id = "qwen3.5-0.8b"
@@ -99,6 +112,11 @@ mmproj = { file = "mmproj-F16.gguf", size = 204987232, sha256 = "56e4c6cfe73b0c8
 ref = "qwen3.5:0.8b"
 size = 1322069277
 
+[model.sampling]
+source = "https://huggingface.co/Qwen/Qwen3.5-0.8B"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 1.5 }
+answering = { temperature = 1.0, top_p = 1.0, top_k = 20, min_p = 0.0, presence_penalty = 2.0 }
+
 [[model]]
 id = "minicpm5-2b"
 name = "MiniCPM5 2B"
@@ -118,6 +136,10 @@ files = [
   { file = "MiniCPM5-2B-Q4_K_M.gguf", size = 1561318368, sha256 = "ec2d5801640099e97d8d7e8003ad4d81f336e757811f03a26173dddf386602fd", best = true },
   { file = "MiniCPM5-2B-Q8_0.gguf", size = 2679710688, sha256 = "c5415f8989bf88a8288f1b55a3cc371af53c07b0faa220a63bd7a990cfaba078" },
 ]
+
+[model.sampling]
+source = "https://huggingface.co/openbmb/MiniCPM5-2B"
+answering = { temperature = 1.0, top_p = 0.95, min_p = 0.0 }
 
 [[model]]
 id = "qwen3.5-2b"
@@ -147,6 +169,11 @@ mmproj = { file = "mmproj-F16.gguf", size = 668227264, sha256 = "7035e9cb8d7c6a9
 ref = "qwen3.5:2b"
 size = 2683396812
 
+[model.sampling]
+source = "https://huggingface.co/Qwen/Qwen3.5-2B"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 1.5 }
+answering = { temperature = 1.0, top_p = 1.0, top_k = 20, min_p = 0.0, presence_penalty = 2.0 }
+
 [[model]]
 id = "gemma-4-e2b"
 name = "Gemma 4 E2B"
@@ -174,6 +201,10 @@ mmproj = { file = "gemma-4-E2B-it-mmproj.gguf", size = 986833664, sha256 = "0210
 ref = "gemma4:e2b"
 size = 4587156505
 
+[model.sampling]
+source = "https://huggingface.co/google/gemma-4-E2B-it"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 64 }
+
 [[model]]
 id = "granite-4.2-3b"
 name = "Granite 4.2 3B"
@@ -198,6 +229,10 @@ files = [
 ref = "granite4.2:3b"
 size = 2244023965
 
+[model.sampling]
+source = "https://huggingface.co/ibm-granite/granite-4.2-3b"
+thinking = { temperature = 1.0, top_p = 0.95 }
+
 [[model]]
 id = "smollm3-3b"
 name = "SmolLM3 3B"
@@ -217,6 +252,10 @@ files = [
   { file = "SmolLM3-Q4_K_M.gguf", size = 1915305312, sha256 = "8334b850b7bd46238c16b0c550df2138f0889bf433809008cc17a8b05761863e", best = true },
   { file = "SmolLM3-Q8_0.gguf", size = 3275574624, sha256 = "8aa8cc74656137174a1988d993b00828e65a86fd68773412b632a75aa1373248" },
 ]
+
+[model.sampling]
+source = "https://huggingface.co/HuggingFaceTB/SmolLM3-3B"
+thinking = { temperature = 0.6, top_p = 0.95 }
 
 [[model]]
 id = "ministral-3-3b"
@@ -244,6 +283,10 @@ mmproj = { file = "Ministral-3-3B-Instruct-2512-BF16-mmproj.gguf", size = 841501
 [model.run.ollama]
 ref = "ministral-3:3b"
 size = 2953840808
+
+[model.sampling]
+source = "https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512"
+answering = { temperature = 0.1 }
 
 [[model]]
 id = "qwen3.5-4b"
@@ -274,6 +317,11 @@ mmproj = { file = "mmproj-F16.gguf", size = 672423616, sha256 = "cd88edcf8d03189
 ref = "qwen3.5:4b"
 size = 3324173934
 
+[model.sampling]
+source = "https://huggingface.co/Qwen/Qwen3.5-4B"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 1.5 }
+answering = { temperature = 0.7, top_p = 0.8, top_k = 20, min_p = 0.0, presence_penalty = 1.5 }
+
 [[model]]
 id = "gemma-4-e4b"
 name = "Gemma 4 E4B"
@@ -302,6 +350,10 @@ mmproj = { file = "gemma-4-E4B-it-mmproj.gguf", size = 991552256, sha256 = "7498
 ref = "gemma4:e4b"
 size = 6583656505
 
+[model.sampling]
+source = "https://huggingface.co/google/gemma-4-E4B-it"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 64 }
+
 [[model]]
 id = "olmo-3-7b-instruct"
 name = "Olmo 3 7B Instruct"
@@ -324,6 +376,10 @@ files = [
 [model.run.ollama]
 ref = "olmo-3:7b"
 size = 4472011564
+
+[model.sampling]
+source = "https://huggingface.co/allenai/Olmo-3-7B-Instruct"
+answering = { temperature = 0.6, top_p = 0.95 }
 
 [[model]]
 id = "granite-4.2-8b"
@@ -348,6 +404,10 @@ files = [
 [model.run.ollama]
 ref = "granite4.2:8b"
 size = 5347929757
+
+[model.sampling]
+source = "https://huggingface.co/ibm-granite/granite-4.2-8b"
+thinking = { temperature = 1.0, top_p = 0.95 }
 
 [[model]]
 id = "ministral-3-8b"
@@ -376,6 +436,10 @@ mmproj = { file = "Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf", size = 858283
 ref = "ministral-3:8b"
 size = 6022236616
 
+[model.sampling]
+source = "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512"
+answering = { temperature = 0.1 }
+
 [[model]]
 id = "lfm2.5-8b-a1b"
 name = "LFM2.5 8B-A1B"
@@ -400,6 +464,10 @@ files = [
 ref = "lfm2.5:8b"
 size = 5156075525
 
+[model.sampling]
+source = "https://huggingface.co/LiquidAI/LFM2.5-8B-A1B"
+answering = { temperature = 0.2, top_k = 80, repeat_penalty = 1.05 }
+
 [[model]]
 id = "nemotron-3.5-bolt-e4b"
 name = "Nemotron 3.5 Bolt E4B"
@@ -422,6 +490,10 @@ files = [
 [model.run.ollama]
 ref = "nemotron-3.5-bolt:e4b"
 size = 7908813050
+
+[model.sampling]
+source = "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 64 }
 
 [[model]]
 id = "qwen3.5-9b"
@@ -452,6 +524,11 @@ mmproj = { file = "mmproj-F16.gguf", size = 918166080, sha256 = "f70dc3509053962
 ref = "qwen3.5:9b"
 size = 6550825550
 
+[model.sampling]
+source = "https://huggingface.co/Qwen/Qwen3.5-9B"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 1.5 }
+answering = { temperature = 0.7, top_p = 0.8, top_k = 20, min_p = 0.0, presence_penalty = 1.5 }
+
 [[model]]
 id = "gemma-4-12b"
 name = "Gemma 4 12B"
@@ -479,6 +556,10 @@ mmproj = { file = "mmproj-gemma-4-12b-it-qat-q4_0.gguf", size = 175115616, sha25
 ref = "gemma4:12b"
 size = 8021618941
 
+[model.sampling]
+source = "https://huggingface.co/google/gemma-4-12B-it"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 64 }
+
 [[model]]
 id = "ministral-3-14b"
 name = "Ministral 3 14B Instruct"
@@ -504,6 +585,10 @@ mmproj = { file = "Ministral-3-14B-Instruct-2512-BF16-mmproj.gguf", size = 87925
 [model.run.ollama]
 ref = "ministral-3:14b"
 size = 9082537546
+
+[model.sampling]
+source = "https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512"
+answering = { temperature = 0.1 }
 
 [[model]]
 id = "gemma-4-26b-a4b"
@@ -532,6 +617,10 @@ mmproj = { file = "gemma-4-26B-it-mmproj.gguf", size = 1194828160, sha256 = "a35
 ref = "gemma4:26b"
 size = 18731025629
 
+[model.sampling]
+source = "https://huggingface.co/google/gemma-4-26B-A4B-it"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 64 }
+
 [[model]]
 id = "bonsai-2-4b"
 name = "Bonsai 2 4B (ternary)"
@@ -556,3 +645,9 @@ files = [
 
 [model.run.llamacpp.companions]
 mmproj = { file = "Ternary-Bonsai-2-4B-mmproj-Q8_0.gguf", size = 366894624, sha256 = "db939d5f9b7014137810205e91d05e5f54afd72b0b3af9d33bd7d82f7906a55d" }
+
+[model.sampling]
+source = "https://huggingface.co/prism-ml/Ternary-Bonsai-2-4B-gguf"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 1.0, repeat_penalty = 1.0 }
+answering = { temperature = 0.7, top_p = 0.8, top_k = 20, min_p = 0.0, presence_penalty = 1.5, repeat_penalty = 1.0 }
+

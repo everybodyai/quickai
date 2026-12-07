@@ -109,7 +109,11 @@ thing the chat can do: **Auto-compact**, off until you turn it on, makes room wh
 context, so that the chat can go on: what older tool calls gave is no longer sent (the chat still shows it), and if that
 is not enough the earlier messages are summarized, also between the steps of a long run of tool calls. The menu beside
 its switch sets the share of the context from which it does so (50% to 90%, 75% unless you choose otherwise). Models
-that think have **Thinking** and **Show thinking**. While the model runs, **How it runs** is at the bottom of the panel and shows how much of the context the
+that think have **Thinking** and **Show thinking**. A model whose thinking goes in circles (the same few lines over and
+over) is stopped, and the answer is asked for without thinking; an answer that repeats itself without end is stopped
+where it began to. With llama.cpp, each request carries the values the model's makers recommend for picking its words
+(for Qwen3.5, a presence penalty of 1.5 against endless repetition), for thinking and for answering without it; the
+chat's **Options…** can use the engine's own or your own instead, and turn the stopping off. While the model runs, **How it runs** is at the bottom of the panel and shows how much of the context the
 chat uses, for example **12K of 64K**. The button at the top of the panel hides it, and the button at the right end of
 the toolbar shows it again.
 

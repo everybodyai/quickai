@@ -312,6 +312,11 @@ mmproj = { file = "mmproj-Alpha-4B-F16.gguf", size = 800000000, sha256 = "cccccc
 [model.run.ollama]
 ref = "alpha:4b"
 size = 3300000000
+
+[model.sampling]
+source = "https://huggingface.co/acme/Alpha-4B"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 1.5, repeat_penalty = 1.0 }
+answering = { temperature = 0.7, top_p = 0.8 }
 "#;
 
 #[test]

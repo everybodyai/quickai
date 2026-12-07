@@ -61,6 +61,58 @@ pub struct ModelDoc {
     /// does not offer the model.
     #[serde(default)]
     pub run: BTreeMap<String, RunDoc>,
+    /// How its makers say its words are best picked (C235): sent with each chat request, so that it does not go in
+    /// circles. A GGUF file cannot say all of it (it has no key for the presence penalty).
+    pub sampling: Option<ModelSamplingDoc>,
+}
+
+/// The sampling a model's makers recommend: while it thinks, and when it answers without thinking. One that gives
+/// only one is used for both.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelSamplingDoc {
+    pub thinking: Option<SamplingDoc>,
+    pub answering: Option<SamplingDoc>,
+    /// Where the makers say it (their model card), for whoever checks it again.
+    pub source: Option<String>,
+}
+
+/// How the next word is picked; a value left out is the engine's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SamplingDoc {
+    pub temperature: Option<f32>,
+    pub top_p: Option<f32>,
+    pub top_k: Option<u32>,
+    pub min_p: Option<f32>,
+    pub presence_penalty: Option<f32>,
+    pub repeat_penalty: Option<f32>,
+}
+
+impl SamplingDoc {
+    /// The first value that is not one an engine takes, as its key and why: `None` when all are.
+    pub fn wrong(&self) -> Option<(&'static str, &'static str)> {
+        let within = |v: Option<f32>, lo: f32, hi: f32| v.is_none_or(|v| v.is_finite() && (lo..=hi).contains(&v));
+        if !within(self.temperature, 0.0, 2.0) {
+            return Some(("temperature", "a temperature is between 0 and 2"));
+        }
+        if !within(self.top_p, 0.0, 1.0) {
+            return Some(("top_p", "top_p is between 0 and 1"));
+        }
+        if self.top_k.is_some_and(|k| k > 1000) {
+            return Some(("top_k", "top_k is at most 1000"));
+        }
+        if !within(self.min_p, 0.0, 1.0) {
+            return Some(("min_p", "min_p is between 0 and 1"));
+        }
+        if !within(self.presence_penalty, -2.0, 2.0) {
+            return Some(("presence_penalty", "a presence penalty is between -2 and 2"));
+        }
+        if !within(self.repeat_penalty, 0.0, 2.0) {
+            return Some(("repeat_penalty", "a repeat penalty is between 0 and 2"));
+        }
+        None
+    }
 }
 
 /// What one engine does with a model: the files it takes (an engine whose models are files) or the

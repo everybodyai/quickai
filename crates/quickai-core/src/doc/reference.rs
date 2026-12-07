@@ -1157,6 +1157,30 @@ pub const CATALOG_GROUPS: &[Group] = &[
             a("bundled", "bool", "Whether the packages ship it, so that it counts as there when its file is in the folder of the models that come with the application. Default false."),
             a("hidden", "bool", "A person's document sets it to take a shipped model out of the list: it is not checked and takes no name. Default false."),
             a("run", "table of tables, below", "How each engine gets and runs it, `[model.run.<engine id>]`. An engine with no table does not offer the model; a model that no engine offers is a warning. An engine id that does not exist is an error."),
+            a("sampling", "table, below", "How its makers say its words are best picked, `[model.sampling]`: sent with each chat request (llama.cpp), so that it does not go in circles. A GGUF file cannot say all of it: it has no key for the presence penalty."),
+        ],
+    },
+    Group {
+        heading: "`[model.sampling]`",
+        intro: "The sampling the model's makers recommend, from their model card. The chat sends it with each request to llama-server, by whether the model is to think, unless the person chose otherwise in the chat's options or started the server with values of their own. A value out of range leaves the whole table out, with a warning.",
+        source: Some("ModelSamplingDoc"),
+        attributes: &[
+            a("thinking", "table, below", "While the model thinks before its answer. When only `answering` is given, it is used here too."),
+            a("answering", "table, below", "When it answers without thinking (the Thinking switch off, or after its thinking went in circles). When only `thinking` is given, it is used here too."),
+            a("source", "text", "Where the makers say it (their model card), for whoever checks it again."),
+        ],
+    },
+    Group {
+        heading: "`thinking` and `answering`",
+        intro: "How the next word is picked. A value left out is the engine's own.",
+        source: Some("SamplingDoc"),
+        attributes: &[
+            a("temperature", "number", "Between 0 and 2."),
+            a("top_p", "number", "Between 0 and 1."),
+            a("top_k", "whole number", "At most 1000; 0 takes every word."),
+            a("min_p", "number", "Between 0 and 1."),
+            a("presence_penalty", "number", "Between -2 and 2: what most keeps a model from repeating itself without end."),
+            a("repeat_penalty", "number", "Between 0 and 2; 1 leaves it be."),
         ],
     },
     Group {

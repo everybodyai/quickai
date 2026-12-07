@@ -37,6 +37,9 @@ pub struct ModelFacts {
     /// Its chat template can be told to answer without thinking first (`enable_thinking`, as Qwen3 and Qwen3.5 have):
     /// the chat's Thinking switch is for it.
     pub thinking_switch: bool,
+    /// It says how its words are to be picked (`general.sampling.*`, which llama-server applies by itself): QuickAI
+    /// sends no values of its makers in their place (C235).
+    pub own_sampling: bool,
 }
 
 impl ModelFacts {
@@ -71,14 +74,19 @@ pub fn parse<R: Read + Seek>(mut r: BufReader<R>) -> io::Result<ModelFacts> {
         return Err(bad("the header says it has too many keys"));
     }
     let mut kept: HashMap<String, Kept> = HashMap::new();
+    let mut own_sampling = false;
     for _ in 0..keys {
         let key = text_of(&mut r)?;
         let kind = u32_of(&mut r)?;
+        own_sampling |= key.starts_with("general.sampling.");
         if let Some(value) = value_of(&mut r, kind, wanted(&key))? {
             kept.insert(key, value);
         }
     }
-    Ok(facts(&kept))
+    Ok(ModelFacts {
+        own_sampling,
+        ..facts(&kept)
+    })
 }
 
 /// Whether a key is one of those the facts come from, and so worth keeping.
@@ -168,6 +176,7 @@ fn facts(kept: &HashMap<String, Kept>) -> ModelFacts {
         kv_bytes_per_token,
         thinks,
         thinking_switch,
+        own_sampling: false,
     }
 }
 
@@ -386,6 +395,24 @@ mod tests {
             ("lfm2.attention.value_length", u32_value(64)),
         ]));
         assert_eq!(facts.kv_bytes_per_token, Some(2 * 8 * 128 * 2));
+    }
+
+    /// A file that says how its words are picked (`general.sampling.*`) is known to: llama-server applies those values
+    /// itself (C235). One that says none is not.
+    #[test]
+    fn a_file_that_says_its_own_sampling_is_known_to() {
+        let mut temp = 6u32.to_le_bytes().to_vec();
+        temp.extend(0.6f32.to_le_bytes());
+        let own = read_bytes(header(&[
+            ("general.architecture", text_value("qwen3")),
+            ("general.sampling.temp", temp),
+            ("general.sampling.top_k", u32_value(20)),
+            ("qwen3.block_count", u32_value(28)),
+        ]));
+        assert!(own.own_sampling);
+        assert_eq!(own.layers, Some(28), "the other facts are read as before");
+        let none = read_bytes(header(&[("general.architecture", text_value("qwen3"))]));
+        assert!(!none.own_sampling);
     }
 
     #[test]

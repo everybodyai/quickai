@@ -18,6 +18,32 @@ const PROJECTOR: &str = "projector";
 const EXTRA_ARGS: &str = "extra_args";
 const EXTRA_ENV: &str = "extra_env";
 
+/// llama-server's options, and their variables, that say how words are picked (C235).
+const SAMPLING_OPTIONS: &[&str] = &[
+    "--temp",
+    "--temperature",
+    "--top-p",
+    "--top-k",
+    "--min-p",
+    "--presence-penalty",
+    "--frequency-penalty",
+    "--repeat-penalty",
+    "--samplers",
+    "--sampling-seq",
+    "--sampler-seq",
+    "--mirostat",
+    "--dry-multiplier",
+];
+const SAMPLING_ENV: &[&str] = &[
+    "LLAMA_ARG_TEMPERATURE",
+    "LLAMA_ARG_TOP_P",
+    "LLAMA_ARG_TOP_K",
+    "LLAMA_ARG_MIN_P",
+    "LLAMA_ARG_PRESENCE_PENALTY",
+    "LLAMA_ARG_FREQUENCY_PENALTY",
+    "LLAMA_ARG_REPEAT_PENALTY",
+];
+
 /// What a row of Extras is indented by: under the word, past the icon of its head.
 const INDENT: f32 = 23.0;
 
@@ -277,6 +303,32 @@ impl App {
             Vec::new()
         };
         self.mode_of_selected().is_some_and(|m| off(&m.arg)) || off(&own)
+    }
+
+    /// Whether the person started the selected model's server with values of their own for how words are picked (C235),
+    /// in its arguments or lines of environment. Values sent with a request would win over them, so the chat sends its
+    /// makers' values only when the person's are none. (A mode's values, as Bonsai's, are QuickAI's: the makers' values
+    /// sent with a request say the same, and follow the Thinking switch.)
+    pub(super) fn server_sets_sampling(&self) -> bool {
+        let named = |word: &str| {
+            let name = word.split('=').next().unwrap_or(word);
+            SAMPLING_OPTIONS.contains(&name)
+        };
+        let own_args = self.engine_has_field(EXTRA_ARGS)
+            && self
+                .values
+                .text(EXTRA_ARGS)
+                .unwrap_or_default()
+                .split_whitespace()
+                .any(named);
+        let own_env = self.engine_has_field(EXTRA_ENV)
+            && environment_pieces(self.values.text(EXTRA_ENV).unwrap_or_default())
+                .iter()
+                .any(|p| {
+                    let name = p.text.split('=').next().unwrap_or_default().trim();
+                    SAMPLING_ENV.contains(&name)
+                });
+        own_args || own_env
     }
 
     /// The person's arguments and lines of environment, as chips (none for an engine without the field).

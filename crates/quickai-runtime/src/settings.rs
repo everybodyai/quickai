@@ -104,6 +104,11 @@ pub const AUTO_COMPACT_LEAST: u32 = 50;
 pub const AUTO_COMPACT_MOST: u32 = 90;
 pub const THINKING_KEY: &str = "app.thinking";
 pub const SHOW_THINKING_KEY: &str = "app.show_thinking";
+/// How the chat's model picks its words (C235): absent for its makers' values, `"engine"` for the engine's own, an
+/// object of the person's own values (`top_p`, `top_k`, `min_p`, `presence_penalty`).
+pub const SAMPLING_KEY: &str = "app.sampling";
+/// Whether a model that goes in circles is stopped (C235): absent for yes.
+pub const STOP_CIRCLES_KEY: &str = "app.stop_circles";
 /// Talking to QuickAI (C216): the microphone, the language, the speech model, reading aloud and its voice, as an
 /// object of what differs from the defaults (the window's `voice::settings::VoiceSettings`).
 pub const VOICE_KEY: &str = "app.voice";
@@ -607,6 +612,28 @@ impl Settings {
     /// Keeps it; `None` takes the key away.
     pub fn set_thinking(&mut self, thinking: Option<bool>) {
         self.set_app_value(THINKING_KEY, thinking.map(serde_json::Value::Bool));
+    }
+
+    /// How the chat's model picks its words, as it is kept (`SAMPLING_KEY`); `None` for its makers' values.
+    pub fn sampling(&self) -> Option<&serde_json::Value> {
+        self.app_value(SAMPLING_KEY)
+    }
+
+    /// Keeps it; `None` (the makers' values, the default) takes the key away.
+    pub fn set_sampling(&mut self, sampling: Option<serde_json::Value>) {
+        self.set_app_value(SAMPLING_KEY, sampling);
+    }
+
+    /// Whether a model that goes in circles is stopped (on unless the person turned it off).
+    pub fn stop_circles(&self) -> bool {
+        self.app_value(STOP_CIRCLES_KEY)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true)
+    }
+
+    /// Keeps it; on, the default, takes the key away.
+    pub fn set_stop_circles(&mut self, on: bool) {
+        self.set_app_value(STOP_CIRCLES_KEY, (!on).then_some(serde_json::Value::Bool(false)));
     }
 
     /// Whether what a model thought is shown, folded above its answer.

@@ -279,7 +279,7 @@ impl App {
     }
 
     /// The id on the recommended list of the model kept as `file` (or pulled as that name), if it is one of the list.
-    fn catalog_id_of(&self, file: &str) -> Option<String> {
+    pub(super) fn catalog_id_of(&self, file: &str) -> Option<String> {
         use quickai_core::registry::catalog::Run;
         self.registry
             .catalog()

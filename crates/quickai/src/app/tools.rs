@@ -1839,6 +1839,107 @@ for line in sys.stdin:
         texts.join("\n")
     }
 
+    /// The fake Ollama with a model that goes in circles as `circles` says, the window attached to it and running.
+    #[cfg(unix)]
+    fn circling_world(
+        name: &str,
+        circles: crate::testkit::fake_ollama::Circles,
+    ) -> (FakeOllama, App, egui::Context, crate::testkit::Scratch) {
+        let dir = scratch(name);
+        let fake = FakeOllama::start();
+        fake.add_model("qwen3:4b", 2 * GB);
+        fake.behave(|b| b.circles = circles);
+        let mut app = app_with(&dir, "ollama", Some(fake.port()), &[]);
+        let ctx = egui::Context::default();
+        start_with(&mut app, "qwen3:4b");
+        until(&mut app, &ctx, "Ollama to run", |a| {
+            a.session.state() == ServerState::Running
+        });
+        (fake, app, ctx, dir)
+    }
+
+    /// Frames, as the window runs them for the chat (the asking again is `poll_capabilities`'s), until the reply came.
+    #[cfg(unix)]
+    fn until_answered(app: &mut App, ctx: &egui::Context) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while app.chat.replying() || app.chat.again.is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for the answer; chat: {:#?}",
+                app.chat.turns
+            );
+            frame(app, ctx);
+            app.poll_capabilities(ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// I88 (C235): thinking that goes in circles ("Wait, I will add a bit more. Okay, I will just write it." over and
+    /// over) is stopped, cut where the circle began, and the answer is asked for again without thinking, with a presence
+    /// penalty, once: what it thought stays shown, and it is said. The next message thinks again. With the guard off in
+    /// the chat's options, nothing is stopped.
+    #[cfg(unix)]
+    #[test]
+    fn p3_i88_thinking_in_circles_is_stopped_and_the_answer_asked_for_without_it() {
+        use crate::testkit::fake_ollama::Circles;
+        let (fake, mut app, ctx, _dir) = circling_world("u35a", Circles::Thinking);
+        app.chat.input = "Why did the chicken cross the road?".into();
+        app.send_chat(&ctx);
+        until_answered(&mut app, &ctx);
+        assert_eq!(app.chat.error, None);
+        let last = app.chat.turns.last().unwrap();
+        assert_eq!(last.text, "Hello! I'm Bonsai, your AI assistant.");
+        assert!(last.thought.starts_with("The person asks a classic joke."));
+        assert_eq!(last.thought.matches("Wait, I will add a bit more.").count(), 1);
+        assert_eq!(app.chat.notice.as_deref(), Some(super::super::chat::THINKING_CIRCLED));
+        let asked = fake.requests_to("/v1/chat/completions");
+        assert_eq!(asked.len(), 2, "asked once more");
+        let first = asked[0].body.as_ref().unwrap();
+        let again = asked[1].body.as_ref().unwrap();
+        assert!(first.get("reasoning_effort").is_none() && first.get("presence_penalty").is_none());
+        assert_eq!(again["reasoning_effort"], "none");
+        assert_eq!(again["presence_penalty"], serde_json::json!(1.5));
+        // the asking again sends no empty answer of the model's: the conversation is the person's message
+        assert_eq!(again["messages"].as_array().unwrap().len(), first["messages"].as_array().unwrap().len());
+
+        // the next message thinks again (and is asked again once more)
+        app.chat.input = "And the duck?".into();
+        app.send_chat(&ctx);
+        until_answered(&mut app, &ctx);
+        let asked = fake.requests_to("/v1/chat/completions");
+        assert_eq!(asked.len(), 4);
+        assert!(asked[2].body.as_ref().unwrap().get("reasoning_effort").is_none());
+
+        // the guard off: the thinking goes on until the person stops it
+        app.set_stop_circles(false);
+        app.chat.input = "And the goose?".into();
+        app.send_chat(&ctx);
+        until(&mut app, &ctx, "a long thought", |a| {
+            a.chat.turns.last().is_some_and(|t| t.thought.matches("Wait, I will add").count() > 30)
+        });
+        assert!(app.chat.replying());
+        app.chat.stop();
+        assert_eq!(fake.requests_to("/v1/chat/completions").len(), 5);
+    }
+
+    /// I88 (C235): an answer that goes in circles is stopped and cut where it began to, and that is said; it is not
+    /// asked for again, and Continue is not offered.
+    #[cfg(unix)]
+    #[test]
+    fn p3_i88_an_answer_in_circles_is_stopped_where_it_began_to() {
+        use crate::testkit::fake_ollama::Circles;
+        let (fake, mut app, ctx, _dir) = circling_world("u35b", Circles::Answer);
+        app.chat.input = "Why did the chicken cross the road?".into();
+        app.send_chat(&ctx);
+        until_answered(&mut app, &ctx);
+        let last = app.chat.turns.last().unwrap();
+        assert!(last.text.starts_with("The person asks a classic joke."));
+        assert_eq!(last.text.matches("Wait, I will add a bit more.").count(), 1);
+        assert!(!last.stopped && !app.chat.cut_off, "nothing to continue");
+        assert_eq!(app.chat.notice.as_deref(), Some(super::super::chat::ANSWER_CIRCLED));
+        assert_eq!(fake.requests_to("/v1/chat/completions").len(), 1);
+    }
+
     /// I46 (C204): with Ollama, the chat offers the tools of the MCP servers QuickAI runs, named by their server; a call
     /// is a card that waits for the person; allowed, the tool runs on its server and the model is told what it gave back,
     /// and answers with it. Always runs it without asking; Off takes it out of what is offered; Deny tells the model.

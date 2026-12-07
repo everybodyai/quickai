@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::config::MergedDoc;
 use crate::diag::{Diagnostic, Severity};
-use crate::doc::catalog::{CatalogDoc, FileDoc, ModelDoc, RunDoc};
+use crate::doc::catalog::{CatalogDoc, FileDoc, ModelDoc, RunDoc, SamplingDoc};
 use crate::docpath::DocPath;
 use crate::expr::types::suggest;
 use crate::lookup::huggingface::valid_repo_id;
@@ -72,7 +72,7 @@ pub enum Run {
 }
 
 /// A model of the list, checked.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CatalogModel {
     pub id: String,
     pub name: String,
@@ -97,6 +97,9 @@ pub struct CatalogModel {
     pub document: String,
     /// By the id of the engine.
     pub runs: BTreeMap<String, Run>,
+    /// How its makers say its words are best picked (C235): while it thinks, and when it answers without thinking.
+    /// Either is the other when only one is said; `None` for both when the list says none.
+    pub sampling: (Option<SamplingDoc>, Option<SamplingDoc>),
 }
 
 /// What one catalog document says, once checked.
@@ -559,6 +562,27 @@ fn compile_model(
             ),
         ));
     }
+    // how its makers say its words are picked: a value no engine takes is said, and the model goes without them
+    let mut sampling = (None, None);
+    if let Some(said) = &model.sampling {
+        let mut wrong = None;
+        for (key, part) in [("thinking", &said.thinking), ("answering", &said.answering)] {
+            if let Some((value, why)) = part.as_ref().and_then(SamplingDoc::wrong) {
+                wrong.get_or_insert((key, value, why));
+            }
+        }
+        match wrong {
+            Some((key, value, why)) => problems.push(merged.diagnostic(
+                Severity::Warning,
+                &at.clone().key("sampling").key(key).key(value),
+                format!("the sampling of `{}` is left out: {why}", model.id),
+            )),
+            None => {
+                let (thinking, answering) = (said.thinking, said.answering);
+                sampling = (thinking.or(answering), answering.or(thinking));
+            }
+        }
+    }
     Some(CatalogModel {
         id: model.id.clone(),
         name: model
@@ -580,6 +604,7 @@ fn compile_model(
         bundled: model.bundled,
         document: document.to_string(),
         runs,
+        sampling,
     })
 }
 

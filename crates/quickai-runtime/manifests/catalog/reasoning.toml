@@ -34,6 +34,10 @@ files = [
 ref = "lfm2.5-thinking:latest"
 size = 731163903
 
+[model.sampling]
+source = "https://huggingface.co/LiquidAI/LFM2.5-1.2B-Thinking"
+thinking = { temperature = 0.05, top_k = 50, repeat_penalty = 1.05 }
+
 [[model]]
 id = "lfm2.5-2.6b"
 name = "LFM2.5 2.6B"
@@ -54,6 +58,10 @@ files = [
   { file = "LFM2.5-2.6B-Q4_K_M.gguf", size = 1674455040, sha256 = "02a8b7e17487d326e46d68ce0ba24211e1b80a14c4cd0597fa73c1cd697f52ed", best = true },
   { file = "LFM2.5-2.6B-Q8_0.gguf", size = 2874779648, sha256 = "1e22128dfa128bdfb684da167e74e072d0a056baa7d06d9f280291e2839b0fc9" },
 ]
+
+[model.sampling]
+source = "https://huggingface.co/LiquidAI/LFM2.5-2.6B"
+thinking = { temperature = 0.1, top_k = 50, repeat_penalty = 1.1 }
 
 [[model]]
 id = "ministral-3-3b-reasoning"
@@ -79,6 +87,10 @@ files = [
 [model.run.llamacpp.companions]
 mmproj = { file = "Ministral-3-3B-Reasoning-2512-BF16-mmproj.gguf", size = 841501856, sha256 = "1774d50d533a993b6b4f7d1eb7e1a4cf0f870f9050717d606df1705d5b41f334" }
 
+[model.sampling]
+source = "https://huggingface.co/mistralai/Ministral-3-3B-Reasoning-2512"
+thinking = { temperature = 0.7, top_p = 0.95 }
+
 [[model]]
 id = "nanbeige4.2-3b"
 name = "Nanbeige4.2 3B"
@@ -100,6 +112,10 @@ files = [
   { file = "Nanbeige_Nanbeige4.2-3B-Q8_0.gguf", size = 4434787488, sha256 = "837ba713ef3a3b5c9aee82e5dcba07600ea7db36ae392419f982b3bfaec04ef2" },
 ]
 
+[model.sampling]
+source = "https://huggingface.co/Nanbeige/Nanbeige4.2-3B"
+thinking = { temperature = 0.6, top_p = 0.95, top_k = 20 }
+
 [[model]]
 id = "k2-horizon-3.7b"
 name = "K2 Horizon 3.7B"
@@ -120,6 +136,10 @@ files = [
   { file = "K2-Horizon-4B-Q8_0.gguf", size = 5386404224, sha256 = "8203991019c36dd618145aa76246097252e45283a4f75c0991a0ce902a0ad7d3" },
 ]
 
+[model.sampling]
+source = "https://huggingface.co/IFM/K2-Horizon-3.7B"
+thinking = { temperature = 1.0, top_p = 0.95 }
+
 [[model]]
 id = "ling-3.0-tiny"
 name = "Ling 3.0 Tiny"
@@ -139,6 +159,10 @@ files = [
   { file = "Ling-3.0-tiny-Q4_K_M.gguf", size = 4823894944, sha256 = "246d67d45f5b0c7447ca0ce0bdb8b46b8a47b593c5068635dc16422c051d7be9", best = true },
   { file = "Ling-3.0-tiny-Q8_0.gguf", size = 8408187808, sha256 = "9299a9e5cbc540597619e252a41fd671faa4e84e619e3cea816542c84e19f0d6" },
 ]
+
+[model.sampling]
+source = "https://huggingface.co/inclusionAI/Ling-3.0-tiny"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 20 }
 
 [[model]]
 id = "ministral-3-8b-reasoning"
@@ -164,6 +188,10 @@ files = [
 [model.run.llamacpp.companions]
 mmproj = { file = "Ministral-3-8B-Reasoning-2512-BF16-mmproj.gguf", size = 858283168, sha256 = "0191ab23bd3904c9d689823c0c5238a86ff4d701ba47404515f0cfba30f419ba" }
 
+[model.sampling]
+source = "https://huggingface.co/mistralai/Ministral-3-8B-Reasoning-2512"
+thinking = { temperature = 0.7, top_p = 0.95 }
+
 [[model]]
 id = "k2-horizon-7b"
 name = "K2 Horizon 7B"
@@ -183,6 +211,10 @@ files = [
   { file = "K2-Horizon-7B-Q4_K_M.gguf", size = 5592217984, sha256 = "eb89c15a0ae9712be2ee462bf43802de14200f20f93b73da6eb68c2ebdd28e4e", best = true },
   { file = "K2-Horizon-7B-Q8_0.gguf", size = 9573964160, sha256 = "5a98a289aba5c8c99ef05c9261287f19e8f586fd679bab45b632eb86b47809bf" },
 ]
+
+[model.sampling]
+source = "https://huggingface.co/IFM/K2-Horizon-7B"
+thinking = { temperature = 1.0, top_p = 0.95 }
 
 [[model]]
 id = "ornith-1.5-9b"
@@ -208,6 +240,10 @@ files = [
 ref = "ornith-1.5:9b"
 size = 6550813657
 
+[model.sampling]
+source = "https://huggingface.co/ornith-ai/Ornith-1.5-9B"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 1.5 }
+
 [[model]]
 id = "gpt-oss-20b"
 name = "gpt-oss 20B"
@@ -231,6 +267,10 @@ files = [
 ref = "gpt-oss:20b"
 size = 13793441566
 
+[model.sampling]
+source = "https://github.com/openai/gpt-oss"
+thinking = { temperature = 1.0, top_p = 1.0 }
+
 [[model]]
 id = "lfm2.5-24b-a2b"
 name = "LFM2.5 24B-A2B"
@@ -253,6 +293,10 @@ files = [
 [model.run.ollama]
 ref = "lfm2.5:24b"
 size = 14526269233
+
+[model.sampling]
+source = "https://huggingface.co/LiquidAI/LFM2.5-24B-A2B"
+thinking = { temperature = 0.1, top_k = 50, repeat_penalty = 1.05 }
 
 [[model]]
 id = "qwen3.8-27b"
@@ -280,3 +324,9 @@ mmproj = { file = "mmproj-Qwen3.8-27B-Q8_0.gguf", size = 629247008, sha256 = "2e
 [model.run.ollama]
 ref = "qwen3.8:27b"
 size = 17741872154
+
+[model.sampling]
+source = "https://huggingface.co/Qwen/Qwen3.8-27B"
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 0.0 }
+answering = { temperature = 0.7, top_p = 0.8, top_k = 20, min_p = 0.0, presence_penalty = 1.5 }
+

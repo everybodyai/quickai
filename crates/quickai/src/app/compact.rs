@@ -527,8 +527,23 @@ impl App {
             thinking: self.stored.thinking().filter(|_| switch),
             dialect: self.chat_dialect(),
             tool_media: self.tool_media_policy(),
+            // its thinking went in circles since the person's message: the answers until the next are without (C235)
+            no_thought: self.chat.circled,
             ..self.chat.options()
         };
+        let thinks = !options.no_thought
+            && options
+                .thinking
+                .unwrap_or_else(|| self.chat_thinking().0 && self.thinking_on());
+        options.sampling = self.reply_sampling(thinks);
+        if options.no_thought {
+            options.sampling = Some(
+                options
+                    .sampling
+                    .unwrap_or_default()
+                    .at_least_penalty(super::circles::AGAIN_PENALTY),
+            );
+        }
         // a conversation the wake word started is spoken: answers that suit being read, and the end mark (C231)
         if let Some(note) = self.spoken_note() {
             options.instructions = Some(match options.instructions.take() {
@@ -773,6 +788,21 @@ impl App {
     /// too long, which is made room for and asked again once.
     pub(super) fn poll_capabilities(&mut self, ctx: &egui::Context) {
         self.probe_run(ctx);
+        // a reply whose thinking went in circles, asked for again without it (C235): what it thought stays shown
+        if let Some((thought, secs)) = self.chat.again.take() {
+            self.ask_for_reply(ctx);
+            if let Some(last) = self.chat.turns.last_mut().filter(|t| !t.from_person) {
+                last.thought = thought;
+                last.thought_secs = secs;
+            }
+            self.chat.notice = Some(
+                match self.chat_dialect() {
+                    Dialect::Other => super::chat::THINKING_CIRCLED_ASKED_AGAIN,
+                    _ => super::chat::THINKING_CIRCLED,
+                }
+                .to_string(),
+            );
+        }
         if std::mem::take(&mut self.chat.too_long) {
             if self.leave_out_results() {
                 // asked again with what older tools gave left out; refused again, the summary is tried
