@@ -137,7 +137,7 @@ const QWEN35_ANSWERING: Sampling = Sampling {
 /// The family of an architecture whose makers' values QuickAI knows, for a file the recommended list does not have.
 pub fn family(architecture: &str) -> Option<Known> {
     matches!(architecture, "qwen35" | "qwen35moe").then(|| Known {
-        name: "Qwen3.5's makers (the model is made from Qwen3.5)".to_string(),
+        name: "From the makers of Qwen3.5, which the model is made from".to_string(),
         thinking: QWEN35_THINKING,
         answering: QWEN35_ANSWERING,
     })
@@ -259,7 +259,7 @@ impl super::App {
         if let Some(model) = listed {
             if let (Some(thinking), Some(answering)) = model.sampling {
                 return Makers::Known(Known {
-                    name: format!("{}'s makers", model.name),
+                    name: format!("From the makers of {}", model.name),
                     thinking: thinking.into(),
                     answering: answering.into(),
                 });
@@ -526,7 +526,7 @@ mod tests {
         let Makers::Known(known) = app.makers_now() else {
             panic!("{:?}", app.makers_now());
         };
-        assert_eq!(known.name, "Qwen3.5 9B's makers");
+        assert_eq!(known.name, "From the makers of Qwen3.5 9B");
         let body = |app: &super::super::App| {
             let options = app.reply_options();
             super::super::chat::request_body("m", &options, &[])
