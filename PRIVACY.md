@@ -68,7 +68,12 @@ policy creates any warranty or obligation beyond those terms.
   word, what you say is written down on this computer, as with the microphone button, and the words are sent to the
   model that answers, wherever it runs, as any message you type. The conversation ends by itself; a word that sounds
   like the wake word can start one by mistake, in which case what was said is written down on this computer and is not
-  sent if it does not begin with the wake word. The chip at the top right of the chat pauses it.
+  sent if it does not begin with the wake word. The chip at the top right of the chat pauses it. Two parts of Settings ›
+  Voice keep recordings on this computer, and only when you use them: **Try it** keeps each try (the recording, and where
+  it would have woken and where you marked the word) in `~/.quickai/voice/wake-tries`, the newest 20, so that you can play
+  it back (**Delete them** removes them); **Your voice** keeps the recordings you make with **Hold to say** in
+  `~/.quickai/voice/wake-voice`, with the spellings QuickAI learnt from them, so that it can listen for the word as you
+  say it (**Forget it** removes them). Learning is done by quickai-voice on your computer. Neither is sent anywhere.
 - **Ollama, if you select it.** Ollama is a separate, MIT-licensed program that QuickAI downloads at your request
   (Settings, **Look up Ollama builds**); it is never included with the app.
   - QuickAI starts it as `ollama serve`, listening on `127.0.0.1` only, with `OLLAMA_NO_CLOUD=1` set. This variable
