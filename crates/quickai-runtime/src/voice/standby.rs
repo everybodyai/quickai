@@ -705,10 +705,15 @@ while True:
             samples[..RATE as usize / 4].iter().all(|s| *s == 0.0),
             "the quiet before the word is kept"
         );
-        assert!(samples.iter().any(|s| s.abs() > 0.3));
+        // the word ends after it began, inside the stretch. Not after all of the pre-roll: on a slow computer the
+        // loudness check hears the word late, and the pre-roll then holds its start (macOS on CI, 2026-12-08).
+        let began = samples
+            .iter()
+            .position(|s| s.abs() > 0.3)
+            .expect("the word is in the stretch");
         assert!(
-            word_end > PRE_ROLL && word_end <= samples.len(),
-            "{word_end} of {}",
+            word_end > began && word_end <= samples.len(),
+            "{word_end} of {}, the word began at {began}",
             samples.len()
         );
         let calls = fake.calls();
