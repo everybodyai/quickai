@@ -3347,7 +3347,7 @@ dependencies = [
 
 [[package]]
 name = "quickai"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "arboard",
  "crossbeam-channel",
@@ -3371,7 +3371,7 @@ dependencies = [
 
 [[package]]
 name = "quickai-core"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "regex",
  "semver",
@@ -3386,7 +3386,7 @@ dependencies = [
 
 [[package]]
 name = "quickai-headless"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "crossbeam-channel",
  "libc",
@@ -3398,7 +3398,7 @@ dependencies = [
 
 [[package]]
 name = "quickai-runtime"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "base64",
  "bzip2",
