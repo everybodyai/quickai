@@ -26,14 +26,21 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 fn programs() {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     let dir = DIR.get_or_init(|| {
-        let dir =
-            std::env::temp_dir().join(format!("quickai-remote-programs-{}", std::process::id()));
+        // In the build's own folder, under one name, as a second name of the built file: a copy in the computer's
+        // temporary folder under the process's number was left behind by every run (320 MB of a debug build each
+        // time, in memory where that folder is kept in memory).
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("quickai-remote-programs");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::copy(
-            env!("CARGO_BIN_EXE_quickai-headless"),
-            dir.join("quickai-headless-linux-x86_64"),
-        )
-        .unwrap();
+        let program = dir.join("quickai-headless-linux-x86_64");
+        let built = env!("CARGO_BIN_EXE_quickai-headless");
+        let _ = std::fs::remove_file(&program);
+        if std::fs::hard_link(built, &program).is_err() && std::fs::copy(built, &program).is_err() {
+            assert!(
+                program.is_file(),
+                "the program could not be put in {}",
+                dir.display()
+            );
+        }
         dir
     });
     std::env::set_var("QUICKAI_REMOTE_PROGRAMS", dir);

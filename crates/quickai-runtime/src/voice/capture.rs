@@ -958,7 +958,9 @@ pub mod host {
             MicError::NoSoundSystem("the app gives no microphone to QuickAI's engine".into())
         })?;
         let first = {
-            let mut open = OPEN.lock().map_err(|_| MicError::Failed("poisoned".into()))?;
+            let mut open = OPEN
+                .lock()
+                .map_err(|_| MicError::Failed("poisoned".into()))?;
             open.retain(|w| w.strong_count() > 0);
             open.push(Arc::downgrade(shared));
             open.len() == 1
@@ -972,7 +974,9 @@ pub mod host {
     pub(super) fn close(shared: &Arc<Shared>) {
         let last = match OPEN.lock() {
             Ok(mut open) => {
-                open.retain(|w| w.strong_count() > 0 && !std::ptr::eq(w.as_ptr(), Arc::as_ptr(shared)));
+                open.retain(|w| {
+                    w.strong_count() > 0 && !std::ptr::eq(w.as_ptr(), Arc::as_ptr(shared))
+                });
                 open.is_empty()
             }
             Err(_) => false,
@@ -985,7 +989,10 @@ pub mod host {
     }
 
     /// A recording of the app's microphone: open until `stop`.
-    pub(super) fn start(shared: Arc<Shared>, stop: Arc<AtomicBool>) -> Result<JoinHandle<()>, MicError> {
+    pub(super) fn start(
+        shared: Arc<Shared>,
+        stop: Arc<AtomicBool>,
+    ) -> Result<JoinHandle<()>, MicError> {
         open(&shared)?;
         let held = Arc::clone(&shared);
         std::thread::Builder::new()
@@ -1004,7 +1011,8 @@ pub mod host {
 
     /// `samples` played by the app; `stop` ends them.
     pub(super) fn play(samples: &[f32], stop: &AtomicBool) -> Result<(), String> {
-        let host = host().ok_or_else(|| "the app plays no sound for QuickAI's engine".to_string())?;
+        let host =
+            host().ok_or_else(|| "the app plays no sound for QuickAI's engine".to_string())?;
         let done = AtomicBool::new(false);
         std::thread::scope(|scope| {
             scope.spawn(|| {
@@ -1224,10 +1232,16 @@ mod tests {
         }
         impl Host for App {
             fn microphone(&self, open: bool) {
-                self.said.lock().unwrap().push(if open { "open" } else { "close" }.into());
+                self.said
+                    .lock()
+                    .unwrap()
+                    .push(if open { "open" } else { "close" }.into());
             }
             fn play(&self, samples: Vec<f32>) -> Result<(), String> {
-                self.said.lock().unwrap().push(format!("play {}", samples.len()));
+                self.said
+                    .lock()
+                    .unwrap()
+                    .push(format!("play {}", samples.len()));
                 while !self.stopped.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(5));
                 }
@@ -1242,7 +1256,11 @@ mod tests {
         let recording = |shared: &Arc<Shared>| {
             let stop = Arc::new(AtomicBool::new(false));
             let worker = host::start(Arc::clone(shared), Arc::clone(&stop)).unwrap();
-            Recording { shared: Arc::clone(shared), stop, worker: Some(worker) }
+            Recording {
+                shared: Arc::clone(shared),
+                stop,
+                worker: Some(worker),
+            }
         };
         let (a, b) = (Arc::new(Shared::default()), Arc::new(Shared::default()));
         let first = recording(&a);
@@ -1255,7 +1273,10 @@ mod tests {
         host::give(&[0.25; 80]);
         assert_eq!(second.take().len(), 80);
         host::fail(MicError::Blocked("the person said no".into()));
-        assert_eq!(second.error(), Some(MicError::Blocked("the person said no".into())));
+        assert_eq!(
+            second.error(),
+            Some(MicError::Blocked("the person said no".into()))
+        );
         drop(second);
         assert!(!host::listening());
         assert_eq!(*app.said.lock().unwrap(), ["open", "close"]);
@@ -1268,6 +1289,9 @@ mod tests {
             });
             assert_eq!(host::play(&[0.0; 32], &stop), Ok(()));
         });
-        assert_eq!(app.said.lock().unwrap().last().map(String::as_str), Some("play 32"));
+        assert_eq!(
+            app.said.lock().unwrap().last().map(String::as_str),
+            Some("play 32")
+        );
     }
 }

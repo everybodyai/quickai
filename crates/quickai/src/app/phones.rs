@@ -39,7 +39,12 @@ impl App {
         }
         if self.phones.door.is_none() && self.phones.failed.is_none() {
             let key = key.unwrap_or_default();
-            match Door::open(port, &key, &phone_door::computer_name(), quickai_core::VERSION) {
+            match Door::open(
+                port,
+                &key,
+                &phone_door::computer_name(),
+                quickai_core::VERSION,
+            ) {
                 Ok(door) => self.phones.door = Some(door),
                 Err(_) => {
                     self.phones.failed = Some(format!(
@@ -171,6 +176,9 @@ impl App {
                 .map(|code| (link.clone(), code));
         }
         let phones = door.phones();
+        // the door works on threads of its own: the line under the code says who came in, and since when, without
+        // waiting for the pointer to move
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
         ui.add_space(8.0);
         let details = |app: &mut App, ui: &mut egui::Ui| {
             ui.label(
@@ -180,13 +188,20 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Address").color(p.muted).small());
-                ui.label(egui::RichText::new(&address).monospace().small().color(p.text));
+                ui.label(
+                    egui::RichText::new(&address)
+                        .monospace()
+                        .small()
+                        .color(p.text),
+                );
                 icons::copy_button(ui, "address", &format!("http://{address}"));
             });
             let new_key = |app: &mut App, ui: &mut egui::Ui| {
                 if ui
                     .link(egui::RichText::new("New key").small())
-                    .on_hover_text("Every phone that connected is shut out, and scans the code again.")
+                    .on_hover_text(
+                        "Every phone that connected is shut out, and scans the code again.",
+                    )
                     .clicked()
                 {
                     app.new_phone_key();
@@ -198,7 +213,12 @@ impl App {
                     ui.label(egui::RichText::new(&key).monospace().small().color(p.text));
                     icons::copy_button(ui, "key", &key);
                 } else {
-                    ui.label(egui::RichText::new("••••••••").monospace().small().color(p.text));
+                    ui.label(
+                        egui::RichText::new("••••••••")
+                            .monospace()
+                            .small()
+                            .color(p.text),
+                    );
                     if ui.link(egui::RichText::new("Show").small()).clicked() {
                         app.phones.key_shown = true;
                     }
@@ -259,7 +279,11 @@ fn tab(ui: &mut egui::Ui, words: &str, on: bool) -> egui::Response {
         } else if response.hovered() {
             ui.painter().rect_filled(rect, 6.0, p.raised_hover);
         }
-        let ink = if response.hovered() && !on { p.text } else { color };
+        let ink = if response.hovered() && !on {
+            p.text
+        } else {
+            color
+        };
         ui.painter()
             .galley(rect.center() - galley.size() / 2.0, galley, ink);
     }

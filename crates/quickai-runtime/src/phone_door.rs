@@ -198,7 +198,9 @@ fn escape(value: &str) -> String {
     value
         .bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -215,7 +217,10 @@ fn header<'a>(request: &'a tiny_http::Request, name: &str) -> Option<&'a str> {
 /// The request carries the door's key.
 fn allowed(request: &tiny_http::Request, key: &str) -> bool {
     let given = header(request, "Authorization")
-        .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
+        .and_then(|v| {
+            v.strip_prefix("Bearer ")
+                .or_else(|| v.strip_prefix("bearer "))
+        })
         .or_else(|| header(request, "X-Api-Key"))
         .unwrap_or("")
         .trim();
@@ -264,7 +269,11 @@ fn handle(mut request: tiny_http::Request, state: &Shared) {
         let mut phones = lock(&state.phones);
         phones.insert(phone, SystemTime::now());
         while phones.len() > MAX_PHONES {
-            let Some(oldest) = phones.iter().min_by_key(|(_, at)| **at).map(|(n, _)| n.clone()) else {
+            let Some(oldest) = phones
+                .iter()
+                .min_by_key(|(_, at)| **at)
+                .map(|(n, _)| n.clone())
+            else {
                 break;
             };
             phones.remove(&oldest);
@@ -309,7 +318,10 @@ fn handle(mut request: tiny_http::Request, state: &Shared) {
     }
     // the body names the model: it goes to that model's engine, by the engine's own name for it
     let mut body = Vec::new();
-    let _ = request.as_reader().take(64 * 1024 * 1024).read_to_end(&mut body);
+    let _ = request
+        .as_reader()
+        .take(64 * 1024 * 1024)
+        .read_to_end(&mut body);
     let mut parsed: Option<Value> = serde_json::from_slice(&body).ok();
     let asked = parsed
         .as_ref()
@@ -318,8 +330,8 @@ fn handle(mut request: tiny_http::Request, state: &Shared) {
         .map(str::to_string);
     let target = match &asked {
         Some(name) => {
-            let found = find(&offered(state, false), name)
-                .or_else(|| find(&offered(state, true), name));
+            let found =
+                find(&offered(state, false), name).or_else(|| find(&offered(state, true), name));
             match found {
                 Some(o) => {
                     if o.model != *name {
@@ -334,7 +346,10 @@ fn handle(mut request: tiny_http::Request, state: &Shared) {
                     return error(
                         request,
                         404,
-                        &format!("{name} is not running on {} or a computer it reaches now.", state.name),
+                        &format!(
+                            "{name} is not running on {} or a computer it reaches now.",
+                            state.name
+                        ),
                     )
                 }
             }
@@ -345,7 +360,10 @@ fn handle(mut request: tiny_http::Request, state: &Shared) {
         return error(
             request,
             503,
-            &format!("No model runs on {} now: start one in QuickAI there.", state.name),
+            &format!(
+                "No model runs on {} now: start one in QuickAI there.",
+                state.name
+            ),
         );
     };
     pass_on(request, state, &target, &method, &path, body);
@@ -440,9 +458,16 @@ fn pass_on(
     for h in request.headers() {
         let name = h.field.as_str().as_str();
         // the door's key is not the engine's; the length is the body's as it goes on
-        if ["host", "connection", "authorization", "x-api-key", "content-length", PHONE_HEADER]
-            .iter()
-            .any(|n| name.eq_ignore_ascii_case(n))
+        if [
+            "host",
+            "connection",
+            "authorization",
+            "x-api-key",
+            "content-length",
+            PHONE_HEADER,
+        ]
+        .iter()
+        .any(|n| name.eq_ignore_ascii_case(n))
         {
             continue;
         }
@@ -516,10 +541,12 @@ mod tests {
                     json!({ "data": data })
                 } else {
                     let asked: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-                    let key = request
-                        .headers()
-                        .iter()
-                        .any(|h| h.field.as_str().as_str().eq_ignore_ascii_case("authorization"));
+                    let key = request.headers().iter().any(|h| {
+                        h.field
+                            .as_str()
+                            .as_str()
+                            .eq_ignore_ascii_case("authorization")
+                    });
                     json!({ "model": asked["model"], "key_passed": key })
                 };
                 let _ = request.respond(tiny_http::Response::from_string(answer.to_string()));
@@ -529,16 +556,30 @@ mod tests {
     }
 
     fn free_port() -> u16 {
-        TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+        TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
     }
 
-    fn ask(port: u16, method: &str, path: &str, key: Option<&str>, body: Option<Value>) -> (u16, Value) {
+    fn ask(
+        port: u16,
+        method: &str,
+        path: &str,
+        key: Option<&str>,
+        body: Option<Value>,
+    ) -> (u16, Value) {
         let agent = ureq::Agent::new_with_config(
-            ureq::Agent::config_builder().http_status_as_error(false).build(),
+            ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .build(),
         );
         let url = format!("http://127.0.0.1:{port}{path}");
         let with = |r: ureq::RequestBuilder<ureq::typestate::WithoutBody>| match key {
-            Some(k) => r.header("Authorization", format!("Bearer {k}")).header(PHONE_HEADER, "Test phone"),
+            Some(k) => r
+                .header("Authorization", format!("Bearer {k}"))
+                .header(PHONE_HEADER, "Test phone"),
             None => r,
         };
         let mut response = match method {
@@ -546,14 +587,19 @@ mod tests {
             _ => {
                 let r = agent.post(&url);
                 let r = match key {
-                    Some(k) => r.header("Authorization", format!("Bearer {k}")).header(PHONE_HEADER, "Test phone"),
+                    Some(k) => r
+                        .header("Authorization", format!("Bearer {k}"))
+                        .header(PHONE_HEADER, "Test phone"),
                     None => r,
                 };
                 r.send_json(body.unwrap_or(Value::Null)).unwrap()
             }
         };
         let status = response.status().as_u16();
-        (status, response.body_mut().read_json().unwrap_or(Value::Null))
+        (
+            status,
+            response.body_mut().read_json().unwrap_or(Value::Null),
+        )
     }
 
     #[test]
@@ -577,22 +623,52 @@ mod tests {
     fn the_models_of_each_computer_are_listed_and_a_chat_goes_to_the_one_it_names() {
         let door = Door::open(free_port(), "secret", "Office PC", "0.2.15").unwrap();
         door.set_targets(vec![
-            DoorTarget { computer: "Office PC".into(), through: false, port: engine(&["gemma", "qwen"]), engine: "llamacpp".into() },
-            DoorTarget { computer: "Workstation".into(), through: true, port: engine(&["qwen", "gpt-oss"]), engine: "ollama".into() },
+            DoorTarget {
+                computer: "Office PC".into(),
+                through: false,
+                port: engine(&["gemma", "qwen"]),
+                engine: "llamacpp".into(),
+            },
+            DoorTarget {
+                computer: "Workstation".into(),
+                through: true,
+                port: engine(&["qwen", "gpt-oss"]),
+                engine: "ollama".into(),
+            },
         ]);
         let (status, hello) = ask(door.port(), "GET", "/quickai/phone", Some("secret"), None);
         assert_eq!((status, hello["name"].as_str()), (200, Some("Office PC")));
         let (_, listed) = ask(door.port(), "GET", "/v1/models", Some("secret"), None);
-        let ids: Vec<&str> = listed["data"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["gemma", "qwen @ Office PC", "qwen @ Workstation", "gpt-oss"]);
+        let ids: Vec<&str> = listed["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            ["gemma", "qwen @ Office PC", "qwen @ Workstation", "gpt-oss"]
+        );
         assert_eq!(listed["data"][3]["quickai"]["through"], "Office PC");
         assert_eq!(listed["data"][3]["quickai"]["engine"], "ollama");
         // the model the phone names goes to its engine, by the engine's own name, and the door's key stays here
-        let (status, said) = ask(door.port(), "POST", "/v1/chat/completions", Some("secret"), Some(json!({ "model": "qwen @ Workstation" })));
+        let (status, said) = ask(
+            door.port(),
+            "POST",
+            "/v1/chat/completions",
+            Some("secret"),
+            Some(json!({ "model": "qwen @ Workstation" })),
+        );
         assert_eq!(status, 200);
         assert_eq!(said["model"], "qwen");
         assert_eq!(said["key_passed"], false);
-        let (status, _) = ask(door.port(), "POST", "/v1/chat/completions", Some("secret"), Some(json!({ "model": "llama" })));
+        let (status, _) = ask(
+            door.port(),
+            "POST",
+            "/v1/chat/completions",
+            Some("secret"),
+            Some(json!({ "model": "llama" })),
+        );
         assert_eq!(status, 404);
         assert_eq!(door.phones()[0].0, "Test phone");
         door.close();
@@ -620,9 +696,18 @@ mod tests {
         }]);
         let (_, listed) = ask(door.port(), "GET", "/v1/models", Some("secret"), None);
         assert_eq!(listed["data"][0]["id"], "LFM2.5-1.2B-Instruct-Q4_K_M");
-        let (status, said) = ask(door.port(), "POST", "/v1/chat/completions", Some("secret"), Some(json!({ "model": "LFM2.5-1.2B-Instruct-Q4_K_M" })));
+        let (status, said) = ask(
+            door.port(),
+            "POST",
+            "/v1/chat/completions",
+            Some("secret"),
+            Some(json!({ "model": "LFM2.5-1.2B-Instruct-Q4_K_M" })),
+        );
         assert_eq!(status, 200);
-        assert_eq!(said["model"], "/home/someone/.quickai/models/LFM2.5-1.2B-Instruct-Q4_K_M.gguf");
+        assert_eq!(
+            said["model"],
+            "/home/someone/.quickai/models/LFM2.5-1.2B-Instruct-Q4_K_M.gguf"
+        );
         assert_eq!(shown(r"C:\Users\someone\m.gguf"), "m");
         door.close();
     }
@@ -645,11 +730,26 @@ mod tests {
             ("POST", "/slots/0?action=erase"),
             ("GET", "/v1/chat/completions"),
         ] {
-            let (status, said) = ask(door.port(), method, path, Some("secret"), Some(json!({ "model": "gemma" })));
+            let (status, said) = ask(
+                door.port(),
+                method,
+                path,
+                Some("secret"),
+                Some(json!({ "model": "gemma" })),
+            );
             assert_eq!(status, 404, "{method} {path}");
-            assert_eq!(said["error"]["type"], "quickai_phone_door", "{method} {path}");
+            assert_eq!(
+                said["error"]["type"], "quickai_phone_door",
+                "{method} {path}"
+            );
         }
-        let (status, _) = ask(door.port(), "POST", "/v1/chat/completions", Some("secret"), Some(json!({ "model": "gemma" })));
+        let (status, _) = ask(
+            door.port(),
+            "POST",
+            "/v1/chat/completions",
+            Some("secret"),
+            Some(json!({ "model": "gemma" })),
+        );
         assert_eq!(status, 200);
         door.close();
     }
