@@ -893,8 +893,160 @@ mod platform {
     }
 }
 
+/// The microphone of a system whose app records it itself and gives the samples here: Android, where the app's
+/// AudioRecord keeps the phone's own echo canceller and the permission the system asks for. `attach` says what opens
+/// and closes the microphone and plays a recording; `give` hands over what it recorded, 16 kHz mono from -1 to 1, to
+/// every recording open now (waiting for the wake word and a conversation may listen at once); `fail` says why it
+/// could not. The microphone is asked open with the first recording and closed with the last. Every build has it (the
+/// phone's engine is tested and its bindings made on a computer); only Android's records through it.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub mod host {
+    use super::*;
+    use std::sync::Weak;
+
+    /// What the app does for the runtime.
+    pub trait Host: Send + Sync {
+        /// Opens (`true`) or closes (`false`) the microphone.
+        fn microphone(&self, open: bool);
+        /// Plays 16 kHz mono samples and returns once they were heard, or once `stop_playing` ended them.
+        fn play(&self, samples: Vec<f32>) -> Result<(), String>;
+        /// Ends what `play` plays.
+        fn stop_playing(&self);
+    }
+
+    static HOST: Mutex<Option<Arc<dyn Host>>> = Mutex::new(None);
+    static OPEN: Mutex<Vec<Weak<Shared>>> = Mutex::new(Vec::new());
+
+    /// The app that records and plays, from now on.
+    pub fn attach(host: Arc<dyn Host>) {
+        if let Ok(mut h) = HOST.lock() {
+            *h = Some(host);
+        }
+    }
+
+    pub(super) fn host() -> Option<Arc<dyn Host>> {
+        HOST.lock().ok().and_then(|h| h.clone())
+    }
+
+    fn open_now() -> Vec<Arc<Shared>> {
+        OPEN.lock()
+            .map(|o| o.iter().filter_map(Weak::upgrade).collect())
+            .unwrap_or_default()
+    }
+
+    /// What the microphone recorded since the last time, 16 kHz mono.
+    pub fn give(samples: &[f32]) {
+        for shared in open_now() {
+            shared.give(samples);
+        }
+    }
+
+    /// The microphone could not be opened, or stopped.
+    pub fn fail(error: MicError) {
+        for shared in open_now() {
+            shared.fail(error.clone());
+        }
+    }
+
+    /// Whether some recording is open, so that the microphone should be.
+    pub fn listening() -> bool {
+        !open_now().is_empty()
+    }
+
+    pub(super) fn open(shared: &Arc<Shared>) -> Result<(), MicError> {
+        let host = host().ok_or_else(|| {
+            MicError::NoSoundSystem("the app gives no microphone to QuickAI's engine".into())
+        })?;
+        let first = {
+            let mut open = OPEN.lock().map_err(|_| MicError::Failed("poisoned".into()))?;
+            open.retain(|w| w.strong_count() > 0);
+            open.push(Arc::downgrade(shared));
+            open.len() == 1
+        };
+        if first {
+            host.microphone(true);
+        }
+        Ok(())
+    }
+
+    pub(super) fn close(shared: &Arc<Shared>) {
+        let last = match OPEN.lock() {
+            Ok(mut open) => {
+                open.retain(|w| w.strong_count() > 0 && !std::ptr::eq(w.as_ptr(), Arc::as_ptr(shared)));
+                open.is_empty()
+            }
+            Err(_) => false,
+        };
+        if last {
+            if let Some(host) = host() {
+                host.microphone(false);
+            }
+        }
+    }
+
+    /// A recording of the app's microphone: open until `stop`.
+    pub(super) fn start(shared: Arc<Shared>, stop: Arc<AtomicBool>) -> Result<JoinHandle<()>, MicError> {
+        open(&shared)?;
+        let held = Arc::clone(&shared);
+        std::thread::Builder::new()
+            .name("microphone".into())
+            .spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                close(&held);
+            })
+            .map_err(|e| {
+                close(&shared);
+                MicError::Failed(e.to_string())
+            })
+    }
+
+    /// `samples` played by the app; `stop` ends them.
+    pub(super) fn play(samples: &[f32], stop: &AtomicBool) -> Result<(), String> {
+        let host = host().ok_or_else(|| "the app plays no sound for QuickAI's engine".to_string())?;
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::SeqCst) && !stop.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                if stop.load(Ordering::SeqCst) {
+                    host.stop_playing();
+                }
+            });
+            let result = host.play(samples.to_vec());
+            done.store(true, Ordering::SeqCst);
+            result
+        })
+    }
+}
+
+#[cfg(target_os = "android")]
+mod platform {
+    use super::*;
+
+    pub fn start(
+        _: Option<&str>,
+        shared: Arc<Shared>,
+        stop: Arc<AtomicBool>,
+    ) -> Result<JoinHandle<()>, MicError> {
+        super::host::start(shared, stop)
+    }
+
+    /// The app records from the phone's own choice (its microphone, or a headset's).
+    pub fn microphones() -> Vec<Microphone> {
+        Vec::new()
+    }
+
+    pub fn play(samples: &[f32], stop: &AtomicBool) -> Result<(), String> {
+        super::host::play(samples, stop)
+    }
+}
+
 #[cfg(not(any(
     target_os = "linux",
+    target_os = "android",
     all(feature = "voice", any(windows, target_os = "macos"))
 )))]
 mod platform {
@@ -1058,5 +1210,64 @@ mod tests {
         );
         assert!(fake::read_wav(&std::env::temp_dir()).is_err());
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// The app's microphone (Android, `host`): opened with the first recording and closed with the last, its samples
+    /// given to every recording open, a failure said to them, and a recording played by the app and stopped.
+    #[test]
+    fn the_apps_microphone_is_opened_for_the_recordings_and_closed_after_the_last() {
+        use super::host::{self, Host};
+        #[derive(Default)]
+        struct App {
+            said: Mutex<Vec<String>>,
+            stopped: AtomicBool,
+        }
+        impl Host for App {
+            fn microphone(&self, open: bool) {
+                self.said.lock().unwrap().push(if open { "open" } else { "close" }.into());
+            }
+            fn play(&self, samples: Vec<f32>) -> Result<(), String> {
+                self.said.lock().unwrap().push(format!("play {}", samples.len()));
+                while !self.stopped.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(())
+            }
+            fn stop_playing(&self) {
+                self.stopped.store(true, Ordering::SeqCst);
+            }
+        }
+        let app = Arc::new(App::default());
+        host::attach(app.clone());
+        let recording = |shared: &Arc<Shared>| {
+            let stop = Arc::new(AtomicBool::new(false));
+            let worker = host::start(Arc::clone(shared), Arc::clone(&stop)).unwrap();
+            Recording { shared: Arc::clone(shared), stop, worker: Some(worker) }
+        };
+        let (a, b) = (Arc::new(Shared::default()), Arc::new(Shared::default()));
+        let first = recording(&a);
+        let second = recording(&b);
+        assert!(host::listening());
+        host::give(&[0.5; 160]);
+        assert_eq!((first.take().len(), second.take().len()), (160, 160));
+        assert!(first.heard_sound());
+        drop(first);
+        host::give(&[0.25; 80]);
+        assert_eq!(second.take().len(), 80);
+        host::fail(MicError::Blocked("the person said no".into()));
+        assert_eq!(second.error(), Some(MicError::Blocked("the person said no".into())));
+        drop(second);
+        assert!(!host::listening());
+        assert_eq!(*app.said.lock().unwrap(), ["open", "close"]);
+
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(50));
+                stop.store(true, Ordering::SeqCst);
+            });
+            assert_eq!(host::play(&[0.0; 32], &stop), Ok(()));
+        });
+        assert_eq!(app.said.lock().unwrap().last().map(String::as_str), Some("play 32"));
     }
 }
