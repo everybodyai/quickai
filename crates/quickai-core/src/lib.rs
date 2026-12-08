@@ -8,9 +8,13 @@
 
 #![forbid(unsafe_code)]
 
+/// The release of QuickAI this engine is from (the desktop's version; the phone's app says it as its engine's).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub mod acquire;
 pub mod advice;
 pub mod api_info;
+pub mod chat;
 pub mod config;
 pub mod decode;
 pub mod diag;

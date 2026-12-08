@@ -397,18 +397,7 @@ pub enum ChatEvent {
     },
 }
 
-/// How a server of the OpenAI chat API is told what that API has no word for (whether the model thinks), and asked
-/// how long its context is: by the engine it is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Dialect {
-    /// llama.cpp's server: `chat_template_kwargs`, `/props`.
-    LlamaCpp,
-    /// Ollama: `reasoning_effort`, `/api/ps` and `/api/show`.
-    Ollama,
-    /// Another server of the API: the API's own words only.
-    #[default]
-    Other,
-}
+pub use quickai_core::chat::{no_thought_words, thinking_words, Dialect};
 
 /// What a reply is asked with besides the conversation; `None` leaves it to the model.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -538,21 +527,10 @@ pub struct Chat {
 /// The most messages Up and Down in the box go back through.
 const MOST_SENT: usize = 200;
 
-/// How much a reply grows, in bytes, before the guard looks again whether it goes in circles (C235).
-const CIRCLE_LOOK_EVERY: usize = 256;
-
-/// What is said under the answer asked for again after the model's thinking went in circles (C235), by whether its
-/// engine can be told to answer without thinking.
-pub(super) const THINKING_CIRCLED: &str =
-    "Its thinking went in circles, so QuickAI stopped it and asked for the answer without thinking.";
-pub(super) const THINKING_CIRCLED_ASKED_AGAIN: &str =
-    "Its thinking went in circles, so QuickAI stopped it and asked again, with less repetition allowed.";
-/// The thinking went in circles a second time since the person's message.
-pub(super) const CIRCLED_AGAIN: &str =
-    "Its thinking went in circles again, so QuickAI stopped it. Asking in other words, or another model, may help.";
-/// An answer that went in circles was stopped where it began to.
-pub(super) const ANSWER_CIRCLED: &str =
-    "The answer began to repeat itself without end, so QuickAI stopped it there.";
+pub(super) use quickai_core::chat::{
+    ANSWER_CIRCLED, CIRCLED_AGAIN, CIRCLE_LOOK_EVERY, THINKING_CIRCLED,
+    THINKING_CIRCLED_ASKED_AGAIN,
+};
 
 /// Up (`up`) or Down in the chat's box, as a terminal's history of what the person sent (`sent`, the oldest first): Up
 /// brings back the message before when the box is empty, or when it shows one brought back (`recalled`, from the newest)
@@ -959,20 +937,6 @@ pub fn request_body_with(
     body
 }
 
-/// Tells the engine the model is to answer without thinking (C235), whether or not its template has the switch:
-/// llama.cpp's templates read `enable_thinking`, and its server ends any thinking at once with a budget of no tokens;
-/// Ollama takes `reasoning_effort` `none`. Another server has no word for it.
-fn no_thought_words(body: &mut serde_json::Value, dialect: Dialect) {
-    match dialect {
-        Dialect::LlamaCpp => {
-            body["chat_template_kwargs"] = serde_json::json!({"enable_thinking": false});
-            body["thinking_budget_tokens"] = serde_json::json!(0);
-        }
-        Dialect::Ollama => body["reasoning_effort"] = serde_json::json!("none"),
-        Dialect::Other => {}
-    }
-}
-
 /// The message after the tool messages of a reply that carries the pictures and sounds its calls gave (C229): for each,
 /// the words that say which tool and which call gave it, then it, as a message of the person's carries a picture (a
 /// sound as the API's `input_audio`); one whose call is older than the newest that gave any is named, and not sent.
@@ -1031,23 +995,6 @@ pub(super) fn system_text(instructions: Option<&str>, summary: Option<&str>) -> 
 /// What the model is told of the summary it reads in place of the first messages.
 const SUMMARY_LEAD: &str =
     "The earlier part of this conversation was summarized to make room. This summary stands for those messages:";
-
-/// Tells the engine whether the model is to think, in its own words: llama.cpp's chat templates read `enable_thinking`,
-/// Ollama takes `reasoning_effort` `none` for no thinking (and thinks as the model does without it). Another server is
-/// told nothing, nor is any while the person has not chosen.
-pub(super) fn thinking_words(
-    body: &mut serde_json::Value,
-    dialect: Dialect,
-    thinking: Option<bool>,
-) {
-    match (dialect, thinking) {
-        (Dialect::LlamaCpp, Some(on)) => {
-            body["chat_template_kwargs"] = serde_json::json!({"enable_thinking": on});
-        }
-        (Dialect::Ollama, Some(false)) => body["reasoning_effort"] = serde_json::json!("none"),
-        _ => {}
-    }
-}
 
 /// A context size as the panel says it: `4K` for 4096, the number itself when it is not a whole number of K.
 pub(super) fn context_words(context: i64) -> String {
