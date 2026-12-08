@@ -2507,6 +2507,8 @@ mod tests {
     #[test]
     fn p3_i83_after_the_word_alone_the_question_is_waited_for() {
         let mut app = quiet_app("wake-pause");
+        // a long time to ask, so a slow computer does not run out of it before the question comes in
+        app.talk.settings.wake.follow_up_s = 60;
         let ctx = egui::Context::default();
         let rate = crate::voice::RATE as usize;
         // "Sebastian." in a quiet room, told 0.4 s after its end

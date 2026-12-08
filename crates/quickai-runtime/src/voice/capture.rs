@@ -344,18 +344,23 @@ mod fake {
         stop: Arc<AtomicBool>,
     ) -> JoinHandle<()> {
         std::thread::spawn(move || {
+            // paced by the clock, not by the sleeps: a busy computer that oversleeps still gets the samples in real
+            // time (in larger pieces), as a microphone gives them
+            let started = std::time::Instant::now();
             let chunk = (RATE / 50) as usize;
-            let mut at = 0;
+            let mut given = 0usize;
             while !stop.load(Ordering::SeqCst) {
-                let piece: Vec<f32> = if at < samples.len() {
-                    let end = (at + chunk).min(samples.len());
-                    let p = samples[at..end].to_vec();
-                    at = end;
-                    p
-                } else {
-                    vec![0.0; chunk]
-                };
-                shared.give(&piece);
+                let due = (started.elapsed().as_secs_f64() * f64::from(RATE)) as usize;
+                let due = due.max(given + 1).div_ceil(chunk) * chunk;
+                while given < due {
+                    let piece: Vec<f32> = if given < samples.len() {
+                        samples[given..(given + chunk).min(samples.len())].to_vec()
+                    } else {
+                        vec![0.0; chunk]
+                    };
+                    given += chunk;
+                    shared.give(&piece);
+                }
                 std::thread::sleep(Duration::from_millis(20));
             }
         })
