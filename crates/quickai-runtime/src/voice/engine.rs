@@ -626,6 +626,7 @@ while True:
         }
     }
 
+    #[cfg(unix)]
     fn heard_until(
         speaker: &Speaker,
         wake: &Receiver<()>,

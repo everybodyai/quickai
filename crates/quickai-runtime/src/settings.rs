@@ -633,7 +633,10 @@ impl Settings {
 
     /// Keeps it; on, the default, takes the key away.
     pub fn set_stop_circles(&mut self, on: bool) {
-        self.set_app_value(STOP_CIRCLES_KEY, (!on).then_some(serde_json::Value::Bool(false)));
+        self.set_app_value(
+            STOP_CIRCLES_KEY,
+            (!on).then_some(serde_json::Value::Bool(false)),
+        );
     }
 
     /// Whether what a model thought is shown, folded above its answer.

@@ -3426,7 +3426,7 @@ mod tests {
     /// does not run while QuickAI's voice is heard; it runs once the last sound is gone.
     #[cfg(feature = "voice")]
     #[test]
-    fn the_time_to_say_more_waits_for_the_whole_answer_read_aloud() {
+    fn p3_i87_the_time_to_say_more_waits_for_the_whole_answer_read_aloud() {
         let mut app = quiet_app("talk-read-whole");
         let ctx = egui::Context::default();
         let quiet = vec![0.0; crate::voice::RATE as usize * 3];

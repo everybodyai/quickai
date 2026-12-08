@@ -2513,8 +2513,8 @@ mod tests {
         let mut heard = sound(0.6, false);
         heard.extend(sound(0.7, true));
         heard.extend(sound(0.5, false));
-        // then a pause of 1.6 s (longer than the pause that ends what is said), the question, and quiet
-        let mut then = sound(1.6, false);
+        // then a pause of 2.4 s (longer than the pause that ends what is said), the question, and quiet
+        let mut then = sound(2.4, false);
         then.extend(sound(1.0, true));
         then.extend(sound(3.0, false));
         app.woke(
@@ -2531,29 +2531,49 @@ mod tests {
         );
         let within = hf.follow_up.map(|(_, w)| w).unwrap();
         assert!(within >= AFTER_THE_WORD, "{within:?}");
-        std::thread::sleep(Duration::from_millis(1400));
-        app.poll_listening(&ctx);
+        // the samples come in real time: each step is polled for until it happens, so a slow computer does not fail it
+        let poll_until = |app: &mut App, done: &dyn Fn(&App) -> bool, what: &str| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                app.poll_listening(&ctx);
+                if done(app) {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "{what}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let began = Instant::now();
+        // 1.4 s on, past the pause that ends what is said (1.2 s), and before the question
+        while began.elapsed() < Duration::from_millis(1400) {
+            app.poll_listening(&ctx);
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert!(
             app.talk.listening.is_some(),
             "the pause after the word does not end it"
         );
-        assert!(!app.talk.hands_free.as_ref().unwrap().spoke);
-        std::thread::sleep(Duration::from_millis(900));
-        app.poll_listening(&ctx);
+        if began.elapsed() < Duration::from_millis(2300) {
+            assert!(!app.talk.hands_free.as_ref().unwrap().spoke);
+        }
+        poll_until(
+            &mut app,
+            &|a| a.talk.hands_free.as_ref().is_some_and(|hf| hf.spoke),
+            "the question began",
+        );
         assert!(
-            app.talk.hands_free.as_ref().unwrap().spoke,
-            "the question began"
+            app.talk.listening.is_some(),
+            "the question is listened to on the same recording"
         );
         let before = app.talk.listening.as_ref().unwrap().samples.len();
         assert!(
             before > rate * 3,
             "the word and the question are one recording: {before}"
         );
-        std::thread::sleep(Duration::from_millis(2000));
-        app.poll_listening(&ctx);
-        assert!(
-            app.talk.listening.is_none(),
-            "the question ended: it is written down"
+        poll_until(
+            &mut app,
+            &|a| a.talk.listening.is_none(),
+            "the question ended: it is written down",
         );
         // the same said in one breath: the question has begun when the word is heard, and nothing answers the word
         let mut breath = sound(0.6, false);

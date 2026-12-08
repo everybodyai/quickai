@@ -92,7 +92,9 @@ pub struct SamplingDoc {
 impl SamplingDoc {
     /// The first value that is not one an engine takes, as its key and why: `None` when all are.
     pub fn wrong(&self) -> Option<(&'static str, &'static str)> {
-        let within = |v: Option<f32>, lo: f32, hi: f32| v.is_none_or(|v| v.is_finite() && (lo..=hi).contains(&v));
+        let within = |v: Option<f32>, lo: f32, hi: f32| {
+            v.is_none_or(|v| v.is_finite() && (lo..=hi).contains(&v))
+        };
         if !within(self.temperature, 0.0, 2.0) {
             return Some(("temperature", "a temperature is between 0 and 2"));
         }

@@ -1890,8 +1890,14 @@ for line in sys.stdin:
         let last = app.chat.turns.last().unwrap();
         assert_eq!(last.text, "Hello! I'm Bonsai, your AI assistant.");
         assert!(last.thought.starts_with("The person asks a classic joke."));
-        assert_eq!(last.thought.matches("Wait, I will add a bit more.").count(), 1);
-        assert_eq!(app.chat.notice.as_deref(), Some(super::super::chat::THINKING_CIRCLED));
+        assert_eq!(
+            last.thought.matches("Wait, I will add a bit more.").count(),
+            1
+        );
+        assert_eq!(
+            app.chat.notice.as_deref(),
+            Some(super::super::chat::THINKING_CIRCLED)
+        );
         let asked = fake.requests_to("/v1/chat/completions");
         assert_eq!(asked.len(), 2, "asked once more");
         let first = asked[0].body.as_ref().unwrap();
@@ -1900,7 +1906,10 @@ for line in sys.stdin:
         assert_eq!(again["reasoning_effort"], "none");
         assert_eq!(again["presence_penalty"], serde_json::json!(1.5));
         // the asking again sends no empty answer of the model's: the conversation is the person's message
-        assert_eq!(again["messages"].as_array().unwrap().len(), first["messages"].as_array().unwrap().len());
+        assert_eq!(
+            again["messages"].as_array().unwrap().len(),
+            first["messages"].as_array().unwrap().len()
+        );
 
         // the next message thinks again (and is asked again once more)
         app.chat.input = "And the duck?".into();
@@ -1908,14 +1917,22 @@ for line in sys.stdin:
         until_answered(&mut app, &ctx);
         let asked = fake.requests_to("/v1/chat/completions");
         assert_eq!(asked.len(), 4);
-        assert!(asked[2].body.as_ref().unwrap().get("reasoning_effort").is_none());
+        assert!(asked[2]
+            .body
+            .as_ref()
+            .unwrap()
+            .get("reasoning_effort")
+            .is_none());
 
         // the guard off: the thinking goes on until the person stops it
         app.set_stop_circles(false);
         app.chat.input = "And the goose?".into();
         app.send_chat(&ctx);
         until(&mut app, &ctx, "a long thought", |a| {
-            a.chat.turns.last().is_some_and(|t| t.thought.matches("Wait, I will add").count() > 30)
+            a.chat
+                .turns
+                .last()
+                .is_some_and(|t| t.thought.matches("Wait, I will add").count() > 30)
         });
         assert!(app.chat.replying());
         app.chat.stop();
@@ -1926,7 +1943,7 @@ for line in sys.stdin:
     /// asked for again, and Continue is not offered.
     #[cfg(unix)]
     #[test]
-    fn p3_i88_an_answer_in_circles_is_stopped_where_it_began_to() {
+    fn an_answer_in_circles_is_stopped_where_it_began_to() {
         use crate::testkit::fake_ollama::Circles;
         let (fake, mut app, ctx, _dir) = circling_world("u35b", Circles::Answer);
         app.chat.input = "Why did the chicken cross the road?".into();
@@ -1936,7 +1953,10 @@ for line in sys.stdin:
         assert!(last.text.starts_with("The person asks a classic joke."));
         assert_eq!(last.text.matches("Wait, I will add a bit more.").count(), 1);
         assert!(!last.stopped && !app.chat.cut_off, "nothing to continue");
-        assert_eq!(app.chat.notice.as_deref(), Some(super::super::chat::ANSWER_CIRCLED));
+        assert_eq!(
+            app.chat.notice.as_deref(),
+            Some(super::super::chat::ANSWER_CIRCLED)
+        );
         assert_eq!(fake.requests_to("/v1/chat/completions").len(), 1);
     }
 

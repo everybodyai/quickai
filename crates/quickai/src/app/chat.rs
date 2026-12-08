@@ -4011,12 +4011,13 @@ impl App {
                 "The model's file says its own values, and the engine uses them.".to_string()
             }
             Makers::ServerOwn => {
-                "The server was started with values of your own (Extras), which are used.".to_string()
+                "The server was started with values of your own (Extras), which are used."
+                    .to_string()
             }
             Makers::Ollama => "Ollama uses the values the model came with.".to_string(),
-            Makers::Unknown(Some(arch)) => format!(
-                "QuickAI knows none for this model ({arch}): the engine's own are used."
-            ),
+            Makers::Unknown(Some(arch)) => {
+                format!("QuickAI knows none for this model ({arch}): the engine's own are used.")
+            }
             Makers::Unknown(None) => {
                 "QuickAI knows none for this model: the engine's own are used.".to_string()
             }

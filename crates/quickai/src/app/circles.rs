@@ -170,11 +170,18 @@ impl Choice {
         match value {
             Some(serde_json::Value::String(s)) if s == "engine" => Choice::Engine,
             Some(serde_json::Value::Object(o)) => {
-                let f = |k: &str| o.get(k).and_then(serde_json::Value::as_f64).map(|v| v as f32);
+                let f = |k: &str| {
+                    o.get(k)
+                        .and_then(serde_json::Value::as_f64)
+                        .map(|v| v as f32)
+                };
                 Choice::Own(Sampling {
                     temperature: None,
                     top_p: f("top_p"),
-                    top_k: o.get("top_k").and_then(serde_json::Value::as_u64).map(|v| v as u32),
+                    top_k: o
+                        .get("top_k")
+                        .and_then(serde_json::Value::as_u64)
+                        .map(|v| v as u32),
                     min_p: f("min_p"),
                     presence_penalty: f("presence_penalty"),
                     repeat_penalty: f("repeat_penalty"),
@@ -359,10 +366,7 @@ fn by_lines(text: &str, watch: Watch) -> Option<usize> {
         .take_while(|l| few.contains(l.1))
         .collect();
     let mut said = HashSet::new();
-    run.iter()
-        .rev()
-        .find(|l| !said.insert(l.1))
-        .map(|l| l.0)
+    run.iter().rev().find(|l| !said.insert(l.1)).map(|l| l.0)
 }
 
 /// The end of `text` is one stretch said again and again, at least three times and as long as `Watch::repeat`: the
@@ -545,7 +549,10 @@ mod tests {
         let answering = body(&app);
         assert_eq!(answering["temperature"], serde_json::json!(0.7));
         assert_eq!(answering["top_p"], serde_json::json!(0.8));
-        assert_eq!(answering["chat_template_kwargs"], serde_json::json!({"enable_thinking": false}));
+        assert_eq!(
+            answering["chat_template_kwargs"],
+            serde_json::json!({"enable_thinking": false})
+        );
 
         // the person's temperature wins
         app.chat.temperature = Some(0.3);
@@ -557,12 +564,19 @@ mod tests {
         app.set_sampling_choice(Choice::Engine);
         let engine = body(&app);
         assert!(engine.get("top_k").is_none() && engine.get("presence_penalty").is_none());
-        let own = Sampling { top_k: Some(7), ..OWN_START };
+        let own = Sampling {
+            top_k: Some(7),
+            ..OWN_START
+        };
         app.set_sampling_choice(Choice::Own(own));
         assert_eq!(app.sampling_choice(), Choice::Own(own), "kept as chosen");
         assert_eq!(body(&app)["top_k"], serde_json::json!(7));
         app.set_sampling_choice(Choice::Makers);
-        assert_eq!(app.stored.sampling(), None, "the default is kept as nothing");
+        assert_eq!(
+            app.stored.sampling(),
+            None,
+            "the default is kept as nothing"
+        );
 
         // values in the person's arguments: none sent
         app.values.set("extra_args", "--threads 4 --temp 0.2");
@@ -574,21 +588,30 @@ mod tests {
         // a file from elsewhere: by its architecture
         let mut other = llamacpp_app(&dir, "my-finetune.gguf");
         let key = super::super::graphics::facts_key(&other.models[0]);
-        other.facts = Some((key.clone(), Some(quickai_core::gguf::ModelFacts {
-            architecture: Some("qwen35".into()),
-            ..Default::default()
-        })));
+        other.facts = Some((
+            key.clone(),
+            Some(quickai_core::gguf::ModelFacts {
+                architecture: Some("qwen35".into()),
+                ..Default::default()
+            }),
+        ));
         assert_eq!(other.makers_now(), Makers::Known(family("qwen35").unwrap()));
-        other.facts = Some((key.clone(), Some(quickai_core::gguf::ModelFacts {
-            architecture: Some("qwen35".into()),
-            own_sampling: true,
-            ..Default::default()
-        })));
+        other.facts = Some((
+            key.clone(),
+            Some(quickai_core::gguf::ModelFacts {
+                architecture: Some("qwen35".into()),
+                own_sampling: true,
+                ..Default::default()
+            }),
+        ));
         assert_eq!(other.makers_now(), Makers::FileOwn);
-        other.facts = Some((key, Some(quickai_core::gguf::ModelFacts {
-            architecture: Some("llama".into()),
-            ..Default::default()
-        })));
+        other.facts = Some((
+            key,
+            Some(quickai_core::gguf::ModelFacts {
+                architecture: Some("llama".into()),
+                ..Default::default()
+            }),
+        ));
         assert_eq!(other.makers_now(), Makers::Unknown(Some("llama".into())));
         assert!(body(&other).get("presence_penalty").is_none());
     }
