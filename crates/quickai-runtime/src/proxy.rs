@@ -339,7 +339,7 @@ fn handle_request<F>(
 /// is given the bytes as they are and the end of the connection to say that they are over. When the
 /// engine breaks off mid-reply the terminating chunk is not sent, so the reply is not mistaken for a
 /// whole one (tiny_http has no way to reset the connection, so a client waits for its own timeout).
-fn relay_as_it_arrives(
+pub(crate) fn relay_as_it_arrives(
     req: tiny_http::Request,
     status: u16,
     headers: &[tiny_http::Header],

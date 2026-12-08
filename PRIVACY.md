@@ -1,6 +1,6 @@
 # Privacy policy: QuickAI
 
-_Last updated: 2026-11-11_
+_Last updated: 2026-12-08_
 
 QuickAI ("the app") is a desktop application for running language models on your own computer. You select a model,
 start it, and chat with it in your browser or from another program on the same computer. The app can run models with
@@ -50,6 +50,21 @@ policy creates any warranty or obligation beyond those terms.
   to any third party. Any conversation history the chat page keeps is stored by your browser, on your computer; the
   app does not store it. The local server has no password (the **API** panel shows the key as "none"), so while it is
   running, any program or other user on the same computer can send it requests.
+- **Phones on your network, if you turn it on.** This is off until you turn on **Let phones connect** under **Connect
+  an app › Phone**. While it is on, QuickAI itself listens on a port of this computer (47321 unless its settings say
+  otherwise) on every network the computer is connected to, and shows a QR code that contains the computer's address on
+  your network, its name and a key that QuickAI generated. A device that presents the key, normally a phone with
+  QuickAI that scanned the code, can list the models that are running and chat with them: those on this computer, and
+  those running on a remote computer of yours that QuickAI started, which it reaches through this computer. The model
+  servers themselves continue to listen on `127.0.0.1` only.
+  - The connection is plain HTTP, as it is for a model server, so the key and the conversation are not encrypted
+    between the phone and this computer. Another device on the same network that can observe its traffic could read
+    them, and anyone who obtains the key can use the models for as long as the key is valid. We recommend turning this
+    on only on a network you trust.
+  - **New key** replaces the key and shuts out every phone until it scans the new code. Turning the switch off closes
+    the port.
+  - QuickAI stores the key and the port in its settings. The name each phone gives is kept in memory, to show which
+    phones connected and when, and is not stored.
 - **Your voice, if you use the microphone.** Voice features are off until you turn on **Use voice** in Settings ›
   Voice; until then, QuickAI does not open the microphone. Once voice is on, the microphone records only while you are
   speaking to QuickAI: after you press the microphone button (or while you hold Ctrl+Space), or while hands-free mode

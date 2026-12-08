@@ -461,7 +461,7 @@ const PAGES: &[Page] = &[
                software that supports OpenAI's API can connect to it.",
         picture: Some(Picture {
             name: "connect",
-            marks: &[(1, 233.0, 84.0), (2, 13.0, 126.0), (3, 13.0, 161.0), (4, 165.0, 287.0)],
+            marks: &[(1, 233.0, 84.0), (2, 13.0, 164.0), (3, 13.0, 199.0), (4, 165.0, 325.0), (5, 128.0, 121.0)],
             ring: Some([247.0, 68.0, 32.0, 32.0]),
         }),
         steps: &[
@@ -477,6 +477,10 @@ const PAGES: &[Page] = &[
             step("Copy the **Model** name below it as well. Any **API key** is accepted, or none."),
             step("**Open Chat UI** {globe} below them opens a chat in your browser, when the engine provides one."),
             step(
+                "**Phone**, the tab beside **App**, is for a phone with QuickAI on your network: turn on **Let phones \
+                 connect**, then scan the code with the phone. The phone then chats with the models this computer runs.",
+            ),
+            step(
                 "**How it runs**, at the bottom of the panel, shows the context, where the model runs and what was \
                  added at startup; the context also shows how much of it the chat uses. Below it, **Capabilities** \
                  has its switches.",
@@ -485,7 +489,8 @@ const PAGES: &[Page] = &[
         numbered: true,
         tip: Some(
             "The address is reachable from this computer only; other computers on your network cannot connect to it. \
-             **Example** copies a sample request in curl, Python or JavaScript, and its arrow displays it.",
+             A phone connects through **Phone** instead, with a key. **Example** copies a sample request in curl, \
+             Python or JavaScript, and its arrow displays it.",
         ),
     },
     Page {

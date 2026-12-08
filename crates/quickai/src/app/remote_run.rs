@@ -110,6 +110,30 @@ pub enum Answer {
 }
 
 impl App {
+    /// The runs on computers QuickAI set up that a phone reaches through this one (C236): each that runs, by its API's
+    /// port here.
+    pub(super) fn setup_door_targets(&self) -> Vec<quickai_runtime::phone_door::DoorTarget> {
+        self.remote
+            .setup
+            .iter()
+            .filter_map(|(id, run)| {
+                let (port, _) = run.chat_target()?;
+                let name = self
+                    .remote
+                    .remotes
+                    .iter()
+                    .find(|r| r.id == *id)
+                    .map_or_else(|| id.clone(), |r| r.name.clone());
+                Some(quickai_runtime::phone_door::DoorTarget {
+                    computer: name,
+                    through: true,
+                    port,
+                    engine: String::new(),
+                })
+            })
+            .collect()
+    }
+
     /// The run on the computer chosen in the status bar, when it is one QuickAI sets up and has one (working,
     /// running, or asking).
     pub(super) fn setup_run(&self) -> Option<&SetupRun> {

@@ -60,6 +60,7 @@ mod model_bar;
 mod model_details;
 mod model_row;
 mod named_models;
+mod phones;
 mod placement;
 mod port_taken;
 #[cfg(feature = "remote-setup")]
@@ -259,6 +260,8 @@ pub struct App {
     details_of: Option<String>,
     /// The other computers the models can run on, the one they run on, and the tunnel of the run (`remote_ui.rs`).
     remote: remote_ui::RemoteState,
+    /// The door phones come in by, and its tab (C236).
+    phones: phones::Phones,
     /// The application's icon as a picture the title row draws; made when the first frame needs it.
     logo: Option<egui::TextureHandle>,
     /// About's tab, and the partners' icons it shows, made when that tab is first shown.
@@ -560,6 +563,7 @@ impl App {
             model_filter: String::new(),
             details_of: None,
             remote: remote_ui::RemoteState::default(),
+            phones: phones::Phones::default(),
             logo: None,
             about_tab: about_window::AboutTab::default(),
             partner_logos: Vec::new(),
@@ -1130,6 +1134,7 @@ impl eframe::App for App {
         self.poll_tools(ui.ctx());
         self.poll_remote(ui.ctx());
         self.poll_setup_run(ui.ctx());
+        self.poll_phones();
         #[cfg(feature = "remote-setup")]
         self.poll_setup_traffic();
 

@@ -39,6 +39,13 @@ impl SetupRun {
 }
 
 impl App {
+    /// No computer QuickAI set up: a phone reaches none through this one.
+    pub(super) fn setup_door_targets(&self) -> Vec<quickai_runtime::phone_door::DoorTarget> {
+        Vec::new()
+    }
+}
+
+impl App {
     pub(super) fn setup_run(&self) -> Option<&SetupRun> {
         None
     }

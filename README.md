@@ -249,6 +249,15 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 
 Any client that accepts a custom OpenAI base URL works: set it to `http://127.0.0.1:8080/v1`, with any API key.
 
+### From a phone
+
+[QuickAI for Android](https://github.com/everybodyai/quickai-android) can chat with the models this computer runs. In
+**Connect an app**, choose **Phone**, turn on **Let phones connect**, and scan the code with the phone (**Computers ›
+Scan a code**). The phone then lists each running model: those on this computer, and those QuickAI runs on your other
+computers. This is off until you turn it on. While it is on, QuickAI listens on your network and asks each device for a
+key, which the code contains; the connection is plain HTTP, so use it on a network you trust. **New key** shuts out
+every phone that connected.
+
 ## Engines
 
 | Engine | Purpose | How to get it |
@@ -281,6 +290,8 @@ It listens on the loopback interface only; connect to it through an SSH tunnel. 
   them anywhere else, and its developer never receives them.
 - Voice is off until you enable it. Once enabled, speech captured by the microphone is transcribed on your computer,
   and the recording is not kept.
+- Phones on your network can reach the models only after you turn on **Let phones connect**, and only with its key.
+  See [PRIVACY.md](PRIVACY.md#what-the-app-does-with-your-data).
 - There are no accounts, no automatic update checks and no telemetry. When a problem occurs (QuickAI crashes, an
   engine stops unexpectedly, or the window stops responding), QuickAI displays an anonymous report, and a single click
   opens QuickAI's website or a GitHub issue with the report pre-filled, for you to review and submit if you wish. See

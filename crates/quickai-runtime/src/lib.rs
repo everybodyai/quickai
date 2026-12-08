@@ -36,6 +36,7 @@ pub mod models;
 #[cfg(test)]
 mod p3;
 pub mod paths;
+pub mod phone_door;
 pub mod ports;
 pub mod prims;
 pub mod provision;

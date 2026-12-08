@@ -112,6 +112,10 @@ pub const STOP_CIRCLES_KEY: &str = "app.stop_circles";
 /// Talking to QuickAI (C216): the microphone, the language, the speech model, reading aloud and its voice, as an
 /// object of what differs from the defaults (the window's `voice::settings::VoiceSettings`).
 pub const VOICE_KEY: &str = "app.voice";
+/// Phones on the network may connect (C236, `phone_door`): `{ "on": true, "key": "…", "port": 47321 }`; absent, they may
+/// not, and no key was made yet. The key and the port are kept when the person turns it off, so that a phone that scanned
+/// the code connects again once it is turned on.
+pub const PHONES_KEY: &str = "app.phones";
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Settings {
@@ -651,6 +655,35 @@ impl Settings {
         self.set_app_value(
             SHOW_THINKING_KEY,
             on.then_some(serde_json::Value::Bool(true)),
+        );
+    }
+
+    /// Whether phones on the network may connect, with the door's key and port as they are kept (`None`: no key yet).
+    pub fn phones(&self) -> (bool, Option<String>, u16) {
+        let kept = self.app_value(PHONES_KEY);
+        let on = kept
+            .and_then(|v| v.get("on"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let key = kept
+            .and_then(|v| v.get("key"))
+            .and_then(serde_json::Value::as_str)
+            .filter(|k| !k.is_empty())
+            .map(str::to_string);
+        let port = kept
+            .and_then(|v| v.get("port"))
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|p| u16::try_from(p).ok())
+            .filter(|p| *p > 0)
+            .unwrap_or(crate::phone_door::DEFAULT_PORT);
+        (on, key, port)
+    }
+
+    /// Keeps them.
+    pub fn set_phones(&mut self, on: bool, key: &str, port: u16) {
+        self.set_app_value(
+            PHONES_KEY,
+            Some(serde_json::json!({ "on": on, "key": key, "port": port })),
         );
     }
 

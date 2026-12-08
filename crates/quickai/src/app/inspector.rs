@@ -134,6 +134,11 @@ impl App {
                 "Give this address to an app that uses its API."
             }),
         );
+        // an app, or a phone on the network (C236): a phone chats, so the tabs are an engine's that chats
+        if self.engine_chats() && self.connect_tabs(ui) {
+            self.show_phone_tab(ui);
+            return;
+        }
         if let Some(panel) = &panel {
             super::api_info::show_connection_box(ui, panel);
         }
