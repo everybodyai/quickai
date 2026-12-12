@@ -111,6 +111,48 @@ pub(crate) fn private_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Makes the folder of the words' recordings (`~/.quickai/voice/wake-voice`), each word's folder and every file in them
+/// readable by the person alone: those made before C237 too, which kept the usual modes. Nothing is made where nothing
+/// is.
+pub fn keep_private() -> Result<(), String> {
+    private_tree(&super::voices::voice_dir().join("wake-voice"))
+}
+
+/// `root` and the folders under it 0700, the files 0600 (on Unix; elsewhere the user's folder keeps its own
+/// permissions). Links are left as they are: what they point to is not QuickAI's.
+pub(crate) fn private_tree(root: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(meta) = std::fs::symlink_metadata(root) else {
+            return Ok(());
+        };
+        let failed = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+        let mode = if meta.is_dir() {
+            0o700
+        } else if meta.is_file() {
+            0o600
+        } else {
+            return Ok(());
+        };
+        if meta.permissions().mode() & 0o777 != mode {
+            std::fs::set_permissions(root, std::fs::Permissions::from_mode(mode))
+                .map_err(|e| failed(root, e))?;
+        }
+        if meta.is_dir() {
+            for entry in std::fs::read_dir(root)
+                .map_err(|e| failed(root, e))?
+                .flatten()
+            {
+                private_tree(&entry.path())?;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = root;
+    Ok(())
+}
+
 /// The folder of `word`'s recordings (`dir_of`), with the folder of all the words, its parent, made readable by the
 /// person alone: what was made before C237 too.
 fn private_dir_of(word: &str) -> Result<PathBuf, String> {
@@ -514,6 +556,56 @@ mod tests {
         assert_eq!(load_in(&dir, "Sebastian"), None);
     }
 
+    /// C237: what was recorded before C237 (folders 0755, files 0644) is made the person's alone, all of it; a link is
+    /// left as it is, and nothing is made where nothing was.
+    #[cfg(unix)]
+    #[test]
+    fn what_was_recorded_before_is_made_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = crate::testkit::scratch("wake-voice-before").join("wake-voice");
+        let word = root.join("sebastian");
+        std::fs::create_dir_all(&word).unwrap();
+        let wav = word.join("said-00000000000001-00.wav");
+        std::fs::write(&wav, b"RIFF").unwrap();
+        let outside = root.parent().unwrap().join("outside.txt");
+        std::fs::write(&outside, b"not ours").unwrap();
+        std::os::unix::fs::symlink(&outside, word.join("link")).unwrap();
+        let set = |p: &Path, m: u32| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        set(&root, 0o755);
+        set(&word, 0o755);
+        set(&wav, 0o644);
+        set(&outside, 0o644);
+        private_tree(&root).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            (mode(&root), mode(&word), mode(&wav)),
+            (0o700, 0o700, 0o600)
+        );
+        assert_eq!(
+            mode(&outside),
+            0o644,
+            "what a link points to is not touched"
+        );
+        let nowhere = root.parent().unwrap().join("never-made");
+        private_tree(&nowhere).unwrap();
+        assert!(!nowhere.exists());
+    }
+
+    /// C237: a recording is written down with a little quiet before it and more after, as the speech model hears a
+    /// word said alone best.
+    #[test]
+    fn a_recording_is_written_down_with_quiet_around_it() {
+        let said = vec![0.5; 1000];
+        let padded = for_writing(&said);
+        let (before, after) = (RATE as usize / 4, RATE as usize / 2);
+        assert_eq!(padded.len(), before + 1000 + after);
+        assert!(padded[..before].iter().all(|v| *v == 0.0));
+        assert_eq!(&padded[before..before + 1000], &said[..]);
+        assert!(padded[before + 1000..].iter().all(|v| *v == 0.0));
+    }
+
     /// C237: what was learnt before the ways of writing it were (0.2.15) still loads: the model spelled the recordings
     /// then, and nothing written is accepted.
     #[test]
@@ -635,10 +727,12 @@ mod tests {
     /// folder of recordings of the word (16 kHz WAV, as Your voice keeps them), either a folder for each sitting or the
     /// files of Your voice, whose names carry the time (a sitting ends where two are an hour apart). Each sitting is
     /// learnt from and the others are listened to, as waiting listens: in blocks of 0.1 s, after a second of quiet. A
-    /// random split measures the recordings of one sitting against each other, which flatters (87 % on the person's
-    /// recordings of 2026-12-12, where the sittings gave 58 to 100 %); never split at random.
-    /// `QUICKAI_TEST_WAKE_OTHER`, a folder of other speech, says how often it is taken for the word. Never commit the
-    /// recordings: the repository is public.
+    /// random split measures the recordings of one sitting against each other, which flatters (87 % on the recordings
+    /// measured for C237, where the sittings gave 58 to 100 %); never split at random.
+    /// `QUICKAI_TEST_WAKE_OTHER`, a folder of other speech, says how often it is taken for the word. Both must be
+    /// absolute paths. Never commit the recordings: the repository is public. Synthetic voices in three sittings, with
+    /// sentences that sound like the word, are made by the GUI tests' `resources/synth_voice.py` (Kokoro's voices, read by
+    /// quickai-voice into nothing).
     #[test]
     #[ignore = "manual: a person's recordings of the wake word (QUICKAI_TEST_WAKE_VOICE)"]
     fn p3_i91_the_word_is_known_by_its_sound_in_another_sitting() {
@@ -647,8 +741,19 @@ mod tests {
             return;
         };
         let root = PathBuf::from(root);
+        // cargo runs a test in its crate's folder: a relative path would be read from there
+        assert!(
+            root.is_absolute(),
+            "QUICKAI_TEST_WAKE_VOICE must be an absolute path: {}",
+            root.display()
+        );
         let sittings = sittings_in(&root);
-        assert!(sittings.len() >= 2, "one sitting: {sittings:?}");
+        assert!(
+            sittings.len() >= 2,
+            "{} holds {} sittings of recordings: two at least are needed",
+            root.display(),
+            sittings.len()
+        );
         let other: Vec<Vec<f32>> = std::env::var_os("QUICKAI_TEST_WAKE_OTHER")
             .map(|d| {
                 recordings_in(Path::new(&d))
@@ -701,6 +806,16 @@ mod tests {
                     hit += usize::from(d.is_some());
                     sure += usize::from(d.is_some_and(|d| d <= sure_below));
                     distances.push(m.closest);
+                    eprintln!(
+                        "    {}: {:.2}{}",
+                        p.file_name().unwrap_or_default().to_string_lossy(),
+                        m.closest,
+                        match d {
+                            Some(d) if d <= sure_below => ", surely the word",
+                            Some(_) => ", the word if the speech model says so",
+                            None => "",
+                        }
+                    );
                 }
                 distances.sort_by(f32::total_cmp);
                 let median = distances
@@ -715,12 +830,14 @@ mod tests {
                 tried += test_paths.len();
             }
             if !other.is_empty() {
-                let taken = other
-                    .iter()
-                    .filter(|s| heard(&mut m, s, threshold).is_some())
-                    .count();
+                let mut taken = 0;
+                let mut closest = f32::INFINITY;
+                for s in &other {
+                    taken += usize::from(heard(&mut m, s, threshold).is_some());
+                    closest = closest.min(m.closest);
+                }
                 eprintln!(
-                    "  other speech taken for the word: {taken} of {}",
+                    "  other speech taken for the word: {taken} of {} (the closest at {closest:.2})",
                     other.len()
                 );
             }

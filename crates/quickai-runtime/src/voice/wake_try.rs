@@ -693,6 +693,11 @@ pub fn tries_dir() -> PathBuf {
     super::voices::voice_dir().join("wake-tries")
 }
 
+/// Makes the tries kept, and their folders, readable by the person alone: those kept before C237 too.
+pub fn keep_private() -> Result<(), String> {
+    super::wake_learn::private_tree(&tries_dir())
+}
+
 /// How many tries are kept.
 pub fn kept() -> usize {
     std::fs::read_dir(tries_dir())

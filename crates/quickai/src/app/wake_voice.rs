@@ -27,7 +27,7 @@ use crate::voice::settings::WAKE_MODEL;
 use crate::voice::standby::Spotter;
 use crate::voice::wake_sound::{Matcher, Voice};
 use crate::voice::wake_try::{Checker, TrySound};
-use crate::voice::{capture, transcribe, voices, wake_learn, wake_word, RATE};
+use crate::voice::{capture, transcribe, voices, wake_learn, wake_try, wake_word, RATE};
 
 /// What is kept from before the button was pressed: the word may begin as it is pressed.
 const BEFORE_PRESS: f32 = 0.35;
@@ -61,6 +61,8 @@ pub(super) struct OwnVoiceState {
     building: Option<(String, Receiver<wake_learn::OwnVoice>)>,
     /// It changed since waiting began: waiting starts again with it.
     pub(super) fresh: bool,
+    /// What was recorded before C237 was made the person's alone, this run.
+    private: bool,
 }
 
 impl OwnVoiceState {
@@ -248,6 +250,14 @@ impl App {
     /// Each frame: the microphone opened or closed, the word held recorded and kept, the playing and the learning
     /// followed.
     pub(super) fn poll_your_voice(&mut self, ctx: &egui::Context) {
+        if !std::mem::replace(&mut self.talk.wake.own.private, true) {
+            // the recordings and tries kept before C237 have the usual modes: once a run, on a thread, they are made the
+            // person's alone (what cannot be changed stays as it was; nothing depends on it)
+            std::thread::spawn(|| {
+                let _ = wake_learn::keep_private();
+                let _ = wake_try::keep_private();
+            });
+        }
         self.poll_own_voice(ctx);
         let word = self.talk.settings.wake.word.clone();
         let t = &mut self.talk.wake.trial.teach;

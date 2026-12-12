@@ -267,6 +267,16 @@ impl App {
         Some((rec, heard, vad, talking))
     }
 
+    /// What the check heard is being written down (for a test).
+    #[cfg(test)]
+    pub(super) fn check_is_written(&self) -> bool {
+        self.talk
+            .wake
+            .check
+            .as_ref()
+            .is_some_and(|c| c.writing.is_some())
+    }
+
     /// The check stops, and gives its microphone.
     pub(super) fn take_check_microphone(&mut self) -> Option<capture::Recording> {
         let check = self.talk.wake.check.take()?;

@@ -3040,6 +3040,79 @@ mod tests {
         assert!(app.talk.hands_free.is_none());
     }
 
+    /// C237: a check records on until what is said after the word ends (the person's pause), or, after the word alone,
+    /// for a moment in which a question may begin; then it is written down. Meanwhile nothing shows. With nothing here
+    /// to write it down, it is not the word, and it waits again on the same microphone.
+    #[cfg(feature = "voice")]
+    #[test]
+    fn a_check_records_to_the_end_of_what_is_said() {
+        let mut app = quiet_app("wake-check-records");
+        let ctx = egui::Context::default();
+        app.active_tab = super::super::Tab::Main;
+        let pause = Duration::from_millis(u64::from(app.talk.settings.pause_ms));
+        // the question after the word (0.8 s of talking), and the word alone
+        let mut question = sound(0.8, true);
+        question.extend(sound(5.0, false));
+        for (after, at_least) in [
+            (question, Duration::from_millis(800) + pause),
+            (sound(5.0, false), pause.max(Duration::from_millis(1200))),
+        ] {
+            let (rec, heard, word_end) = heard_with(after);
+            app.begin_check(rec, heard, word_end, &ctx);
+            let began = Instant::now();
+            loop {
+                app.poll_check(&ctx);
+                assert!(app.talk.hands_free.is_none() && app.talk.listening.is_none());
+                assert!(app.active_tab == super::super::Tab::Main);
+                if !app.checking() || app.check_is_written() {
+                    break;
+                }
+                assert!(
+                    began.elapsed() < Duration::from_secs(10),
+                    "the check never ended"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let took = began.elapsed();
+            // a little early: the vad ends what was said a frame or two before the pause is whole
+            assert!(
+                took + Duration::from_millis(150) >= at_least,
+                "{took:?} < {at_least:?}"
+            );
+            assert!(took < at_least + Duration::from_secs(3), "{took:?}");
+            if !app.checking() {
+                // no speech model on this computer: dropped, the microphone kept for waiting
+                assert!(app.talk.wake.spare.take().is_some());
+            } else {
+                app.check_written(Ok("Something else entirely.".into()), &ctx);
+            }
+            assert!(app.chat.turns.is_empty() && app.talk.hands_free.is_none());
+        }
+    }
+
+    /// C237: a check gives its microphone to a conversation that starts meanwhile, with what was said after the word
+    /// (not the word), and whether the person is still talking.
+    #[cfg(feature = "voice")]
+    #[test]
+    fn a_check_gives_what_was_said_after_the_word() {
+        let mut app = quiet_app("wake-check-handed");
+        let ctx = egui::Context::default();
+        let rate = crate::voice::RATE as usize;
+        let mut after = sound(1.5, true);
+        after.extend(sound(3.0, false));
+        let (rec, heard, word_end) = heard_with(after);
+        let after_the_word = heard.len() - word_end;
+        app.begin_check(rec, heard, word_end, &ctx);
+        std::thread::sleep(Duration::from_millis(400));
+        app.poll_check(&ctx);
+        let (_rec, said, _vad, talking) = app.take_check_heard().expect("the check's microphone");
+        assert!(!app.checking());
+        assert!(talking, "the question goes on");
+        assert!(said.len() >= after_the_word + rate / 4, "{}", said.len());
+        assert!(said.len() < after_the_word + rate * 2, "{}", said.len());
+        assert!(app.take_check_heard().is_none());
+    }
+
     /// C237: woken by a sound very like the person's recordings (sure), it goes ahead however the speech model wrote
     /// the word; woken by the model, what does not begin with the word is still not for QuickAI.
     #[test]

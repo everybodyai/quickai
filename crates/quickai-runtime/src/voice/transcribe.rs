@@ -116,6 +116,17 @@ pub fn write_each(
     recordings: &[Vec<f32>],
     language: Option<String>,
 ) -> Vec<Result<String, String>> {
+    write_each_by(None, engine, model, recordings, language)
+}
+
+/// `write_each`, by `program` when one is given (a test's), else by the one `engine` is run by.
+fn write_each_by(
+    program: Option<&Path>,
+    engine: SpeechEngine,
+    model: &Path,
+    recordings: &[Vec<f32>],
+    language: Option<String>,
+) -> Vec<Result<String, String>> {
     let mut running: Option<Running> = None;
     let mut out = Vec::with_capacity(recordings.len());
     let mut failed: Option<String> = None;
@@ -131,7 +142,7 @@ pub fn write_each(
             samples: samples.clone(),
             language: language.clone(),
         };
-        match write_down(&mut running, job) {
+        match write_down_by(&mut running, job, program) {
             Ok(Written::Words { text, .. }) => out.push(Ok(text)),
             Ok(Written::Failed { why, .. }) => out.push(Err(why)),
             Err(why) => {
@@ -350,6 +361,15 @@ impl Running {
 }
 
 fn write_down(running: &mut Option<Running>, job: Job) -> Result<Written, String> {
+    write_down_by(running, job, None)
+}
+
+/// `write_down`, by `program` when one is given, else by the one the job's engine is run by.
+fn write_down_by(
+    running: &mut Option<Running>,
+    job: Job,
+    program: Option<&Path>,
+) -> Result<Written, String> {
     // too short to be words (a click of the button): nothing was said, and nothing need be started
     if job.samples.len() < RATE as usize / 4 {
         return Ok(Written::Words {
@@ -358,7 +378,10 @@ fn write_down(running: &mut Option<Running>, job: Job) -> Result<Written, String
             language: None,
         });
     }
-    let program = program_for(job.engine).ok_or_else(|| missing_for(job.engine))?;
+    let program = match program {
+        Some(p) => p.to_path_buf(),
+        None => program_for(job.engine).ok_or_else(|| missing_for(job.engine))?,
+    };
     // started, or started again for another model, another program, or after it stopped
     let current = running.as_mut().is_some_and(|r| {
         r.model == job.model && r.program == program && matches!(r.child.try_wait(), Ok(None))
@@ -492,6 +515,62 @@ mod tests {
             "Thank you for the recipe."
         );
         assert_eq!(clean("  What can I   cook?  "), "What can I cook?");
+    }
+
+    /// C237: each recording is written down in turn by one program, which ends after; one too short to be words is ""
+    /// without the program; a program that cannot be started is tried once, and each recording says why.
+    #[cfg(unix)]
+    #[test]
+    fn each_recording_is_written_down_in_turn() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::testkit::scratch("write-each");
+        let program = dir.join("fake-whisper");
+        // ready, then each request answered with its id and how many samples it was sent; started once
+        std::fs::write(
+            &program,
+            "#!/usr/bin/env python3\nimport json, os, sys\n\
+             with open(os.path.join(os.path.dirname(__file__), 'started'), 'a') as f: f.write('x')\n\
+             print(json.dumps({'ready': True}), flush=True)\n\
+             while True:\n    line = sys.stdin.buffer.readline().decode().split()\n\
+             \x20   if not line or line[0] != 'transcribe': break\n\
+             \x20   n = int(line[2]); sys.stdin.buffer.read(4 * n)\n\
+             \x20   print(json.dumps({'id': int(line[1]), 'text': f'heard {n}'}), flush=True)\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let recordings = vec![vec![0.1; 8000], vec![0.1; 100], vec![0.2; 12000]];
+        let written = write_each_by(
+            Some(&program),
+            SpeechEngine::Whisper,
+            Path::new("/nowhere/model.bin"),
+            &recordings,
+            Some("en".into()),
+        );
+        assert_eq!(
+            written,
+            vec![
+                Ok("heard 8000".to_string()),
+                Ok(String::new()),
+                Ok("heard 12000".to_string())
+            ]
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("started")).unwrap(),
+            "x",
+            "one program for all of them"
+        );
+        let none = dir.join("not-here");
+        let written = write_each_by(
+            Some(&none),
+            SpeechEngine::Whisper,
+            Path::new("/nowhere/model.bin"),
+            &[vec![0.1; 8000], vec![0.1; 8000]],
+            None,
+        );
+        assert_eq!(written.len(), 2);
+        assert!(written.iter().all(|w| w
+            .as_ref()
+            .is_err_and(|why| why.contains("could not be started"))));
     }
 
     /// A line with a character cut in two (whisper's made-up words do that) is read with the character replaced, and

@@ -178,8 +178,8 @@ has written down what you said and it begins with the word, or with a way it wro
 word as you say it; it does not verify who is speaking, and it is not a security feature. **Try it** also says, each
 time you said the word, whether it woke by your voice or by the model, was rejected, or was missed, and adds the missed
 ones to your recordings with one click. The recordings are kept in `~/.quickai/voice/wake-voice` (on Linux and macOS,
-readable by your user account alone) until you press **Forget it**. Learning uses quickai-voice 0.5.0 or later, which
-QuickAI downloads by itself when an older one is here.
+readable by your user account alone, as are the tries; QuickAI makes older ones so when it starts) until you press
+**Forget it**. Learning uses quickai-voice 0.5.0 or later, which QuickAI downloads by itself when an older one is here.
 
 All processing happens on your computer: [quickai-whisper](https://github.com/everybodyai/quickai-whisper), built on
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp), transcribes your speech on the processor. The speech model

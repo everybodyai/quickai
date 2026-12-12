@@ -95,9 +95,10 @@ policy creates any warranty or obligation beyond those terms.
   say it (**Forget it** removes them all). The sound of your voice is compared with these recordings each time QuickAI
   starts waiting; nothing learnt from it is stored. Learning is done on your computer, by quickai-voice and the speech
   model. Neither folder is sent anywhere. On Linux and macOS, both folders and their files are readable by your user
-  account alone; on Windows, they are in your user folder, with its permissions. Recognising the word by the sound of
-  your voice is designed to make the wake word work for your accent; it does not verify who is speaking, and another
-  person, or a recording of you, may still wake QuickAI.
+  account alone (QuickAI also makes those kept by an earlier version so, each time it starts); on Windows, they are in
+  your user folder, with its permissions. Recognising the word by the sound of your voice is designed to make the wake
+  word work for your accent; it does not verify who is speaking, and another person, or a recording of you, may still
+  wake QuickAI.
 - **Ollama, if you select it.** Ollama is a separate, MIT-licensed program that QuickAI downloads at your request
   (Settings, **Look up Ollama builds**); it is never included with the app.
   - QuickAI starts it as `ollama serve`, listening on `127.0.0.1` only, with `OLLAMA_NO_CLOUD=1` set. This variable
