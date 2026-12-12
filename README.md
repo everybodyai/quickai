@@ -164,13 +164,22 @@ response being read aloud out of what the microphone hears, with
 a quiet microphone and over a response. **Try it**, beside the word, records you saying it as often as you like, marks
 each time it would have woken, plays the recording back, and lets you mark where you said the word: it then suggests the
 setting of **Wakes** that catches them. Tries are kept in `~/.quickai/voice/wake-tries` on your computer, to tune the
-wake word with later, until you delete them. **Your voice** learns how you say the word: hold its button while you say it,
-a few times (or keep the words you marked in a try), and the ways the wake word's model hears you that are close to the
-word are listened for too. It says how many of your recordings wake it now and how many did before, checked one at a
+wake word with later, until you delete them. **Your voice** learns how you say the word: hold its button while you say
+it, a few times (or keep the words you marked in a try), and the ways the wake word's model hears you that are close to
+the word are listened for too. It says how many of your recordings wake it now and how many did before, checked one at a
 time against what the others taught; on ten voices saying "Sebastian", what was learnt from two recordings took the
-third from 15 of 30 woken to 25 of 30, with none of 20 recordings of other speech waking it. The recordings are kept in
-`~/.quickai/voice/wake-voice` until you press **Forget it**. Learning uses quickai-voice 0.5.0 or later, which QuickAI
-downloads by itself when an older one is here.
+third from 15 of 30 woken to 25 of 30, with none of 20 recordings of other speech waking it. With four recordings or
+more, QuickAI also knows the word by the sound of your voice, compared with your recordings, which helps most when the
+wake word's model does not understand your accent: about eight, said from where you usually sit, work well, and a few
+more on another day help most. On one person's 48 recordings of "Sebastian", made in three sittings, of which the wake
+word's model recognised 5, the recordings of one sitting recognised 57 of 67 from the others (between 11 of 19 and 10 of
+10 for each pair). A sound only somewhat like your recordings is checked first: nothing happens until the speech model
+has written down what you said and it begins with the word, or with a way it wrote your recordings. This recognises the
+word as you say it; it does not verify who is speaking, and it is not a security feature. **Try it** also says, each
+time you said the word, whether it woke by your voice or by the model, was rejected, or was missed, and adds the missed
+ones to your recordings with one click. The recordings are kept in `~/.quickai/voice/wake-voice` (on Linux and macOS,
+readable by your user account alone) until you press **Forget it**. Learning uses quickai-voice 0.5.0 or later, which
+QuickAI downloads by itself when an older one is here.
 
 All processing happens on your computer: [quickai-whisper](https://github.com/everybodyai/quickai-whisper), built on
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp), transcribes your speech on the processor. The speech model

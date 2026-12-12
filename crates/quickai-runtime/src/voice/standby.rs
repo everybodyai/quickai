@@ -4,6 +4,11 @@
 //! as quickai-voice is for reading aloud. In a quiet room only the loudness check runs. The window is not woken until
 //! the word is heard, and then gets the microphone's recording, still running, with the stretch so far, so that what
 //! is said right after the word ("Sebastian, what time is it") is not lost.
+//!
+//! Beside the spotter, the same stretches go to the person's own voice (C237, `wake_sound`), when they recorded the word
+//! enough times: either may wake QuickAI. A wake by the spotter, or by a sound very like the recordings, is sure; one by
+//! a sound merely like them may be a word that sounds alike, and the window has the speech model check it before
+//! anything shows.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -20,13 +25,15 @@ use serde_json::Value;
 use super::capture::{MicError, Recording};
 use super::settings::WAKE_MODEL;
 use super::vad::{Heard, Vad};
+use super::wake_sound::Matcher;
 use super::RATE;
 
 /// How often the thread takes the microphone's samples: ten times a second.
 const BLOCK: Duration = Duration::from_millis(100);
-/// The sound kept from before a stretch began (the start of a word comes before it is loud enough), and the most a
-/// stretch may last before it is begun again.
-const PRE_ROLL: usize = RATE as usize * 6 / 10;
+/// The sound kept from before a stretch began (the start of a word comes before it is loud enough: a whole second, so
+/// that the person's voice is compared with all of the word, C237), and the most a stretch may last before it is begun
+/// again.
+const PRE_ROLL: usize = RATE as usize;
 const LONGEST_STRETCH: usize = RATE as usize * 15;
 /// The quiet that ends a stretch.
 const STRETCH_QUIET_MS: u32 = 600;
@@ -39,6 +46,9 @@ const KEPT: usize = RATE as usize * 2;
 /// How long after the word's end the spotter tells it (`at` is how much of the stretch it had been given then): 0.28 to
 /// 0.52 s for "Sebastian" said by ten voices, about 0.55 s for "lovely child" (2026-12-04).
 pub const FOUND_AFTER: f64 = 0.4;
+/// How long a match by sound that is not sure waits for the spotter to tell the word too (it tells it up to 0.55 s after
+/// the word's end, the sound 0.12 s after): woken by the spotter, it is sure, and nothing needs checking.
+const SPOTTER_GRACE: usize = RATE as usize / 2;
 
 /// quickai-voice `--wake`, running with the wake word's model.
 pub struct Spotter {
@@ -387,13 +397,35 @@ pub fn model_dir() -> Option<PathBuf> {
         .and_then(|first| first.parent().map(Path::to_path_buf))
 }
 
+/// How the word was heard.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum By {
+    /// The wake word's model (the spotter), with the word's spelling or one learnt of the person's.
+    Model,
+    /// Its sound, like the person's own recordings of it (`wake_sound`): how far from the nearest.
+    Sound(f32),
+}
+
+/// The person's own voice listened for (C237): what compares the sound with their recordings, and how near it must come
+/// (`Voice::threshold_at`).
+pub struct Sound {
+    pub matcher: Matcher,
+    pub threshold: f32,
+}
+
 /// How waiting ended.
 pub enum Outcome {
     /// It was stopped.
     Stopped,
-    /// The word was heard: the stretch it was heard in (from the half second before it began), and where the word
-    /// ended in it.
-    Woke { samples: Vec<f32>, word_end: usize },
+    /// The word was heard: the stretch it was heard in (from a second before it began), where the word ended in it, and
+    /// how it was heard. Not `sure` (a sound merely like the person's recordings), what is said must be checked before
+    /// anything shows.
+    Woke {
+        samples: Vec<f32>,
+        word_end: usize,
+        by: By,
+        sure: bool,
+    },
     /// The voice program failed.
     Failed(String),
     /// The microphone stopped.
@@ -415,19 +447,21 @@ pub struct Standby {
 }
 
 impl Standby {
-    /// Waits on `rec` with `spotter` (given its keywords) at `threshold`; `wake` is called when it ends by itself (the
-    /// word was heard, or something failed), for the window to look.
+    /// Waits on `rec` with `spotter` (given its keywords) at `threshold`, and for the person's own voice (`sound`) when
+    /// it is known; `wake` is called when it ends by itself (the word was heard, or something failed), for the window to
+    /// look.
     pub fn start(
         rec: Recording,
         spotter: Spotter,
         threshold: f32,
+        sound: Option<Sound>,
         wake: impl Fn() + Send + 'static,
     ) -> Standby {
         let stop = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicBool::new(false));
         let (s, d) = (Arc::clone(&stop), Arc::clone(&done));
         let worker = std::thread::spawn(move || {
-            let parts = wait(rec, spotter, threshold, &s);
+            let parts = wait(rec, spotter, threshold, sound, &s);
             d.store(true, Ordering::SeqCst);
             if !s.load(Ordering::SeqCst) {
                 wake();
@@ -462,17 +496,40 @@ impl Drop for Standby {
     }
 }
 
-/// The thread: stretches of sound to the spotter until it hears the word, or is stopped.
-fn wait(rec: Recording, mut spotter: Spotter, threshold: f32, stop: &AtomicBool) -> Parts {
+/// The thread: stretches of sound to the spotter (and the person's voice) until it hears the word, or is stopped.
+fn wait(
+    rec: Recording,
+    mut spotter: Spotter,
+    threshold: f32,
+    mut sound: Option<Sound>,
+    stop: &AtomicBool,
+) -> Parts {
     let mut vad = Vad::with_least_voice(STRETCH_QUIET_MS, LEAST_VOICE);
     let mut kept: VecDeque<f32> = VecDeque::with_capacity(KEPT + RATE as usize);
     // the stretch being heard, and the one before it (the word may be told after its stretch ended)
     let mut stretch: Option<Vec<f32>> = None;
     let mut last: Vec<f32> = Vec::new();
+    // a match by sound that is not sure, while the spotter may still tell the word: its distance, where the word ended
+    // in the stretch, and how long the stretch was then
+    let mut pending: Option<(f32, usize, usize)> = None;
     let failed = |rec, spotter, why: String| Parts {
         rec,
         spotter,
         outcome: Outcome::Failed(why),
+    };
+    let woke = |rec, spotter, samples: Vec<f32>, word_end: usize, by, sure| Parts {
+        rec,
+        spotter,
+        outcome: Outcome::Woke {
+            word_end: word_end.min(samples.len()),
+            samples,
+            by,
+            sure,
+        },
+    };
+    let pre_roll = |kept: &VecDeque<f32>| -> Vec<f32> {
+        let from = kept.len().saturating_sub(PRE_ROLL);
+        kept.range(from..).copied().collect()
     };
     // what it said of the last stretch after the word was taken (the end of it) is not this waiting's
     if let Err(why) = spotter.drain() {
@@ -498,16 +555,22 @@ fn wait(rec: Recording, mut spotter: Spotter, threshold: f32, stop: &AtomicBool)
             };
         }
         let fresh = rec.take();
+        let mut heard = Heard::Nothing;
+        // the word by its sound in what came: its distance, and the second of the stretch it ended at
+        let mut found = None;
         if !fresh.is_empty() {
             kept.extend(fresh.iter().copied());
             while kept.len() > KEPT {
                 kept.pop_front();
             }
-            let heard = vad.push(&fresh);
+            heard = vad.push(&fresh);
             let sent = match &mut stretch {
                 None if heard == Heard::Began => {
-                    let from = kept.len().saturating_sub(PRE_ROLL);
-                    let pre: Vec<f32> = kept.range(from..).copied().collect();
+                    let pre = pre_roll(&kept);
+                    if let Some(s) = &mut sound {
+                        s.matcher.reset();
+                        found = s.matcher.push(&pre, s.threshold);
+                    }
                     let r = spotter.begin(threshold).and_then(|()| spotter.audio(&pre));
                     stretch = Some(pre);
                     r
@@ -515,26 +578,28 @@ fn wait(rec: Recording, mut spotter: Spotter, threshold: f32, stop: &AtomicBool)
                 None => Ok(()),
                 Some(s) => {
                     s.extend_from_slice(&fresh);
-                    let mut r = spotter.audio(&fresh);
-                    if heard == Heard::Ended || s.len() > LONGEST_STRETCH {
-                        r = r.and_then(|()| spotter.end());
-                        let long = s.len() > LONGEST_STRETCH;
-                        last = stretch.take().unwrap_or_default();
-                        // still talking after a long stretch: it begins again, with the sound before
-                        if long && heard != Heard::Ended {
-                            let from = kept.len().saturating_sub(PRE_ROLL);
-                            let pre: Vec<f32> = kept.range(from..).copied().collect();
-                            r = r
-                                .and_then(|()| spotter.begin(threshold))
-                                .and_then(|()| spotter.audio(&pre));
-                            stretch = Some(pre);
-                        }
+                    if let Some(m) = &mut sound {
+                        found = m.matcher.push(&fresh, m.threshold);
                     }
-                    r
+                    spotter.audio(&fresh)
                 }
             };
             if let Err(why) = sent {
                 return failed(rec, spotter, why);
+            }
+        }
+        let length = stretch.as_ref().map_or(0, Vec::len);
+        let ending = stretch.is_some() && (heard == Heard::Ended || length > LONGEST_STRETCH);
+        // the word by its sound: very like the recordings, it wakes at once; else the spotter has a moment to tell it
+        if let (Some((distance, at)), Some(s)) = (found, &sound) {
+            let end = (at * f64::from(RATE)) as usize;
+            if distance <= s.matcher.voice().sure {
+                let samples = stretch.take().unwrap_or_default();
+                let _ = spotter.end();
+                return woke(rec, spotter, samples, end, By::Sound(distance), true);
+            }
+            if pending.is_none() {
+                pending = Some((distance, end, length));
             }
         }
         match spotter.woken() {
@@ -546,16 +611,43 @@ fn wait(rec: Recording, mut spotter: Spotter, threshold: f32, stop: &AtomicBool)
                     }
                     None => std::mem::take(&mut last),
                 };
-                let word_end =
-                    (((at - FOUND_AFTER).max(0.0) * f64::from(RATE)) as usize).min(samples.len());
-                return Parts {
-                    rec,
-                    spotter,
-                    outcome: Outcome::Woke { samples, word_end },
-                };
+                let word_end = ((at - FOUND_AFTER).max(0.0) * f64::from(RATE)) as usize;
+                return woke(rec, spotter, samples, word_end, By::Model, true);
             }
             Ok(None) => {}
             Err(why) => return failed(rec, spotter, why),
+        }
+        if let Some((distance, end, then)) = pending {
+            if ending || length >= then + SPOTTER_GRACE || stretch.is_none() {
+                let samples = match stretch.take() {
+                    Some(s) => {
+                        let _ = spotter.end();
+                        s
+                    }
+                    None => std::mem::take(&mut last),
+                };
+                return woke(rec, spotter, samples, end, By::Sound(distance), false);
+            }
+        }
+        if ending {
+            let mut r = spotter.end();
+            last = stretch.take().unwrap_or_default();
+            // still talking after a long stretch: it begins again, with the sound before
+            if heard != Heard::Ended {
+                let pre = pre_roll(&kept);
+                // what the sound before holds was heard already: it is only where the next match may begin
+                if let Some(s) = &mut sound {
+                    s.matcher.reset();
+                    let _ = s.matcher.push(&pre, s.threshold);
+                }
+                r = r
+                    .and_then(|()| spotter.begin(threshold))
+                    .and_then(|()| spotter.audio(&pre));
+                stretch = Some(pre);
+            }
+            if let Err(why) = r {
+                return failed(rec, spotter, why);
+            }
         }
     }
 }
@@ -658,12 +750,27 @@ while True:
     }
 
     fn waited(fake: &Fake, program: &str, sound: Vec<f32>, within: Duration) -> (Parts, bool) {
+        waited_for(fake, program, sound, None, within)
+    }
+
+    /// `waited`, listening for the person's own voice too.
+    fn waited_for(
+        fake: &Fake,
+        program: &str,
+        sound: Vec<f32>,
+        voice: Option<crate::voice::wake_sound::Voice>,
+        within: Duration,
+    ) -> (Parts, bool) {
         let woken = Arc::new(AtomicUsize::new(0));
         let w = Arc::clone(&woken);
         let standby = Standby::start(
             Recording::of_samples(sound),
             fake.spotter(program).unwrap(),
             0.25,
+            voice.map(|v| Sound {
+                threshold: v.threshold_at(0.5),
+                matcher: Matcher::new(v),
+            }),
             move || {
                 w.fetch_add(1, Ordering::SeqCst);
             },
@@ -697,9 +804,16 @@ while True:
             Duration::from_secs(10),
         );
         assert!(finished, "it ended by itself");
-        let Outcome::Woke { samples, word_end } = parts.outcome else {
+        let Outcome::Woke {
+            samples,
+            word_end,
+            by,
+            sure,
+        } = parts.outcome
+        else {
             panic!("it did not wake");
         };
+        assert_eq!((by, sure), (By::Model, true));
         // the stretch begins in the quiet before the word (the pre-roll), and the word ends inside it
         assert!(
             samples[..RATE as usize / 4].iter().all(|s| *s == 0.0),
@@ -727,6 +841,108 @@ while True:
         wait_until(Duration::from_secs(2), "more sound", || {
             !parts.rec.take().is_empty()
         });
+    }
+
+    /// The person's voice (C237): recordings of a made-up word, as `wake_sound`'s tests make them.
+    fn own_voice() -> crate::voice::wake_sound::Voice {
+        use crate::voice::wake_sound::tests::{word, IT};
+        let said: Vec<Vec<f32>> = [0.9, 0.95, 1.0, 1.05, 1.12]
+            .iter()
+            .map(|p| word(&IT, *p, 0.2))
+            .collect();
+        crate::voice::wake_sound::Voice::learn(&said).unwrap()
+    }
+
+    /// The word said quietly (too quiet for the stand-in spotter, which wakes on 0.7 s of loud sound) after a second of
+    /// quiet and another word, then quiet: the sound, and the second the word ends at.
+    fn said_quietly() -> (Vec<f32>, f64) {
+        use crate::voice::wake_sound::tests::{word, IT, OTHER};
+        let mut sound = vec![0.0; RATE as usize];
+        sound.extend(word(&OTHER, 1.0, 0.1));
+        sound.extend(word(&IT, 1.02, 0.1));
+        let end = sound.len() as f64 / f64::from(RATE);
+        sound.extend(vec![0.0; RATE as usize * 3]);
+        (sound, end)
+    }
+
+    /// C237: the person's own voice wakes it while the spotter stays silent: the word very like the recordings is sure,
+    /// and the stretch comes back with where the word ended (its end, not the spotter's delay after it).
+    #[test]
+    fn p3_i92_the_persons_voice_wakes_it_while_the_spotter_is_silent() {
+        if !python() {
+            return;
+        }
+        let fake = Fake::new("standby-sound");
+        let (sound, _) = said_quietly();
+        let (parts, finished) = waited_for(
+            &fake,
+            "quickai-voice",
+            sound,
+            Some(own_voice()),
+            Duration::from_secs(10),
+        );
+        assert!(finished, "it ended by itself");
+        let Outcome::Woke {
+            samples,
+            word_end,
+            by,
+            sure,
+        } = parts.outcome
+        else {
+            panic!("it did not wake");
+        };
+        assert!(matches!(by, By::Sound(d) if d < 0.5), "{by:?}");
+        assert!(sure, "a sound this like the recordings is sure");
+        // the word is the last sound in the stretch: where it ends is where the sound does
+        let last = samples
+            .iter()
+            .rposition(|s| s.abs() > 1e-6)
+            .expect("the word is in the stretch");
+        let off = (word_end as f64 - last as f64).abs() / f64::from(RATE);
+        assert!(off < 0.15, "the word ends {off} s from where it was said");
+        // the stretch began a second before the sound did
+        assert!(samples[..RATE as usize / 2].iter().all(|s| *s == 0.0));
+        // the spotter was given the same stretch, and stayed silent
+        let calls = fake.calls();
+        assert!(calls.iter().any(|c| c.starts_with("begin")), "{calls:?}");
+        assert!(calls.iter().any(|c| c.starts_with("audio")), "{calls:?}");
+    }
+
+    /// C237: a sound merely like the recordings (here, nothing counts as sure) waits a moment for the spotter, then wakes
+    /// it as not sure, for the window to check; without the person's voice the same sound does not wake it.
+    #[test]
+    fn a_sound_merely_like_the_recordings_wakes_it_unsure() {
+        if !python() {
+            return;
+        }
+        let fake = Fake::new("standby-sound-unsure");
+        let (sound, end) = said_quietly();
+        let mut voice = own_voice();
+        voice.sure = 0.0;
+        let (parts, finished) = waited_for(
+            &fake,
+            "quickai-voice",
+            sound.clone(),
+            Some(voice),
+            Duration::from_secs(10),
+        );
+        assert!(finished);
+        let Outcome::Woke {
+            samples,
+            word_end,
+            by,
+            sure,
+        } = parts.outcome
+        else {
+            panic!("it did not wake");
+        };
+        assert!(matches!(by, By::Sound(_)) && !sure, "{by:?} {sure}");
+        let began = samples.iter().position(|s| s.abs() > 1e-6).unwrap();
+        let word_at = (began as f64 + (end - 1.0) * f64::from(RATE)) as usize;
+        let off = (word_end as f64 - word_at as f64).abs() / f64::from(RATE);
+        assert!(off < 0.15, "{off}");
+        let (parts, finished) = waited(&fake, "quickai-voice", sound, Duration::from_millis(2500));
+        assert!(!finished && matches!(parts.outcome, Outcome::Stopped));
     }
 
     /// C231: silence never reaches the spotter (it is not even told a stretch began), and waiting that is stopped gives
@@ -806,11 +1022,15 @@ while True:
             Recording::of_samples(sound),
             spotter,
             threshold,
+            None,
             move || w.store(true, Ordering::SeqCst),
         );
         wait_until(Duration::from_secs(30), "the word", || standby.finished());
         let parts = standby.stop().unwrap();
-        let Outcome::Woke { samples, word_end } = parts.outcome else {
+        let Outcome::Woke {
+            samples, word_end, ..
+        } = parts.outcome
+        else {
             panic!("it did not wake");
         };
         assert!(woken.load(Ordering::SeqCst));

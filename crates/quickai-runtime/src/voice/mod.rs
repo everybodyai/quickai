@@ -12,6 +12,8 @@
 //! - `voices`: the voices to read aloud with, none of them shipped: packs to download, and the person's own.
 //! - `standby`, `wake_word`, `conversation`: the wake word (C231): waiting for it at little cost, the word as the
 //!   spotter knows it, and when a spoken conversation it started is over.
+//! - `wake_learn`, `wake_sound`, `wake_try`: how the person says the wake word (C234, C237): their recordings of it, the
+//!   word known by the sound of their voice, and Settings' Try it.
 //!
 //! Nothing of it leaves the computer: the microphone's samples go to the speech program beside the app, and the
 //! answers to the system's speech program.
@@ -29,6 +31,8 @@ pub mod transcribe;
 pub mod vad;
 #[cfg(feature = "voice")]
 pub mod wake_learn;
+#[cfg(feature = "voice")]
+pub mod wake_sound;
 #[cfg(feature = "voice")]
 pub mod wake_try;
 // reading aloud, which every build has

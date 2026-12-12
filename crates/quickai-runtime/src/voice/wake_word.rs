@@ -255,14 +255,9 @@ pub fn words_of(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// What was said after the wake word, when what was written down begins with it (after words like "hey" or "OK");
-/// `None` when it does not: the spotter woke on something else. The words after it keep their writing.
-pub fn after_wake_word(text: &str, word: &str) -> Option<String> {
-    let wanted: String = words_of(word).concat();
-    if wanted.is_empty() {
-        return None;
-    }
-    // where each word of the text begins and ends, to give back the rest as it was written
+/// Where each word of `text` begins and ends (letters and digits, an apostrophe kept), to give back what follows a word
+/// as it was written.
+fn word_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut start = None;
     for (i, c) in text.char_indices() {
@@ -279,6 +274,17 @@ pub fn after_wake_word(text: &str, word: &str) -> Option<String> {
     if let Some(s) = start {
         spans.push((s, text.len()));
     }
+    spans
+}
+
+/// What was said after the wake word, when what was written down begins with it (after words like "hey" or "OK");
+/// `None` when it does not: the spotter woke on something else. The words after it keep their writing.
+pub fn after_wake_word(text: &str, word: &str) -> Option<String> {
+    let wanted: String = words_of(word).concat();
+    if wanted.is_empty() {
+        return None;
+    }
+    let spans = word_spans(text);
     let lower: Vec<String> = spans
         .iter()
         .map(|&(s, e)| text[s..e].to_lowercase())
@@ -304,6 +310,81 @@ pub fn after_wake_word(text: &str, word: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// What was said after the wake word, when what was written down begins with it ([`after_wake_word`]) or with one of the
+/// ways the speech model wrote the person's own recordings of it (`written`, as [`written_spellings`] keeps them: C237).
+/// A spelling is matched as whole words, after a lead-in or two ("hey"), the longest first; the rest keeps its writing.
+/// `None` when it begins with neither. Wherever what was written down is checked for the word, this is the check.
+pub fn after_wake_word_or(text: &str, word: &str, written: &[String]) -> Option<String> {
+    if let Some(rest) = after_wake_word(text, word) {
+        return Some(rest);
+    }
+    let mut spellings: Vec<Vec<String>> = written
+        .iter()
+        .map(|w| words_of(w))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if spellings.is_empty() {
+        return None;
+    }
+    let letters = |s: &Vec<String>| s.iter().map(|w| w.chars().count()).sum::<usize>();
+    spellings.sort_by_key(|s| std::cmp::Reverse((letters(s), s.len())));
+    let spans = word_spans(text);
+    let lower: Vec<String> = spans
+        .iter()
+        .map(|&(s, e)| text[s..e].to_lowercase())
+        .collect();
+    for first in 0..lower.len().min(3) {
+        if lower[..first]
+            .iter()
+            .any(|w| !LEAD_INS.contains(&w.as_str()))
+        {
+            break;
+        }
+        for spelling in &spellings {
+            let end = first + spelling.len();
+            if lower.get(first..end) == Some(spelling.as_slice()) {
+                let rest = spans.get(end).map_or("", |&(s, _)| &text[s..]);
+                return Some(rest.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// The fewest and most letters a way the speech model wrote the word may have to be kept.
+const WRITTEN_LETTERS: std::ops::RangeInclusive<usize> = 3..=24;
+/// The most ways of writing it that are kept, the most written first.
+pub const MOST_WRITTEN: usize = 16;
+
+/// The ways the speech model wrote the person's recordings of `word` (`texts`, one for each) that the check after a wake
+/// accepts besides the word itself (C237): each in lower case, its words as written, kept when it has 3 to 24 letters,
+/// [`after_wake_word`] does not accept it already, and it is not only words said before the wake word ("okay", which
+/// would accept nearly anything). The most written come first, and repeats are left out.
+pub fn written_spellings(word: &str, texts: &[String]) -> Vec<String> {
+    let mut counted: Vec<(String, usize)> = Vec::new();
+    for text in texts {
+        let words = words_of(text);
+        let letters: usize = words.iter().map(|w| w.chars().count()).sum();
+        if !WRITTEN_LETTERS.contains(&letters)
+            || after_wake_word(text, word).is_some()
+            || words.iter().all(|w| LEAD_INS.contains(&w.as_str()))
+        {
+            continue;
+        }
+        let spelling = words.join(" ");
+        match counted.iter_mut().find(|(s, _)| *s == spelling) {
+            Some((_, k)) => *k += 1,
+            None => counted.push((spelling, 1)),
+        }
+    }
+    counted.sort_by_key(|c| std::cmp::Reverse(c.1));
+    counted
+        .into_iter()
+        .take(MOST_WRITTEN)
+        .map(|(s, _)| s)
+        .collect()
 }
 
 /// `heard` is `wanted` as a speech model might write it: at most one letter in four different.
@@ -548,6 +629,87 @@ mod tests {
         assert!(!short("Sebastian"));
         assert!(threshold(0.5, false) > threshold(1.0, false));
         assert!(threshold(0.5, true) > threshold(0.5, false));
+    }
+
+    /// C237: the ways the speech model wrote a person's recordings of the word are kept when they are not the word as
+    /// it is accepted already, nor too short or long, nor only a lead-in; the most written first, each once.
+    #[test]
+    fn p3_i90_the_ways_whisper_wrote_the_word_are_kept_or_refused() {
+        let texts: Vec<String> = [
+            "Bastion.",
+            "Sebastian.",
+            "Sebastien!",
+            "The best one.",
+            "Bastion",
+            "Okay.",
+            "Hi.",
+            "",
+            "Sa",
+            "This is far too long a sentence to be the word",
+            "Sebastián.",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            written_spellings("Sebastian", &texts),
+            vec!["bastion".to_string(), "the best one".into()],
+            "“Sebastien” and “Sebastián” are accepted as the word already"
+        );
+        assert!(written_spellings("Sebastian", &[]).is_empty());
+        let many: Vec<String> = (0..40).map(|k| format!("word{k:02}")).collect();
+        assert_eq!(written_spellings("Sebastian", &many).len(), MOST_WRITTEN);
+    }
+
+    /// C237: what was written down begins with the word, or with a way the speech model wrote the person's recordings:
+    /// whole words only, after a lead-in, the longest spelling first, and the rest of the sentence as it was written.
+    #[test]
+    fn what_was_written_may_begin_with_a_learnt_spelling() {
+        let w = "Sebastian";
+        let learnt = vec![
+            "bastion".to_string(),
+            "the best".into(),
+            "the best one".into(),
+        ];
+        assert_eq!(
+            after_wake_word_or("Bastion, what time is it?", w, &learnt).as_deref(),
+            Some("what time is it?")
+        );
+        assert_eq!(
+            after_wake_word_or("Hey Bastion. Set a timer, please.", w, &learnt).as_deref(),
+            Some("Set a timer, please.")
+        );
+        // the longest first: "the best one", not "the best"
+        assert_eq!(
+            after_wake_word_or("The best one, what's the weather?", w, &learnt).as_deref(),
+            Some("what's the weather?")
+        );
+        assert_eq!(
+            after_wake_word_or("The best, what's the weather?", w, &learnt).as_deref(),
+            Some("what's the weather?")
+        );
+        assert_eq!(
+            after_wake_word_or("Bastion.", w, &learnt).as_deref(),
+            Some("")
+        );
+        // whole words only
+        assert_eq!(after_wake_word_or("Bastions are here", w, &learnt), None);
+        assert_eq!(after_wake_word_or("The bestseller list", w, &learnt), None);
+        // not in the middle of something said to someone else
+        assert_eq!(
+            after_wake_word_or("and then Bastion said hello", w, &learnt),
+            None
+        );
+        // the word itself is still accepted, with nothing learnt or with spellings
+        assert_eq!(
+            after_wake_word_or("Sebastian, what time is it?", w, &[]).as_deref(),
+            Some("what time is it?")
+        );
+        assert_eq!(
+            after_wake_word_or("Sebastien. Set a timer.", w, &learnt).as_deref(),
+            Some("Set a timer.")
+        );
+        assert_eq!(after_wake_word_or("Bastion, hi", w, &[]), None);
     }
 
     #[test]

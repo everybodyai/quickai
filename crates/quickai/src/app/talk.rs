@@ -95,6 +95,9 @@ pub(super) struct HandsFree {
     pub(super) spoke: bool,
     /// The greeting being said after the wake word said alone: it listens for the question once it is over.
     pub(super) greeting: Option<Greeting>,
+    /// Woken by a sound very like the person's own recordings of the word (C237): what is written down goes on even
+    /// when the speech model wrote the word otherwise.
+    pub(super) by_sound: bool,
 }
 
 /// The greeting QuickAI says when the wake word is said alone (C231).
@@ -138,6 +141,7 @@ impl HandsFree {
             model_closed: false,
             spoke: false,
             greeting: None,
+            by_sound: false,
         }
     }
 }
@@ -152,6 +156,21 @@ pub(super) struct Reading {
     /// An answer still being written: its sentences as they come, and how much of its text was taken.
     feed: Option<(SentenceFeed, usize)>,
     pub(super) hands_free: bool,
+}
+
+#[cfg(test)]
+impl Reading {
+    /// An answer being read aloud, at its first sentence, for a test.
+    pub(super) fn of(turn: usize, hands_free: bool) -> Self {
+        Reading {
+            utterance: 1,
+            turn,
+            sentences: vec!["A long answer.".into()],
+            index: Some(0),
+            feed: None,
+            hands_free,
+        }
+    }
 }
 
 impl Reading {
@@ -428,6 +447,18 @@ impl App {
         speech_model(&self.talk.settings.model).unwrap_or(&SPEECH_MODELS[0])
     }
 
+    /// What writes down what is said here: the chosen model's engine and file, and the language spoken; `None` when it
+    /// cannot (`speech_ready`).
+    #[cfg_attr(not(feature = "voice"), allow(dead_code))]
+    pub(super) fn speech_to_text(&self) -> Option<(SpeechEngine, PathBuf, Option<String>)> {
+        let model = self.speech_model_path()?;
+        Some((
+            self.speech_model_now().engine,
+            model,
+            self.talk.settings.language.clone(),
+        ))
+    }
+
     /// The chosen model's file, when it can write down here (`speech_ready`).
     fn speech_model_path(&self) -> Option<PathBuf> {
         let model = self.speech_model_now();
@@ -664,27 +695,48 @@ impl App {
                 }
                 return;
             }
-            // the microphone the wake word waits on is taken over, rather than a second one opened (C231)
-            let rec = match self.take_standby_recording() {
-                Some(rec) => Ok(rec),
-                None => capture::start(self.talk.settings.microphone.as_deref()),
+            // a conversation listening for more while a wake was being checked (C237) goes on from what was said after the
+            // word, on the same microphone
+            let handed = if purpose == Purpose::HandsFree {
+                self.take_check_heard()
+            } else {
+                None
+            };
+            let rec = match handed {
+                Some(h) => Ok(h),
+                // the microphone the wake word waits on is taken over, rather than a second one opened (C231); the pause
+                // that ends what was said is the person's (Settings › Voice)
+                None => match self.take_standby_recording() {
+                    Some(rec) => Ok(rec),
+                    None => capture::start(self.talk.settings.microphone.as_deref()),
+                }
+                .map(|rec| {
+                    (
+                        rec,
+                        Vec::new(),
+                        Vad::new(self.talk.settings.pause_ms),
+                        false,
+                    )
+                }),
             };
             match rec {
-                Ok(rec) => {
+                Ok((rec, samples, vad, talking)) => {
                     self.talk.card = None;
                     if purpose == Purpose::HandsFree {
                         if let Some(hf) = &mut self.talk.hands_free {
-                            hf.spoke = false;
+                            hf.spoke = talking;
+                            if talking {
+                                hf.follow_up = None;
+                            }
                         }
                     }
                     self.talk.listening = Some(Listening {
                         rec,
                         purpose,
                         started: Instant::now(),
-                        samples: Vec::new(),
-                        // the pause that ends what was said is the person's (Settings › Voice)
-                        vad: Vad::new(self.talk.settings.pause_ms),
-                        voiced: false,
+                        voiced: talking || !samples.is_empty(),
+                        samples,
+                        vad,
                         levels: VecDeque::new(),
                     });
                     ctx.request_repaint();
@@ -727,19 +779,9 @@ impl App {
             if !keep {
                 return;
             }
-            let Some(model) = self.speech_model_path() else {
+            let Some(id) = self.write_down(samples, ctx) else {
                 return;
             };
-            let engine = self.speech_model_now().engine;
-            let language = self.talk.settings.language.clone();
-            self.talk.next += 1;
-            let id = self.talk.next;
-            let wake = ctx.clone();
-            let transcriber = self
-                .talk
-                .transcriber
-                .get_or_insert_with(|| Transcriber::new(move || wake.request_repaint()));
-            transcriber.write(id, engine, &model, samples, language);
             self.talk.writing = Some((id, l.purpose));
             if let Some(hf) = &mut self.talk.hands_free {
                 hf.phase = Phase::Writing;
@@ -749,6 +791,22 @@ impl App {
         {
             let _ = (keep, ctx);
         }
+    }
+
+    /// Has `samples` written down by the speech model, on its thread: the id its words come back with, or `None` when
+    /// nothing can write down here.
+    #[cfg(feature = "voice")]
+    pub(super) fn write_down(&mut self, samples: Vec<f32>, ctx: &egui::Context) -> Option<u64> {
+        let (engine, model, language) = self.speech_to_text()?;
+        self.talk.next += 1;
+        let id = self.talk.next;
+        let wake = ctx.clone();
+        let transcriber = self
+            .talk
+            .transcriber
+            .get_or_insert_with(|| Transcriber::new(move || wake.request_repaint()));
+        transcriber.write(id, engine, &model, samples, language);
+        Some(id)
     }
 
     #[cfg(feature = "voice")]
@@ -870,6 +928,11 @@ impl App {
                 Written::Words { id, text, .. } => (id, Ok(text)),
                 Written::Failed { id, why } => (id, Err(why)),
             };
+            // what a wake that was not sure heard (C237)
+            if self.check_writes(id) {
+                self.check_written(result, ctx);
+                continue;
+            }
             let Some((wanted, purpose)) = self.talk.writing else {
                 continue;
             };
@@ -1219,7 +1282,7 @@ impl App {
     }
 
     /// What hands-free heard: sent, or listened for again when it was nothing.
-    fn hands_free_heard(&mut self, text: String, ctx: &egui::Context) {
+    pub(super) fn hands_free_heard(&mut self, text: String, ctx: &egui::Context) {
         if self.talk.hands_free.is_none() {
             return;
         }

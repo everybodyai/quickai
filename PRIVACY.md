@@ -1,6 +1,6 @@
 # Privacy policy: QuickAI
 
-_Last updated: 2026-12-08_
+_Last updated: 2026-12-12_
 
 QuickAI ("the app") is a desktop application for running language models on your own computer. You select a model,
 start it, and chat with it in your browser or from another program on the same computer. The app can run models with
@@ -79,16 +79,25 @@ policy creates any warranty or obligation beyond those terms.
   While it is on, the microphone stays open and the system's microphone light stays on. While QuickAI waits for the
   word, the microphone's sound stays on this computer: only the last two seconds are kept, in memory, and the stretches
   in which someone may be speaking are given to quickai-voice, which runs on your computer, makes no network
-  connections, and only says whether it heard the word. Nothing is written down, stored or sent while it waits. After the
-  word, what you say is written down on this computer, as with the microphone button, and the words are sent to the
-  model that answers, wherever it runs, as any message you type. The conversation ends by itself; a word that sounds
-  like the wake word can start one by mistake, in which case what was said is written down on this computer and is not
-  sent if it does not begin with the wake word. The chip at the top right of the chat pauses it. Two parts of Settings ›
-  Voice keep recordings on this computer, and only when you use them: **Try it** keeps each try (the recording, and where
-  it would have woken and where you marked the word) in `~/.quickai/voice/wake-tries`, the newest 20, so that you can play
-  it back (**Delete them** removes them); **Your voice** keeps the recordings you make with **Hold to say** in
-  `~/.quickai/voice/wake-voice`, with the spellings QuickAI learnt from them, so that it can listen for the word as you
-  say it (**Forget it** removes them). Learning is done by quickai-voice on your computer. Neither is sent anywhere.
+  connections, and only says whether it heard the word. If you recorded the word under **Your voice**, QuickAI also
+  compares the sound of those stretches with your recordings, in memory on your computer. Nothing is written down,
+  stored or sent while it waits, with one exception on this computer: when a stretch sounds only somewhat like your
+  recordings, what is said next is recorded and written down on this computer first, and if it does not begin with the
+  wake word, it is dropped without anything being shown, kept or sent. After the word, what you say is written down on
+  this computer, as with the microphone button, and the words are sent to the model that answers, wherever it runs, as
+  any message you type. The conversation ends by itself; a word that sounds like the wake word can start one by mistake,
+  in which case what was said is written down on this computer and is not sent if it does not begin with the wake word.
+  The chip at the top right of the chat pauses it. Two parts of Settings › Voice keep recordings on this computer, and
+  only when you use them: **Try it** keeps each try (the recording, and where it would have woken and where you marked
+  the word) in `~/.quickai/voice/wake-tries`, the newest 20, so that you can play it back (**Delete them** removes them);
+  **Your voice** keeps the recordings you make with **Hold to say** in `~/.quickai/voice/wake-voice`, with the spellings
+  the wake word's model gave them and the ways the speech model wrote them, so that it can listen for the word as you
+  say it (**Forget it** removes them all). The sound of your voice is compared with these recordings each time QuickAI
+  starts waiting; nothing learnt from it is stored. Learning is done on your computer, by quickai-voice and the speech
+  model. Neither folder is sent anywhere. On Linux and macOS, both folders and their files are readable by your user
+  account alone; on Windows, they are in your user folder, with its permissions. Recognising the word by the sound of
+  your voice is designed to make the wake word work for your accent; it does not verify who is speaking, and another
+  person, or a recording of you, may still wake QuickAI.
 - **Ollama, if you select it.** Ollama is a separate, MIT-licensed program that QuickAI downloads at your request
   (Settings, **Look up Ollama builds**); it is never included with the app.
   - QuickAI starts it as `ollama serve`, listening on `127.0.0.1` only, with `OLLAMA_NO_CLOUD=1` set. This variable

@@ -11,6 +11,8 @@
 //! - After each answer it listens for more for a while (twice as long after a question) without the word; the word
 //!   also interrupts an answer that is being read. It ends on closing words, the model's end mark, silence, Done or
 //!   Esc, or a failure, with a falling tone and a note that says why.
+//! - Known by the sound of the person's own voice (C237), the word is sure when very like their recordings, and goes on as
+//!   above; merely like them, it is checked quietly first (`wake_check`), since words that sound alike come near too.
 //! - Behind other windows, a small panel stays on top while a conversation runs (M1); minimized, the window has no
 //!   frames (eframe), and the conversation goes on by voice alone (`App::logic`).
 
@@ -37,9 +39,11 @@ use crate::voice::wake_word;
 #[cfg(feature = "voice")]
 use crate::voice::{
     capture,
-    standby::{self, Outcome, Parts, Spotter, Standby},
+    standby::{self, By, Outcome, Parts, Sound, Spotter, Standby},
     vad::{Heard, Vad},
-    wake_learn, wake_try,
+    wake_learn,
+    wake_sound::Matcher,
+    wake_try,
 };
 
 /// How long it waits for the question after the word alone ("Sebastian." and a pause), at least: from the greeting's
@@ -49,9 +53,13 @@ use crate::voice::{
 const AFTER_THE_WORD: Duration = Duration::from_secs(6);
 /// What is listened to for the question begins this long after the word's end as the spotter tells it (it is known to
 /// a tenth of a second or two): the word's own end does not count as the question.
-const WORD_GUARD: f32 = 0.2;
+pub(super) const WORD_GUARD: f32 = 0.2;
 /// How much of what came before the word's end is kept for the speech model: the word, and not what was said before it.
-const BEFORE_THE_WORD_END: f32 = 2.0;
+pub(super) const BEFORE_THE_WORD_END: f32 = 2.0;
+/// While an answer is read aloud (and its echo is not taken out), the person's voice must come this much nearer to wake
+/// it (C237), as the spotter's threshold is raised then.
+#[cfg(feature = "voice")]
+const STRICTER_BY_SOUND: f32 = 0.04;
 /// How long the note that a conversation ended stays in the chip.
 const ENDED_SHOWN: Duration = Duration::from_secs(8);
 /// How long the note that it woke by mistake stays: it was waiting for the word again all along.
@@ -103,6 +111,15 @@ pub(super) struct WakeState {
     /// What was learnt of how the person says the word (C234), read once a word: the word, and what (if anything).
     #[cfg(feature = "voice")]
     pub(super) learnt: Option<(String, Option<wake_learn::Learnt>)>,
+    /// The word known by the sound of the person's voice (C237), learnt from their recordings when they change.
+    #[cfg(feature = "voice")]
+    pub(super) own: super::wake_voice::OwnVoiceState,
+    /// A wake that was not sure, being checked by the speech model before anything shows (C237).
+    #[cfg(feature = "voice")]
+    pub(super) check: Option<super::wake_check::Check>,
+    /// The microphone waiting goes on with (a check gave it back, or the spotter was still starting).
+    #[cfg(feature = "voice")]
+    pub(super) spare: Option<capture::Recording>,
 }
 
 /// Settings › Voice › Try it (C233): the word said as often as one likes in one recording, heard as it comes; then
@@ -211,11 +228,11 @@ impl App {
             .then(|| conversation::spoken_note(self.talk.settings.wake.model_ends))
     }
 
-    /// It waits for the word now.
+    /// It waits for the word now (a wake being checked is still waiting, as far as anything shows).
     pub(super) fn wake_waiting(&self) -> bool {
         #[cfg(feature = "voice")]
         {
-            self.talk.standby.is_some()
+            self.talk.standby.is_some() || self.checking()
         }
         #[cfg(not(feature = "voice"))]
         {
@@ -300,14 +317,29 @@ impl App {
                 return;
             }
             let wanted = self.wake_wanted();
+            // a wake being checked holds the microphone until the speech model has said (C237)
+            if self.checking() {
+                if wanted.is_none() {
+                    self.stop_standby();
+                } else {
+                    self.poll_check(ctx);
+                }
+                return;
+            }
             let restart = std::mem::take(&mut self.talk.wake.restart);
+            // the person's voice was learnt again (their recordings changed): waiting goes on with it
+            let new_voice = std::mem::take(&mut self.talk.wake.own.fresh);
             match (self.talk.standby.is_some(), wanted) {
                 (true, None) => self.stop_standby(),
-                (true, Some(strict)) if restart || strict != self.talk.wake.strict => {
+                (true, Some(strict)) if restart || new_voice || strict != self.talk.wake.strict => {
                     let rec = self.take_standby_recording();
                     self.start_standby(if restart { None } else { rec }, strict, ctx);
                 }
-                (false, Some(strict)) => self.start_standby(None, strict, ctx),
+                (false, Some(strict)) => {
+                    let rec = self.talk.wake.spare.take();
+                    self.start_standby(rec, strict, ctx);
+                }
+                (false, None) => self.talk.wake.spare = None,
                 _ => {}
             }
         }
@@ -410,6 +442,8 @@ impl App {
             self.talk.wake.starting = None;
         }
         let Some(mut spotter) = self.talk.spotter.take() else {
+            // the microphone given waits with it
+            self.talk.wake.spare = rec;
             // the first time, the program starts and loads its model on a thread of its own
             if self.talk.wake.starting.is_none() {
                 let Some(program) = voices::program() else {
@@ -450,9 +484,15 @@ impl App {
                 }
             },
         };
-        let threshold = wake_word::threshold(self.talk.settings.wake.sensitivity, strict);
+        let sensitivity = self.talk.settings.wake.sensitivity;
+        let threshold = wake_word::threshold(sensitivity, strict);
+        // the person's own voice, when it is known (C237): a matcher of its own for each waiting
+        let sound = self.talk.wake.own.voice().map(|v| Sound {
+            threshold: v.threshold_at(sensitivity) - if strict { STRICTER_BY_SOUND } else { 0.0 },
+            matcher: Matcher::new(v.clone()),
+        });
         let wake = ctx.clone();
-        self.talk.standby = Some(Standby::start(rec, spotter, threshold, move || {
+        self.talk.standby = Some(Standby::start(rec, spotter, threshold, sound, move || {
             wake.request_repaint()
         }));
         self.talk.wake.strict = strict;
@@ -487,14 +527,23 @@ impl App {
         drop(self.take_standby_recording());
     }
 
-    /// Stops waiting and gives its microphone, still recording, for something else to use.
+    /// Stops waiting (and a wake being checked, C237) and gives its microphone, still recording, for something else to
+    /// use.
     #[cfg(feature = "voice")]
     pub(super) fn take_standby_recording(&mut self) -> Option<capture::Recording> {
-        let parts = self.talk.standby.take()?.stop()?;
-        let Parts { rec, spotter, .. } = parts;
-        self.talk.spotter = Some(spotter);
-        let _ = rec.take();
-        Some(rec)
+        let rec = if let Some(standby) = self.talk.standby.take() {
+            let Parts { rec, spotter, .. } = standby.stop()?;
+            self.talk.spotter = Some(spotter);
+            Some(rec)
+        } else if self.checking() {
+            self.take_check_microphone()
+        } else {
+            self.talk.wake.spare.take()
+        };
+        if let Some(rec) = &rec {
+            let _ = rec.take();
+        }
+        rec
     }
 
     /// The waiting ended by itself.
@@ -507,9 +556,19 @@ impl App {
         } = parts;
         match outcome {
             Outcome::Stopped => self.talk.spotter = Some(spotter),
-            Outcome::Woke { samples, word_end } => {
+            Outcome::Woke {
+                samples,
+                word_end,
+                by,
+                sure,
+            } => {
                 self.talk.spotter = Some(spotter);
-                self.woke(rec, samples, word_end, ctx);
+                if sure {
+                    self.woke(rec, samples, word_end, by, ctx);
+                } else {
+                    // a sound merely like the person's recordings: nothing shows until it is checked (C237)
+                    self.begin_check(rec, samples, word_end, ctx);
+                }
             }
             // the program may have stopped: it is started again the next time
             Outcome::Failed(why) => self.wake_failed(why),
@@ -526,15 +585,17 @@ impl App {
             .max(AFTER_THE_WORD)
     }
 
-    /// The word was heard in `samples` (ending at `word_end`): a conversation begins, or the answer being given stops,
-    /// and what is said next is listened to on the same recording. The question is waited for from after the word: a
-    /// pause after it ("Sebastian." then the question) does not end what was said, and nothing said is lost.
+    /// The word was heard in `samples` (ending at `word_end`), surely (`by` the model, or a sound very like the person's
+    /// recordings): a conversation begins, or the answer being given stops, and what is said next is listened to on the
+    /// same recording. The question is waited for from after the word: a pause after it ("Sebastian." then the
+    /// question) does not end what was said, and nothing said is lost.
     #[cfg(feature = "voice")]
     fn woke(
         &mut self,
         rec: capture::Recording,
         samples: Vec<f32>,
         word_end: usize,
+        by: By,
         ctx: &egui::Context,
     ) {
         let rate = crate::voice::RATE as f32;
@@ -583,6 +644,7 @@ impl App {
                 follow_up: Some((Instant::now(), after_the_word)),
                 check_wake: true,
                 greeting,
+                by_sound: matches!(by, By::Sound(_)),
                 ..HandsFree::new(Phase::Listening)
             });
             let from = word_end.saturating_sub((BEFORE_THE_WORD_END * rate) as usize);
@@ -591,7 +653,10 @@ impl App {
         if let Some(hf) = &mut self.talk.hands_free {
             hf.spoke = asking;
         }
-        self.push_log(format!("[voice] Heard “{word}”."));
+        self.push_log(match by {
+            By::Model => format!("[voice] Heard “{word}”."),
+            By::Sound(_) => format!("[voice] Heard “{word}” by the sound of your voice."),
+        });
         // the recording that heard the word listens on: what was said right after the word is in it already
         kept.extend(fresh);
         self.talk.listening = Some(super::talk::Listening {
@@ -609,7 +674,7 @@ impl App {
 
     /// Says the greeting (Settings › Voice), when it is on and something reads aloud here: what it is saying, or
     /// `None` (the tone is played instead).
-    fn say_greeting(&mut self, ctx: &egui::Context) -> Option<Greeting> {
+    pub(super) fn say_greeting(&mut self, ctx: &egui::Context) -> Option<Greeting> {
         let s = &self.talk.settings;
         let text = s.wake.greeting.trim().to_string();
         if !s.wake.greet || text.is_empty() || !self.talk.can_read || s.hands_free_muted {
@@ -669,7 +734,7 @@ impl App {
         }
     }
 
-    fn play_tone(&mut self, rising: bool) {
+    pub(super) fn play_tone(&mut self, rising: bool) {
         #[cfg(feature = "voice")]
         if self.talk.settings.wake.tones {
             self.talk.wake.tone = Some(capture::play(tone(rising)));
@@ -687,18 +752,28 @@ impl App {
         }
         let word = self.talk.settings.wake.word.clone();
         let after_the_word = self.after_the_word();
+        // the word, or a way the person's recordings of it were written (C237)
+        #[cfg(feature = "voice")]
+        let spellings = self.learnt_written();
+        #[cfg(not(feature = "voice"))]
+        let spellings: Vec<String> = Vec::new();
         let Some(hf) = &mut self.talk.hands_free else {
             return Some(text);
         };
         let mut text = text;
         if std::mem::take(&mut hf.check_wake) {
-            let Some(rest) = wake_word::after_wake_word(&text, &word) else {
-                self.push_log(format!(
-                    "[voice] “{}” did not begin with “{word}”.",
-                    text.trim()
-                ));
-                self.end_conversation(Ended::NotMeant, ctx);
-                return None;
+            let rest = match wake_word::after_wake_word_or(&text, &word, &spellings) {
+                Some(rest) => rest,
+                // woken by a sound very like the person's own recordings: it was the word, however it was written
+                None if hf.by_sound => text.trim().to_string(),
+                None => {
+                    self.push_log(format!(
+                        "[voice] “{}” did not begin with “{word}”.",
+                        text.trim()
+                    ));
+                    self.end_conversation(Ended::NotMeant, ctx);
+                    return None;
+                }
             };
             text = rest;
             // the word alone: it listens for the question
@@ -708,7 +783,7 @@ impl App {
                 self.listen_again_woken(ctx);
                 return None;
             }
-        } else if let Some(rest) = wake_word::after_wake_word(&text, &word) {
+        } else if let Some(rest) = wake_word::after_wake_word_or(&text, &word, &spellings) {
             // the word said again while it listened for more: it is taken off, and said alone, it is answered as at the
             // start (the greeting, or the tone) and the question waited for
             text = rest;
@@ -1510,6 +1585,7 @@ impl App {
             let rec = self.take_standby_recording();
             let spotter = self.talk.spotter.take();
             let threshold = wake_word::threshold(self.talk.settings.wake.sensitivity, false);
+            let sound = self.try_sound();
             let wake = ctx.clone();
             self.talk.wake.trial.live = Some(wake_try::Listening::start(
                 rec,
@@ -1518,6 +1594,7 @@ impl App {
                 wake_try::SpotterFrom { program, dir },
                 keywords,
                 threshold,
+                sound,
                 move || wake.request_repaint(),
             ));
             ctx.request_repaint();
@@ -1757,15 +1834,32 @@ impl App {
                     }
                 }
                 let scale = view.seconds.max(8.0);
-                strip(ui, &view.levels, scale, &view.heard, &[], None, None, false);
-                let heard = view.heard.len();
-                let said = if view.phase == wake_try::Phase::Listening && !view.hearing {
+                // the person's voice (C237): what is sure wakes, what is not is checked once the try is over
+                let (woke, unsure) = wakes_of(&view.heard, &view.sounds);
+                strip(
+                    ui,
+                    &view.levels,
+                    scale,
+                    &woke,
+                    &unsure,
+                    &[],
+                    None,
+                    None,
+                    false,
+                );
+                let mut said = if view.phase == wake_try::Phase::Listening && !view.hearing {
                     "The wake word's program is starting; it hears this too.".to_string()
-                } else if heard == 0 {
+                } else if woke.is_empty() {
                     "Not woken yet.".to_string()
                 } else {
-                    format!("Woke {} (green).", times(heard))
+                    format!("Woke {} (green).", times(woke.len()))
                 };
+                if !unsure.is_empty() {
+                    said.push_str(&format!(
+                        " Heard {} more by the sound of your voice (grey): the speech model checks them once you stop.",
+                        times(unsure.len())
+                    ));
+                }
                 ui.label(theme::muted(said).small());
                 if let Some(why) = &view.error {
                     ui.label(egui::RichText::new(why.as_str()).small().color(p.warn));
@@ -1773,10 +1867,12 @@ impl App {
                 return false;
             }
             let sensitivity = self.talk.settings.wake.sensitivity;
+            let voice_known = self.talk.wake.own.voice().is_some();
             let mut set_to = None;
             let mut delete = false;
             let mut learn_marked = false;
             let mut marks_changed = false;
+            let mut add_missed = false;
             let Some(done) = &mut self.talk.wake.trial.done else {
                 return false;
             };
@@ -1786,11 +1882,13 @@ impl App {
                 .as_ref()
                 .map(|(_, since)| since.elapsed().as_secs_f64().min(seconds));
             let drag_preview = done.drag;
+            let (woke, not_woken) = wakes_of(&done.t.heard, &done.t.sounds);
             let response = strip(
                 ui,
                 &done.levels,
                 seconds,
-                &done.t.heard,
+                &woke,
+                &not_woken,
                 &done.marks,
                 playhead,
                 drag_preview,
@@ -1844,32 +1942,94 @@ impl App {
             if marks_changed {
                 done.marks.sort_by(|a, b| a.from.total_cmp(&b.from));
             }
-            let heard = done.t.heard.len();
             ui.label(
                 theme::muted(format!(
                     "{} recorded · it would have woken {} (green). Drag across the strip where you said “{word}” to \
                      mark it (blue), or click the word; click a mark to take it away.",
                     clock(seconds),
-                    times(heard)
+                    times(woke.len())
                 ))
                 .small(),
             );
+            // each time the word was said (the marks, else each word heard), and what came of it (C237)
+            let said_at: Vec<(f64, f64)> = if done.marks.is_empty() {
+                wake_try::words_in(&done.levels)
+            } else {
+                done.marks.iter().map(|m| (m.from, m.to)).collect()
+            };
+            let outcomes = wake_try::outcomes(&done.t, &said_at);
+            let missed = outcomes
+                .iter()
+                .filter(|o| **o == wake_try::Said::Missed)
+                .count();
+            if (voice_known || !done.t.sounds.is_empty()) && !outcomes.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(theme::muted("Each time you said it:").small());
+                    for (k, o) in outcomes.iter().enumerate() {
+                        let (what, colour) = match o {
+                            wake_try::Said::Model => ("woke by the model", p.ok),
+                            wake_try::Said::Voice => ("woke by your voice", p.ok),
+                            wake_try::Said::Rejected => ("rejected by the speech model", p.muted),
+                            wake_try::Said::Unchecked => {
+                                ("heard by your voice, not checked", p.muted)
+                            }
+                            wake_try::Said::Missed => ("missed", p.text),
+                        };
+                        let sep = if k + 1 < outcomes.len() { " ·" } else { "" };
+                        ui.label(
+                            egui::RichText::new(format!("{} {what}{sep}", k + 1))
+                                .small()
+                                .color(colour),
+                        );
+                    }
+                });
+                if missed > 0
+                    && theme::button_sized(
+                        ui,
+                        Role::Normal,
+                        true,
+                        if missed == 1 {
+                            "Add the one missed to your recordings".to_string()
+                        } else {
+                            format!("Add the {missed} missed to your recordings")
+                        },
+                        egui::vec2(0.0, 22.0),
+                    )
+                    .on_hover_text(
+                        "Keeps each word it missed as a recording of your voice (below), so that it is known by its \
+                         sound next time.",
+                    )
+                    .clicked()
+                {
+                    add_missed = true;
+                }
+            }
+            let added: Option<Result<usize, String>> = add_missed.then(|| {
+                said_at
+                    .iter()
+                    .zip(&outcomes)
+                    .filter(|(_, o)| **o == wake_try::Said::Missed)
+                    .map(|((from, to), _)| wake_learn::keep(&word, &done.t.stretch(*from, *to)))
+                    .collect::<Result<Vec<_>, String>>()
+                    .map(|kept| kept.len())
+            });
             if !done.marks.is_empty() {
                 let scored: Vec<f32> = done
                     .marks
                     .iter()
                     .filter_map(|m| m.score.as_ref().and_then(|s| s.as_ref().ok().copied()))
                     .collect();
-                let woke = done
+                let woke_on = done
                     .marks
                     .iter()
-                    .filter(|m| done.t.heard.iter().any(|&h| wake_try::within(h, m)))
+                    .filter(|m| woke.iter().any(|&h| wake_try::within(h, m)))
                     .count();
                 let mut line = format!(
-                    "You marked {}: it woke on {woke} of them.",
+                    "You marked {}: it woke on {woke_on} of them.",
                     done.marks.len()
                 );
-                let mistaken = wake_try::mistaken(&done.t.heard, &done.marks);
+                let mistaken = wake_try::mistaken(&woke, &done.marks);
                 if mistaken > 0 {
                     line.push_str(&format!(
                         " It woke {} where you did not mark the word.",
@@ -2031,6 +2191,15 @@ impl App {
                 }
                 self.talk.wake.trial.done = None;
             }
+            if let Some(added) = added {
+                let teach = &mut self.talk.wake.trial.teach;
+                teach.forget();
+                teach.note = Some(match added {
+                    Ok(1) => "Added the word it missed to your recordings.".into(),
+                    Ok(n) => format!("Added the {n} words it missed to your recordings."),
+                    Err(why) => format!("They could not all be kept: {why}"),
+                });
+            }
             if let Some(job) = learn_job {
                 self.talk.wake.trial.teach.forget();
                 match job {
@@ -2081,9 +2250,24 @@ fn clock(seconds: f64) -> String {
 #[cfg(feature = "voice")]
 const MARK_BLUE: egui::Color32 = egui::Color32::from_rgb(96, 156, 232);
 
+/// The times a try would have woken (the spotter's, and the person's voice when sure or confirmed: C237), and those the
+/// person's voice heard that did not wake it (not checked yet, or rejected by the speech model).
+#[cfg(feature = "voice")]
+fn wakes_of(heard: &[f64], sounds: &[wake_try::SoundHit]) -> (Vec<f64>, Vec<f64>) {
+    let mut woke = heard.to_vec();
+    woke.extend(sounds.iter().filter(|s| s.wakes()).map(|s| s.end));
+    let not = sounds
+        .iter()
+        .filter(|s| !s.wakes())
+        .map(|s| s.end)
+        .collect();
+    (woke, not)
+}
+
 /// Try it's strip: the sound (a bar for each column, from `levels`, a level for each 20 ms) over `scale` seconds, the
-/// marks (blue bands, numbered), where it would have woken (green lines at the word's end), the drag going on (from
-/// `drag_from` to the pointer), and where it plays (`playhead`).
+/// marks (blue bands, numbered), where it would have woken (green lines at the word's end), where the person's voice
+/// was heard and did not wake it (`unwoken`, grey lines), the drag going on (from `drag_from` to the pointer), and where
+/// it plays (`playhead`).
 #[cfg(feature = "voice")]
 #[allow(clippy::too_many_arguments)]
 fn strip(
@@ -2091,6 +2275,7 @@ fn strip(
     levels: &[f32],
     scale: f64,
     heard: &[f64],
+    unwoken: &[f64],
     marks: &[wake_try::Mark],
     playhead: Option<f64>,
     drag_from: Option<f64>,
@@ -2138,6 +2323,9 @@ fn strip(
             painter.vline(x, (mid - h)..=(mid + h), egui::Stroke::new(1.5, p.muted));
         }
         x += 2.0;
+    }
+    for &end in unwoken {
+        painter.vline(x_of(end), rect.y_range(), egui::Stroke::new(1.5, p.muted));
     }
     for &end in heard {
         let x = x_of(end);
@@ -2424,6 +2612,7 @@ mod tests {
             capture::Recording::of_samples(Vec::new()),
             samples.clone(),
             rate * 3,
+            By::Model,
             &ctx,
         );
         let hf = app.talk.hands_free.as_ref().expect("a conversation began");
@@ -2453,6 +2642,7 @@ mod tests {
             capture::Recording::of_samples(Vec::new()),
             samples,
             rate * 3,
+            By::Model,
             &ctx,
         );
         let hf = app.talk.hands_free.as_ref().unwrap();
@@ -2476,6 +2666,7 @@ mod tests {
             capture::Recording::of_samples(Vec::new()),
             alone,
             rate * 13 / 10,
+            By::Model,
             &ctx,
         );
         let hf = app.talk.hands_free.as_ref().unwrap();
@@ -2523,6 +2714,7 @@ mod tests {
             capture::Recording::of_samples(then),
             heard,
             rate * 13 / 10,
+            By::Model,
             &ctx,
         );
         let hf = app.talk.hands_free.as_ref().expect("a conversation began");
@@ -2585,6 +2777,7 @@ mod tests {
             capture::Recording::of_samples(Vec::new()),
             breath,
             rate * 13 / 10,
+            By::Model,
             &ctx,
         );
         assert!(app.talk.hands_free.as_ref().unwrap().spoke);
@@ -2700,6 +2893,180 @@ mod tests {
                 .as_deref(),
             Some("and tomorrow?")
         );
+    }
+
+    /// "Sebastian." heard in a quiet room, the word ending at 1.3 s; then `after` of what came next.
+    #[cfg(feature = "voice")]
+    fn heard_with(after: Vec<f32>) -> (capture::Recording, Vec<f32>, usize) {
+        let mut heard = sound(0.6, false);
+        heard.extend(sound(0.7, true));
+        heard.extend(sound(0.5, false));
+        (
+            capture::Recording::of_samples(after),
+            heard,
+            crate::voice::RATE as usize * 13 / 10,
+        )
+    }
+
+    /// C237: a wake by a sound merely like the person's recordings is checked first, and while it is, and when the
+    /// speech model writes something else, nothing shows: no conversation, no tone or note, no tab changed, nothing
+    /// in the box, the chat or the log; and an answer being read aloud goes on.
+    #[cfg(feature = "voice")]
+    #[test]
+    fn p3_i94_an_unsure_wake_the_speech_model_rejects_shows_nothing() {
+        let mut app = quiet_app("wake-check-rejected");
+        let ctx = egui::Context::default();
+        app.active_tab = super::super::Tab::Main;
+        let log = app.log_lines.len();
+        let unchanged = |app: &App, what: &str| {
+            assert!(app.talk.hands_free.is_none(), "{what}: no conversation");
+            assert!(app.talk.listening.is_none(), "{what}: not listened to");
+            assert!(
+                app.active_tab == super::super::Tab::Main,
+                "{what}: the tab is as it was"
+            );
+            assert!(app.chat.turns.is_empty(), "{what}: nothing sent");
+            assert!(app.chat.input.is_empty(), "{what}: nothing in the box");
+            assert_eq!(ended(app), None, "{what}: no note");
+            assert_eq!(app.log_lines.len(), log, "{what}: nothing in the log");
+        };
+        let (rec, heard, word_end) = heard_with(sound(1.0, true));
+        app.begin_check(rec, heard, word_end, &ctx);
+        app.poll_check(&ctx);
+        assert!(app.checking());
+        assert!(app.wake_waiting(), "the chip still says it waits");
+        unchanged(&app, "while it is checked");
+        app.check_written(Ok("The best one, I think.".into()), &ctx);
+        assert!(!app.checking());
+        unchanged(&app, "rejected");
+        assert!(
+            app.talk.wake.spare.is_some(),
+            "it waits again on the same microphone"
+        );
+        // nothing could write it down: rejected the same way
+        let (rec, heard, word_end) = heard_with(Vec::new());
+        app.begin_check(rec, heard, word_end, &ctx);
+        app.check_written(Err("no speech model".into()), &ctx);
+        unchanged(&app, "not written down");
+        // while an answer is read aloud in a conversation: it is not stopped, nor is anything else
+        app.chat.turns = vec![
+            Turn::said(true, "Tell me a story"),
+            Turn::said(false, "Once upon a time"),
+        ];
+        woken(&mut app, Phase::Answering, false);
+        app.talk.hands_free.as_mut().unwrap().after = Some(0);
+        app.talk.reading = Some(super::super::talk::Reading::of(1, true));
+        let (rec, heard, word_end) = heard_with(sound(1.0, true));
+        app.begin_check(rec, heard, word_end, &ctx);
+        app.poll_check(&ctx);
+        assert!(
+            app.talk.reading.is_some(),
+            "the answer is read on while it is checked"
+        );
+        app.check_written(Ok("Come here, please.".into()), &ctx);
+        assert!(app.talk.reading.is_some(), "the answer is read on");
+        let hf = app.talk.hands_free.as_ref().unwrap();
+        assert_eq!(hf.phase, Phase::Answering);
+        assert_eq!(hf.read_turn, None);
+        assert!(app.talk.listening.is_none());
+        assert_eq!(app.chat.turns.len(), 2, "nothing was sent");
+        assert_eq!(app.log_lines.len(), log);
+    }
+
+    /// C237: when the speech model writes the word, or a way it wrote the person's recordings of it, it goes on as if
+    /// the word had just woken it: the chat, and what was asked sent; the word alone listens for the question on the
+    /// same recording. With "Also listen for how I say it" off, the learnt spellings no longer count.
+    #[cfg(feature = "voice")]
+    #[test]
+    fn an_unsure_wake_the_speech_model_confirms_goes_on_with_the_question() {
+        let mut app = quiet_app("wake-check-confirmed");
+        let ctx = egui::Context::default();
+        let word = app.talk.settings.wake.word.clone();
+        // the speech model writes this person's "Sebastian" as "Bastion"
+        app.talk.wake.learnt = Some((
+            word.clone(),
+            Some(crate::voice::wake_learn::Learnt {
+                word: word.clone(),
+                written: vec!["bastion".into()],
+                ..Default::default()
+            }),
+        ));
+        app.active_tab = super::super::Tab::Main;
+        let (rec, heard, word_end) = heard_with(sound(0.5, false));
+        app.begin_check(rec, heard, word_end, &ctx);
+        app.check_written(Ok("Bastion, what time is it?".into()), &ctx);
+        assert!(!app.checking());
+        let hf = app.talk.hands_free.as_ref().expect("a conversation began");
+        assert!(hf.woken && !hf.check_wake, "the word was checked already");
+        assert_eq!(hf.heard, "what time is it?", "the question is kept");
+        assert!(
+            app.active_tab == super::super::Tab::Chat,
+            "the chat is shown"
+        );
+        // no model runs in a test: it is in the box, else sent
+        assert!(
+            app.chat.input == "what time is it?"
+                || app.chat.turns.iter().any(|t| t.text == "what time is it?"),
+            "{:?}",
+            app.chat.input
+        );
+        assert!(app
+            .log_lines
+            .iter()
+            .any(|l| l.contains("by the sound of your voice")));
+        // the word alone: the question is listened for, on the same recording
+        app.talk.hands_free = None;
+        app.talk.listening = None;
+        app.chat.input.clear();
+        let (rec, heard, word_end) = heard_with(sound(0.5, false));
+        app.begin_check(rec, heard, word_end, &ctx);
+        app.check_written(Ok("Sebastian.".into()), &ctx);
+        let hf = app.talk.hands_free.as_ref().expect("a conversation began");
+        assert!(hf.woken && !hf.spoke && hf.phase == Phase::Listening);
+        assert!(hf.follow_up.is_some());
+        let l = app
+            .talk
+            .listening
+            .as_ref()
+            .expect("it listens for the question");
+        assert_eq!(l.purpose, Purpose::HandsFree);
+        // the learnt spellings are not listened for: "Bastion" is not the word
+        app.talk.hands_free = None;
+        app.talk.listening = None;
+        app.talk.settings.wake.learnt = false;
+        let (rec, heard, word_end) = heard_with(Vec::new());
+        app.begin_check(rec, heard, word_end, &ctx);
+        app.check_written(Ok("Bastion, what time is it?".into()), &ctx);
+        assert!(app.talk.hands_free.is_none());
+    }
+
+    /// C237: woken by a sound very like the person's recordings (sure), it goes ahead however the speech model wrote
+    /// the word; woken by the model, what does not begin with the word is still not for QuickAI.
+    #[test]
+    fn a_sure_wake_by_the_voice_goes_ahead_however_the_word_was_written() {
+        let mut app = quiet_app("wake-sure-voice");
+        let ctx = egui::Context::default();
+        woken(&mut app, Phase::Writing, true);
+        app.talk.hands_free.as_mut().unwrap().by_sound = true;
+        assert_eq!(
+            app.wake_heard("Best Sean, what time is it?".into(), &ctx)
+                .as_deref(),
+            Some("Best Sean, what time is it?")
+        );
+        // the word as it is written is still taken off
+        woken(&mut app, Phase::Writing, true);
+        app.talk.hands_free.as_mut().unwrap().by_sound = true;
+        assert_eq!(
+            app.wake_heard("Sebastian, what time is it?".into(), &ctx)
+                .as_deref(),
+            Some("what time is it?")
+        );
+        woken(&mut app, Phase::Writing, true);
+        assert_eq!(
+            app.wake_heard("Best Sean, what time is it?".into(), &ctx),
+            None
+        );
+        assert_eq!(ended(&app).as_deref(), Some("it was not for QuickAI"));
     }
 
     /// C231: it waits only when it may: voice and the wake word on, not paused, nothing failed, its model here, the

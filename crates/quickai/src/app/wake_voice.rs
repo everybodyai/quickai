@@ -3,6 +3,11 @@
 //! hears it that are close to the word are listened for too. What was learnt is said plainly, checked on the
 //! recordings themselves, and can be forgotten.
 //!
+//! Since C237 four recordings or more also make the word known by the sound of the person's voice (`wake_sound`): learnt
+//! from the files on a thread whenever they change and waiting starts, with nothing more kept. Settings says how many of
+//! them the others recognise and marks one far from all the others. Learn also has the speech model write each down,
+//! and the ways it wrote them are accepted by the check after a wake.
+//!
 //! - The microphone opens when the pointer comes over the button, so that the start of the word is not lost; what came
 //!   in the last moment before the press is kept, and a little after the release. It closes a few seconds after the
 //!   pointer leaves. While it is open, the wake word does not wait (`WakeTrial::busy`).
@@ -20,7 +25,9 @@ use super::theme::{self, Role};
 use super::App;
 use crate::voice::settings::WAKE_MODEL;
 use crate::voice::standby::Spotter;
-use crate::voice::{capture, voices, wake_learn, wake_word, RATE};
+use crate::voice::wake_sound::{Matcher, Voice};
+use crate::voice::wake_try::{Checker, TrySound};
+use crate::voice::{capture, transcribe, voices, wake_learn, wake_word, RATE};
 
 /// What is kept from before the button was pressed: the word may begin as it is pressed.
 const BEFORE_PRESS: f32 = 0.35;
@@ -32,11 +39,40 @@ const MIC_KEPT: Duration = Duration::from_secs(3);
 const LONGEST_HOLD: f32 = 8.0;
 /// Learning needs this many recordings at least (each is checked against what the others teach).
 const FEWEST: usize = 2;
+/// The recordings suggested: enough for the sound of the person's voice (`Voice::LEAST` at least) to know the word well.
+const SUGGESTED: usize = 8;
 /// The recordings shown, the newest.
 const SHOWN: usize = 12;
 
-/// The learning job's answer: the spotter back, and what was learnt.
-type Learning = Receiver<(Option<Spotter>, Result<wake_learn::Learnt, String>)>;
+/// The learning job's answer: the spotter back, and what was learnt (with why the wake word's model could not, when it
+/// could not).
+type Learning = Receiver<(
+    Option<Spotter>,
+    Result<(wake_learn::Learnt, Option<String>), String>,
+)>;
+
+/// The word known by the sound of the person's voice (C237): learnt from their recordings on a thread, again when they
+/// change, and nothing of it kept.
+#[derive(Default)]
+pub(super) struct OwnVoiceState {
+    /// What it was learnt from (the word and its recordings), and what came of it.
+    built: Option<(String, wake_learn::OwnVoice)>,
+    /// Being learnt from that.
+    building: Option<(String, Receiver<wake_learn::OwnVoice>)>,
+    /// It changed since waiting began: waiting starts again with it.
+    pub(super) fresh: bool,
+}
+
+impl OwnVoiceState {
+    /// The person's voice, when four recordings or more hold the word (and it is listened for).
+    pub(super) fn voice(&self) -> Option<&Voice> {
+        self.built.as_ref().and_then(|(_, own)| own.voice.as_ref())
+    }
+
+    fn own(&self) -> Option<&wake_learn::OwnVoice> {
+        self.built.as_ref().map(|(_, own)| own)
+    }
+}
 
 /// Your voice, as the window keeps it.
 #[derive(Default)]
@@ -117,6 +153,88 @@ impl App {
         self.talk.wake.learnt.as_ref().and_then(|(_, l)| l.as_ref())
     }
 
+    /// The ways the speech model wrote the person's recordings of the word in use (C237), when they are listened for:
+    /// the check after a wake accepts them besides the word.
+    pub(super) fn learnt_written(&mut self) -> Vec<String> {
+        if !self.talk.settings.wake.learnt {
+            return Vec::new();
+        }
+        self.learnt_now()
+            .map(|l| l.written.clone())
+            .unwrap_or_default()
+    }
+
+    /// The person's voice is learnt again from their recordings when they changed (or the word did), on a thread; it
+    /// is forgotten when it is not listened for, or there are too few.
+    fn poll_own_voice(&mut self, ctx: &egui::Context) {
+        let word = self.talk.settings.wake.word.clone();
+        let on = self.talk.settings.wake.learnt;
+        let paths = self.talk.wake.trial.teach.recordings(&word).to_vec();
+        let own = &mut self.talk.wake.own;
+        if !on || paths.len() < Voice::LEAST {
+            own.building = None;
+            if own.built.take().is_some_and(|(_, o)| o.voice.is_some()) {
+                own.fresh = true;
+            }
+            return;
+        }
+        let key = std::iter::once(word.as_str())
+            .chain(paths.iter().filter_map(|p| p.to_str()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let came = own
+            .building
+            .as_ref()
+            .map(|(k, rx)| (k.clone(), rx.try_recv()));
+        match came {
+            Some((k, Ok(built))) => {
+                // waiting goes on with it when either is a voice
+                own.fresh = own.voice().is_some() || built.voice.is_some();
+                own.built = Some((k, built));
+                own.building = None;
+                ctx.request_repaint();
+            }
+            Some((_, Err(std::sync::mpsc::TryRecvError::Empty))) => {
+                ctx.request_repaint_after(Duration::from_millis(150));
+            }
+            Some((_, Err(std::sync::mpsc::TryRecvError::Disconnected))) => own.building = None,
+            None => {}
+        }
+        let current = own.built.as_ref().is_some_and(|(k, _)| *k == key)
+            || own.building.as_ref().is_some_and(|(k, _)| *k == key);
+        if !current {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let wake = ctx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(wake_learn::own_voice(&paths));
+                wake.request_repaint();
+            });
+            own.building = Some((key, rx));
+        }
+    }
+
+    /// What Try it listens with besides the spotter (C237): the person's voice, when it is known, and the speech model
+    /// that checks what is not sure.
+    pub(super) fn try_sound(&mut self) -> Option<TrySound> {
+        let voice = self.talk.wake.own.voice()?.clone();
+        let word = self.talk.settings.wake.word.clone();
+        let written = self.learnt_written();
+        let check = self
+            .speech_to_text()
+            .map(|(engine, model, language)| Checker {
+                engine,
+                model,
+                language,
+                word,
+                written,
+            });
+        Some(TrySound {
+            threshold: voice.threshold_at(self.talk.settings.wake.sensitivity),
+            matcher: Matcher::new(voice),
+            check,
+        })
+    }
+
     /// The keyword lines learnt for the word in use, when they are listened for.
     pub(super) fn learnt_keywords(&mut self) -> String {
         if !self.talk.settings.wake.learnt {
@@ -130,6 +248,7 @@ impl App {
     /// Each frame: the microphone opened or closed, the word held recorded and kept, the playing and the learning
     /// followed.
     pub(super) fn poll_your_voice(&mut self, ctx: &egui::Context) {
+        self.poll_own_voice(ctx);
         let word = self.talk.settings.wake.word.clone();
         let t = &mut self.talk.wake.trial.teach;
         if let Some(rx) = &t.opening {
@@ -239,16 +358,35 @@ impl App {
                     self.talk.spotter = spotter;
                 }
                 match learnt {
-                    Ok(l) => {
-                        self.push_log(format!(
-                            "[voice] Learnt how “{}” is said from {} recordings: {} ways heard, it wakes on {} of \
-                             them (before, {}).",
-                            l.word,
-                            l.samples,
-                            l.lines.len(),
-                            l.after,
-                            l.before
-                        ));
+                    Ok((l, why)) => {
+                        if l.spelt {
+                            self.push_log(format!(
+                                "[voice] Learnt how “{}” is said from {} recordings: {} ways heard, it wakes on {} of \
+                                 them (before, {}); {} ways written.",
+                                l.word,
+                                l.samples,
+                                l.lines.len(),
+                                l.after,
+                                l.before,
+                                l.written.len()
+                            ));
+                        } else {
+                            self.push_log(format!(
+                                "[voice] Learnt how “{}” is written from {} recordings: {} ways{}.",
+                                l.word,
+                                l.samples,
+                                l.written.len(),
+                                why.as_deref()
+                                    .map(|w| format!("; the wake word's model did not learn: {w}"))
+                                    .unwrap_or_default()
+                            ));
+                        }
+                        self.talk.wake.trial.teach.note = why.map(|w| {
+                            format!(
+                                "The wake word's model could not learn from them ({w}). Your voice is still known by \
+                                 its sound."
+                            )
+                        });
                         self.talk.wake.learnt = Some((word, Some(l)));
                         self.wake_keywords_changed(ctx);
                     }
@@ -337,6 +475,8 @@ impl App {
         self.stop_standby();
         let spotter = self.talk.spotter.take();
         let threshold = wake_word::threshold(self.talk.settings.wake.sensitivity, false);
+        // the speech model that checks a wake writes each recording down too (C237)
+        let speech = self.speech_to_text();
         let (tx, rx) = std::sync::mpsc::channel();
         let wake = ctx.clone();
         std::thread::spawn(move || {
@@ -344,15 +484,35 @@ impl App {
                 .iter()
                 .filter_map(|p| capture::read_wav(p).ok())
                 .collect();
+            let written: Vec<String> = match &speech {
+                Some((engine, model, language)) => {
+                    let given: Vec<Vec<f32>> = recordings
+                        .iter()
+                        .map(|r| wake_learn::for_writing(r))
+                        .collect();
+                    transcribe::write_each(*engine, model, &given, language.clone())
+                        .into_iter()
+                        .flatten()
+                        .collect()
+                }
+                None => Vec::new(),
+            };
             // a spotter of an older program (it ran before the new one came) cannot spell: a new one is started
             let mut spotter = match spotter {
                 Some(s) if s.can_spell() => Ok(s),
                 _ => Spotter::start(&program, &dir),
             };
-            let learnt = match &mut spotter {
-                Ok(s) => wake_learn::learn(s, &word, &stock, threshold, &recordings, &other),
-                Err(why) => Err(why.clone()),
-            };
+            // without the wake word's model, what was written is still learnt, and the voice is still known by its sound
+            let learnt = wake_learn::learn(
+                spotter.as_mut().ok(),
+                &word,
+                &stock,
+                threshold,
+                &recordings,
+                &other,
+                &written,
+            )
+            .map(|(l, why)| (l, why.or_else(|| spotter.as_ref().err().cloned())));
             let _ = tx.send((spotter.ok(), learnt));
             wake.request_repaint();
         });
@@ -375,7 +535,10 @@ impl App {
         setting_row(
             ui,
             "Your voice",
-            Some("Hold the button while you say the word, a few times. QuickAI learns how you say it, on this computer."),
+            Some(
+                "Hold the button while you say the word, about 8 times, from where you usually sit. A few more on \
+                 another day help most. QuickAI learns how you say it, on this computer.",
+            ),
             None,
             |ui| {
                 let label = if held {
@@ -426,6 +589,14 @@ impl App {
             ui.label(egui::RichText::new(why.as_str()).small().color(p.warn));
         }
         let list: Vec<PathBuf> = self.talk.wake.trial.teach.recordings(&word).to_vec();
+        // the recordings far from all the others (C237): likely cut short, or another word
+        let far: Vec<PathBuf> = self
+            .talk
+            .wake
+            .own
+            .own()
+            .map(|o| o.far().into_iter().map(PathBuf::from).collect())
+            .unwrap_or_default();
         let playing = self
             .talk
             .wake
@@ -449,6 +620,12 @@ impl App {
                         ask = Ask::Play(path.clone());
                     }
                     ui.label(theme::muted(format!("{}", k + 1)).small());
+                    if far.contains(path) {
+                        ui.label(theme::muted("ⓘ").small()).on_hover_text(
+                            "Far from all your other recordings: it may be cut short, or another word. Play it, and \
+                             remove it if so.",
+                        );
+                    }
                     if icons::icon_button(ui, Icon::Close, egui::vec2(18.0, 20.0), !held, false)
                         .on_hover_text("Remove this recording")
                         .clicked()
@@ -462,6 +639,42 @@ impl App {
         let learning = self.talk.wake.trial.teach.learning.is_some();
         let fetching = self.talk.wake.trial.teach.after_program.is_some();
         let learnt = self.learnt_now().cloned();
+        let listening_for_it = self.talk.settings.wake.learnt;
+        // the sound of the person's voice (C237)
+        let own = &self.talk.wake.own;
+        let voice_line = match (own.voice(), own.own()) {
+            _ if !listening_for_it || list.is_empty() => None,
+            (Some(v), Some(o)) => {
+                let mut line = format!(
+                    "Known by the sound of your voice: the others recognise {} of {} recordings.",
+                    v.recognised,
+                    v.recordings()
+                );
+                match o.far().len() {
+                    0 => {}
+                    1 => line.push_str(" The one marked ⓘ is far from all the others."),
+                    n => line.push_str(&format!(" The {n} marked ⓘ are far from all the others.")),
+                }
+                if list.len() < SUGGESTED {
+                    line.push_str(&format!(" About {SUGGESTED} work well."));
+                }
+                Some(line)
+            }
+            (None, Some(_)) if own.building.is_none() => Some(format!(
+                "Fewer than {} of your recordings hold the word clearly: record it a few more times.",
+                Voice::LEAST
+            )),
+            _ if list.len() < Voice::LEAST => Some(format!(
+                "With {} recordings or more, QuickAI also knows the word by the sound of your voice ({} so far; about \
+                 {SUGGESTED} work well).",
+                Voice::LEAST,
+                list.len()
+            )),
+            _ => None,
+        };
+        if let Some(line) = voice_line {
+            ui.label(egui::RichText::new(line).small().color(p.text));
+        }
         if fetching {
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(12.0).color(p.muted));
@@ -479,40 +692,42 @@ impl App {
                 ui.label(theme::muted(format!("Learning how you say “{word}”…")).small());
             });
         } else if let Some(l) = &learnt {
-            let mut said = if l.lines.is_empty() {
-                format!(
-                    "Nothing new was learnt from {} recordings: the model already hears “{word}” as expected, or \
-                     heard something too far from it. Record it a few more times, said as you would to wake it.",
-                    l.samples
-                )
-            } else {
-                format!(
-                    "Learnt how you say “{word}” from {} recordings. Checked one at a time against what the others \
-                     taught, it now wakes on {} of {} (before, {} of {}).",
-                    l.samples, l.after, l.samples, l.before, l.samples
-                )
-            };
-            if l.dropped > 0 {
-                said.push_str(&format!(
-                    " {} of the ways it heard you were left out: they also woke on the rest of your try.",
-                    l.dropped
-                ));
-            }
-            ui.label(egui::RichText::new(said).small().color(p.text));
-            if !l.lines.is_empty() {
-                let mut on = self.talk.settings.wake.learnt;
-                if switch_row(
-                    ui,
-                    "Also listen for how I say it",
-                    None,
-                    Some("Off, only the usual way of saying the word wakes it."),
-                    &mut on,
-                    true,
-                ) {
-                    self.talk.settings.wake.learnt = on;
-                    changed = true;
-                    self.wake_keywords_changed(ctx);
+            if l.spelt {
+                let mut said = if l.lines.is_empty() {
+                    format!(
+                        "The wake word's model learnt nothing new from {} recordings: it already hears “{word}” as \
+                         expected, or heard something too far from it.",
+                        l.samples
+                    )
+                } else {
+                    format!(
+                        "The wake word's model learnt how you say “{word}” from {} recordings. Checked one at a time \
+                         against what the others taught, it now wakes on {} of {} (before, {} of {}).",
+                        l.samples, l.after, l.samples, l.before, l.samples
+                    )
+                };
+                if l.dropped > 0 {
+                    said.push_str(&format!(
+                        " {} of the ways it heard you were left out: they also woke on the rest of your try.",
+                        l.dropped
+                    ));
                 }
+                ui.label(egui::RichText::new(said).small().color(p.text));
+            }
+            if !l.written.is_empty() {
+                let shown: Vec<String> =
+                    l.written.iter().take(4).map(|w| format!("“{w}”")).collect();
+                let more = l.written.len().saturating_sub(4);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "The speech model writes it as {}{}: after a sound like your voice, those count as the word \
+                         too.",
+                        shown.join(", "),
+                        if more > 0 { format!(" and {more} more") } else { String::new() }
+                    ))
+                    .small()
+                    .color(p.text),
+                );
             }
         } else if list.len() < FEWEST {
             ui.label(
@@ -521,6 +736,29 @@ impl App {
                 ))
                 .small(),
             );
+        }
+        // the switch, once anything was learnt or the voice is known
+        let anything = learnt
+            .as_ref()
+            .is_some_and(|l| !l.lines.is_empty() || !l.written.is_empty())
+            || list.len() >= Voice::LEAST;
+        if anything && !learning && !fetching {
+            let mut on = self.talk.settings.wake.learnt;
+            if switch_row(
+                ui,
+                "Also listen for how I say it",
+                None,
+                Some(
+                    "Off, only the usual way of saying the word wakes it: not the sound of your voice, nor the ways \
+                     you were heard and written.",
+                ),
+                &mut on,
+                true,
+            ) {
+                self.talk.settings.wake.learnt = on;
+                changed = true;
+                self.wake_keywords_changed(ctx);
+            }
         }
         ui.horizontal(|ui| {
             let enough = list.len() >= FEWEST;
@@ -538,7 +776,9 @@ impl App {
                     egui::vec2(0.0, 22.0),
                 )
                 .on_hover_text(if enough {
-                    "Hears each recording, and listens too for the ways it heard you that are close to the word."
+                    "Has the wake word's model and the speech model hear each recording, and listens too for the ways \
+                     they heard you that are close to the word. The sound of your voice needs no learning: it is known \
+                     from the recordings."
                 } else {
                     "Record the word once more first: each recording is checked against what the others teach."
                 })
@@ -548,7 +788,7 @@ impl App {
             }
             if (learnt.is_some() || !list.is_empty())
                 && theme::button_sized(ui, Role::Quiet, !learning, "Forget it", egui::vec2(0.0, 22.0))
-                    .on_hover_text("Deletes these recordings and what was learnt from them.")
+                    .on_hover_text("Deletes these recordings and everything learnt from them.")
                     .clicked()
             {
                 ask = Ask::Forget;

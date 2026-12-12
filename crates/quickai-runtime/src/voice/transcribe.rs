@@ -106,6 +106,48 @@ impl Transcriber {
     }
 }
 
+/// Writes down each of `recordings` with `model` (which `engine` runs), one after another, on the calling thread, with a
+/// program of its own that ends after: learning how a person's wake word is written (C237), and Try it's check of the
+/// times it heard the word. Each comes back as the words, or why not; once the program cannot be started, the rest are
+/// not tried.
+pub fn write_each(
+    engine: SpeechEngine,
+    model: &Path,
+    recordings: &[Vec<f32>],
+    language: Option<String>,
+) -> Vec<Result<String, String>> {
+    let mut running: Option<Running> = None;
+    let mut out = Vec::with_capacity(recordings.len());
+    let mut failed: Option<String> = None;
+    for (id, samples) in recordings.iter().enumerate() {
+        if let Some(why) = &failed {
+            out.push(Err(why.clone()));
+            continue;
+        }
+        let job = Job {
+            id: id as u64,
+            engine,
+            model: model.to_path_buf(),
+            samples: samples.clone(),
+            language: language.clone(),
+        };
+        match write_down(&mut running, job) {
+            Ok(Written::Words { text, .. }) => out.push(Ok(text)),
+            Ok(Written::Failed { why, .. }) => out.push(Err(why)),
+            Err(why) => {
+                if running.is_none() {
+                    failed = Some(why.clone());
+                }
+                out.push(Err(why));
+            }
+        }
+    }
+    if let Some(mut r) = running {
+        r.end();
+    }
+    out
+}
+
 /// The program that runs `engine`'s models, where it is: quickai-whisper (`program`), or quickai-voice
 /// (`voices::program`).
 pub fn program_for(engine: SpeechEngine) -> Option<PathBuf> {

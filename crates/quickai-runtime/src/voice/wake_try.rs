@@ -2,7 +2,12 @@
 //! Stop. The spotter hears it as it comes, at the threshold the wake word listens with, and each time it would have
 //! woken is marked. The recording is kept, to be played back, and the person marks where they said the word: how
 //! easily each of those wakes it says which setting of Wakes would catch them all. What was recorded and marked is
-//! kept in `~/.quickai/voice/wake-tries`, on this computer only, to tune the wake word with later.
+//! kept in `~/.quickai/voice/wake-tries`, on this computer only (readable by the person alone), to tune the wake word
+//! with later.
+//!
+//! When the person's own voice is known (C237, `wake_sound`), it listens too. Once the try is over, each time a sound
+//! merely like their recordings was heard is checked by the speech model, as waiting checks it, and each time the word
+//! was said comes out as woken by the model, woken by their voice, rejected by the speech model, or missed.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +18,9 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::capture::{self, Recording};
+use super::settings::SpeechEngine;
 use super::standby::{Spotter, FOUND_AFTER};
+use super::wake_sound::Matcher;
 use super::RATE;
 
 /// The longest a try runs before it stops by itself.
@@ -45,9 +52,46 @@ struct Live {
     samples: Vec<f32>,
     levels: Vec<f32>,
     heard: Vec<f64>,
+    sounds: Vec<SoundHit>,
     hearing: bool,
     error: Option<String>,
     spotter: Option<Spotter>,
+}
+
+/// A time a try heard the word by the person's own voice (C237): where it ended (seconds), how far it was from the
+/// nearest recording, whether that is sure, and, once the try is over, whether the speech model wrote it down as the
+/// word (`None`: sure, or not checked).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoundHit {
+    pub end: f64,
+    pub distance: f32,
+    pub sure: bool,
+    pub confirmed: Option<bool>,
+}
+
+impl SoundHit {
+    /// It would have woken QuickAI: sure, or confirmed by the speech model.
+    pub fn wakes(&self) -> bool {
+        self.sure || self.confirmed == Some(true)
+    }
+}
+
+/// The person's voice, listened for in a try besides the spotter (C237): what compares the sound with their
+/// recordings, how near it must come, and what checks a match that is not sure.
+pub struct TrySound {
+    pub matcher: Matcher,
+    pub threshold: f32,
+    pub check: Option<Checker>,
+}
+
+/// The speech model that writes down what was heard, and what that must begin with: the word, or a way the person's
+/// recordings of it were written (`wake_word::after_wake_word_or`).
+pub struct Checker {
+    pub engine: SpeechEngine,
+    pub model: PathBuf,
+    pub language: Option<String>,
+    pub word: String,
+    pub written: Vec<String>,
 }
 
 /// What a try shows while it runs.
@@ -59,16 +103,20 @@ pub struct View {
     pub levels: Vec<f32>,
     /// Where the word ended each time it would have woken, in seconds.
     pub heard: Vec<f64>,
+    /// Each time the person's voice was heard (C237).
+    pub sounds: Vec<SoundHit>,
     /// The spotter hears what comes (it may still be starting).
     pub hearing: bool,
     pub error: Option<String>,
 }
 
-/// A whole try: the recording, and where the word ended each time it would have woken (seconds).
+/// A whole try: the recording, where the word ended each time the spotter would have woken (seconds), and each time the
+/// person's voice was heard (C237).
 #[derive(Clone, Debug, Default)]
 pub struct Try {
     pub samples: Vec<f32>,
     pub heard: Vec<f64>,
+    pub sounds: Vec<SoundHit>,
 }
 
 impl Try {
@@ -119,8 +167,8 @@ pub struct SpotterFrom {
 
 impl Listening {
     /// Starts at once: the microphone (`rec`, one already open, else `microphone` opened on the worker) and the spotter
-    /// (`spotter`, one already running, else started from `from`) with `keywords`, listening at `threshold`. `wake`
-    /// asks for a frame.
+    /// (`spotter`, one already running, else started from `from`) with `keywords`, listening at `threshold`, and the
+    /// person's voice (`sound`) when it is known. `wake` asks for a frame.
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         rec: Option<Recording>,
@@ -129,6 +177,7 @@ impl Listening {
         from: SpotterFrom,
         keywords: String,
         threshold: f32,
+        sound: Option<TrySound>,
         wake: impl Fn() + Send + 'static,
     ) -> Listening {
         let live = Arc::new(Mutex::new(Live::default()));
@@ -138,7 +187,7 @@ impl Listening {
             .name("wake word try".into())
             .spawn(move || {
                 run(
-                    &l, &s, rec, microphone, spotter, from, keywords, threshold, &wake,
+                    &l, &s, rec, microphone, spotter, from, keywords, threshold, sound, &wake,
                 )
             })
             .ok();
@@ -158,6 +207,7 @@ impl Listening {
                 seconds: 0.0,
                 levels: Vec::new(),
                 heard: Vec::new(),
+                sounds: Vec::new(),
                 hearing: false,
                 error: Some("the try stopped".into()),
             };
@@ -167,6 +217,7 @@ impl Listening {
             seconds: l.samples.len() as f64 / f64::from(RATE),
             levels: l.levels.clone(),
             heard: l.heard.clone(),
+            sounds: l.sounds.clone(),
             hearing: l.hearing,
             error: l.error.clone(),
         }
@@ -200,10 +251,13 @@ impl Listening {
         }
         let mut heard = std::mem::take(&mut l.heard);
         heard.sort_by(f64::total_cmp);
+        let mut sounds = std::mem::take(&mut l.sounds);
+        sounds.sort_by(|a, b| a.end.total_cmp(&b.end));
         (
             Ok(Try {
                 samples: std::mem::take(&mut l.samples),
                 heard,
+                sounds,
             }),
             spotter,
         )
@@ -229,6 +283,7 @@ fn run(
     from: SpotterFrom,
     keywords: String,
     threshold: f32,
+    mut sound: Option<TrySound>,
     wake: &(impl Fn() + Send),
 ) {
     let set = |f: &dyn Fn(&mut Live)| {
@@ -276,6 +331,26 @@ fn run(
     };
     // what came before the try (a microphone that was open) is not part of it
     let _ = rec.take();
+    if let Some(s) = &mut sound {
+        s.matcher.reset();
+    }
+    // the person's voice heard in `new`
+    let by_sound = |sound: &mut Option<TrySound>, new: &[f32]| {
+        let Some(s) = sound.as_mut() else {
+            return;
+        };
+        if let Some((distance, end)) = s.matcher.push(new, s.threshold) {
+            let sure = distance <= s.matcher.voice().sure;
+            if let Ok(mut l) = live.lock() {
+                l.sounds.push(SoundHit {
+                    end,
+                    distance,
+                    sure,
+                    confirmed: None,
+                });
+            }
+        }
+    };
     let began = Instant::now();
     set(&|l| l.phase = Phase::Listening);
     let mut spotter: Option<Spotter> = None;
@@ -314,6 +389,7 @@ fn run(
         if let Ok(mut l) = live.lock() {
             push_levels(&mut l, &new, &mut partial);
         }
+        by_sound(&mut sound, &new);
         if let Some(e) = rec.error() {
             set(&|l| l.error = Some(format!("The microphone stopped: {}", e.detail())));
             break;
@@ -349,6 +425,8 @@ fn run(
     }
     drop(rec);
     set(&|l| l.phase = Phase::Finishing);
+    // a word said at the very end is heard to its end
+    by_sound(&mut sound, &vec![0.0; RATE as usize / 5]);
     // a spotter still starting hears all of it once it has
     if spotter.is_none() && !no_spotter {
         if let Ok(started) = starting.recv_timeout(Duration::from_secs(20)) {
@@ -367,12 +445,49 @@ fn run(
             Err(why) => give_up(&mut spotter, why),
         }
     }
+    // what the person's voice heard that is not sure is written down, as waiting has it checked
+    if let Some(check) = sound.and_then(|s| s.check) {
+        let (samples, sounds) = live
+            .lock()
+            .map(|l| (l.samples.clone(), l.sounds.clone()))
+            .unwrap_or_default();
+        let checked = check_sounds(&samples, &sounds, &check);
+        if let Ok(mut l) = live.lock() {
+            l.sounds = checked;
+        }
+    }
     let kept = spotter;
     if let Ok(mut l) = live.lock() {
         l.spotter = kept;
         l.phase = Phase::Done;
     }
     wake();
+}
+
+/// `sounds` heard in `samples`, those not sure written down with `check`'s speech model and confirmed when what it wrote
+/// begins with the word (or a way the person's recordings were written). Each is given from the start of the word it
+/// ended (`word_at`), with a quarter of a second before and half a second after, as the recordings are when learning.
+fn check_sounds(samples: &[f32], sounds: &[SoundHit], check: &Checker) -> Vec<SoundHit> {
+    let levels = levels_of(samples);
+    let at = |s: f64| ((s.max(0.0) * f64::from(RATE)) as usize).min(samples.len());
+    let todo: Vec<usize> = (0..sounds.len()).filter(|&k| !sounds[k].sure).collect();
+    let clips: Vec<Vec<f32>> = todo
+        .iter()
+        .map(|&k| {
+            let end = sounds[k].end;
+            let from = word_at(&levels, end - 0.1).map_or(end - 1.5, |(a, _)| a);
+            samples[at(from - 0.25)..at(end + 0.5)].to_vec()
+        })
+        .collect();
+    let written =
+        super::transcribe::write_each(check.engine, &check.model, &clips, check.language.clone());
+    let mut out = sounds.to_vec();
+    for (&k, text) in todo.iter().zip(written) {
+        out[k].confirmed = text.ok().map(|t| {
+            super::wake_word::after_wake_word_or(&t, &check.word, &check.written).is_some()
+        });
+    }
+    out
 }
 
 /// Adds `new` to the samples, and a level for each 20 ms made whole (`partial` samples of the last one came before).
@@ -458,6 +573,66 @@ pub fn word_at(levels: &[f32], t: f64) -> Option<(f64, f64)> {
     ))
 }
 
+/// Each word-like sound of a recording's `levels`, in seconds (`word_at` of each in turn): from 0.2 to 2 s long.
+pub fn words_in(levels: &[f32]) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    let mut from = 0usize;
+    while from < levels.len() {
+        let Some((a, b)) = word_at(levels, from as f64 / 50.0) else {
+            from += 15;
+            continue;
+        };
+        let next = ((b * 50.0).ceil() as usize).max(from + 1);
+        if a * 50.0 + 1.0 >= from as f64 && (0.2..=2.0).contains(&(b - a)) {
+            out.push((a, b));
+        }
+        from = next;
+    }
+    out
+}
+
+/// What came of a time the word was said in a try (C237).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said {
+    /// The wake word's model would have woken.
+    Model,
+    /// The person's voice would have woken: sure, or the speech model wrote the word.
+    Voice,
+    /// The person's voice heard it, and the speech model did not write the word: it would not have woken.
+    Rejected,
+    /// The person's voice heard it, not surely, and nothing could check it (no speech model).
+    Unchecked,
+    /// Nothing would have woken.
+    Missed,
+}
+
+/// What came of each time the word was said in `t` (`times`, the marks or `words_in`): a time owns a wake whose end
+/// falls in it or just after it (`within`).
+pub fn outcomes(t: &Try, times: &[(f64, f64)]) -> Vec<Said> {
+    times
+        .iter()
+        .map(|&(from, to)| {
+            let m = Mark {
+                from,
+                to,
+                score: None,
+            };
+            let sounds: Vec<&SoundHit> = t.sounds.iter().filter(|s| within(s.end, &m)).collect();
+            if t.heard.iter().any(|&h| within(h, &m)) {
+                Said::Model
+            } else if sounds.iter().any(|s| s.wakes()) {
+                Said::Voice
+            } else if sounds.iter().any(|s| s.confirmed.is_none()) {
+                Said::Unchecked
+            } else if !sounds.is_empty() {
+                Said::Rejected
+            } else {
+                Said::Missed
+            }
+        })
+        .collect()
+}
+
 // ---- what the marks say ---------------------------------------------------------------------------------------------
 
 /// Where the person said the word, in seconds, and how easily it wakes the spotter there (the highest threshold that
@@ -532,12 +707,11 @@ pub fn save_in(root: &Path, t: &Try, word: &str, threshold: f32) -> Result<PathB
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let folder = root.join(format!("try-{secs}"));
-    std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    std::fs::write(
-        folder.join("try.wav"),
-        super::speak::wav16(&t.samples, RATE),
-    )
-    .map_err(|e| format!("{}: {e}", folder.display()))?;
+    super::wake_learn::private_dir(&folder)?;
+    super::wake_learn::write_private(
+        &folder.join("try.wav"),
+        &super::speak::wav16(&t.samples, RATE),
+    )?;
     write_marks(&folder, t, word, threshold, &[])?;
     // the oldest go (the names count up in time)
     let mut all: Vec<PathBuf> = std::fs::read_dir(root)
@@ -583,7 +757,7 @@ pub fn write_marks(
 ) -> Result<(), String> {
     let text = serde_json::to_string_pretty(&marks_json(t, word, threshold, marks))
         .map_err(|e| e.to_string())?;
-    std::fs::write(folder.join("try.json"), text).map_err(|e| format!("{}: {e}", folder.display()))
+    super::wake_learn::write_private(&folder.join("try.json"), text.as_bytes())
 }
 
 /// What `try.json` holds.
@@ -604,6 +778,12 @@ fn marks_json(t: &Try, word: &str, threshold: f32, marks: &[Mark]) -> serde_json
         "seconds": (t.seconds() * 100.0).round() / 100.0,
         "rate": RATE,
         "heard": t.heard.iter().map(|h| (h * 100.0).round() / 100.0).collect::<Vec<_>>(),
+        "by_voice": t.sounds.iter().map(|s| json!({
+            "end": (s.end * 100.0).round() / 100.0,
+            "distance": (f64::from(s.distance) * 1000.0).round() / 1000.0,
+            "sure": s.sure,
+            "confirmed": s.confirmed,
+        })).collect::<Vec<_>>(),
         "marked": marked,
         "app": env!("CARGO_PKG_VERSION"),
     })
@@ -671,6 +851,7 @@ mod tests {
         let t = Try {
             samples: vec![0.25; RATE as usize],
             heard: vec![0.61],
+            sounds: Vec::new(),
         };
         let folder = save_in(&root, &t, "Sebastian", 0.25).unwrap();
         let wav = capture::read_wav(&folder.join("try.wav")).unwrap();
@@ -728,11 +909,60 @@ mod tests {
         assert_eq!(word_at(&[0.01; 200], 1.0), None);
     }
 
+    /// C237: each word said in a try, found in its levels, comes out as woken by the model, by the person's voice
+    /// (sure, or written down as the word), rejected by the speech model, not checked, or missed.
+    #[test]
+    fn p3_i93_each_time_the_word_was_said_says_what_came_of_it() {
+        // 6 s: five words, at 0.5, 1.5, 2.5, 3.5 and 4.5 s, each 0.6 s long
+        let mut levels = vec![0.01f32; 300];
+        for k in 0..5 {
+            for l in &mut levels[25 + 50 * k..55 + 50 * k] {
+                *l = 0.5;
+            }
+        }
+        let times = words_in(&levels);
+        assert_eq!(times.len(), 5, "{times:?}");
+        assert!((times[0].0 - 0.44).abs() < 0.01 && (times[0].1 - 1.16).abs() < 0.01);
+        let hit = |end: f64, sure: bool, confirmed: Option<bool>| SoundHit {
+            end,
+            distance: 0.4,
+            sure,
+            confirmed,
+        };
+        let t = Try {
+            samples: Vec::new(),
+            heard: vec![1.2],
+            sounds: vec![
+                hit(1.15, false, Some(false)),
+                hit(2.1, true, None),
+                hit(3.1, false, Some(true)),
+                hit(4.1, false, Some(false)),
+            ],
+        };
+        assert_eq!(
+            outcomes(&t, &times),
+            vec![
+                Said::Model,
+                Said::Voice,
+                Said::Voice,
+                Said::Rejected,
+                Said::Missed
+            ]
+        );
+        let unchecked = Try {
+            sounds: vec![hit(1.15, false, None)],
+            ..Try::default()
+        };
+        assert_eq!(outcomes(&unchecked, &times[..1]), vec![Said::Unchecked]);
+        assert!(words_in(&[0.01; 300]).is_empty());
+    }
+
     #[test]
     fn a_stretch_to_score_has_a_little_around_the_mark() {
         let t = Try {
             samples: (0..RATE * 3).map(|i| i as f32).collect(),
             heard: Vec::new(),
+            sounds: Vec::new(),
         };
         let s = t.stretch(1.0, 1.5);
         assert_eq!(s.len(), (RATE as f64 * 1.3) as usize);
@@ -746,6 +976,7 @@ mod tests {
         let t = Try {
             samples: vec![0.0; RATE as usize * 6],
             heard: Vec::new(),
+            sounds: Vec::new(),
         };
         let secs = |v: &Vec<Vec<f32>>| -> Vec<f64> {
             v.iter().map(|s| s.len() as f64 / f64::from(RATE)).collect()

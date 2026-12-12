@@ -3,15 +3,30 @@
 //! spellings close to the word are listened for too (`wake_word::learnt_lines`). Measured on ten voices saying
 //! "Sebastian" (2026-12-06): the model heard "SABASTIAN" in 20 of 30 recordings, and the stock spelling alone woke on
 //! 15 of 30; with the spellings learnt from each voice's two other recordings, 25 of 30, and none of 20 recordings of
-//! other speech woke it. What was recorded and learnt is kept in `~/.quickai/voice/wake-voice/<WORD>`, on this computer.
+//! other speech woke it. What was recorded and learnt is kept in `~/.quickai/voice/wake-voice/<WORD>`, on this computer,
+//! readable by the person alone (the folder 0700 and its files 0600 on Unix).
+//!
+//! Since C237 the recordings also teach the word by its sound (`wake_sound`), with no spelling in between: a voice the
+//! model spells differently every time is still known. It is learnt from the files each time waiting starts
+//! (`own_voice`), so nothing more is kept, and those who recorded their voice before have it without recording again.
+//! And the speech model's ways of writing the person's recordings (`learn`'s `written`) are accepted by the check after a
+//! wake (`wake_word::after_wake_word_or`), since it mishears these voices too.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
 use super::standby::Spotter;
-use super::wake_word::{learnt_lines, normalized};
+use super::wake_sound::{word_in, Voice};
+use super::wake_word::{learnt_lines, normalized, written_spellings};
 use super::RATE;
+
+/// The newest recordings the sound of the word is learnt from (C237): more cost more to listen with (0.8 % of a core with
+/// 47, release build) and to learn.
+pub const NEWEST: usize = 40;
+/// A recording whose nearest other is this far is likely not the word (cut short, or another word): the word said in
+/// another sitting came to 0.34 to 0.47, other speech to 0.57 and more (`wake_sound`, 2026-12-12).
+pub const FAR: f32 = 0.57;
 
 /// What was learnt of how the person says a word.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -27,6 +42,12 @@ pub struct Learnt {
     pub after: usize,
     /// Spellings dropped because they woke on other speech the person recorded.
     pub dropped: usize,
+    /// The wake word's model spelled the recordings (it can be missing, or too old to spell): the counts above say what
+    /// it learnt. Files written before C237 have no such key, and it did.
+    pub spelt: bool,
+    /// How the speech model wrote the recordings, in lower case: what the check after a wake accepts besides the word
+    /// (C237, `wake_word::written_spellings`). Files written before C237 have none.
+    pub written: Vec<String>,
 }
 
 /// The folder of a word's recordings and what was learnt from them.
@@ -58,11 +79,11 @@ fn recordings_in(dir: &Path) -> Vec<PathBuf> {
 
 /// Keeps a recording of `word`.
 pub fn keep(word: &str, samples: &[f32]) -> Result<PathBuf, String> {
-    keep_in(&dir_of(word), samples)
+    keep_in(&private_dir_of(word)?, samples)
 }
 
 fn keep_in(dir: &Path, samples: &[f32]) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    private_dir(dir)?;
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -74,9 +95,58 @@ fn keep_in(dir: &Path, samples: &[f32]) -> Result<PathBuf, String> {
         k += 1;
         path = dir.join(format!("said-{ms:014}-{k:02}.wav"));
     }
-    std::fs::write(&path, super::speak::wav16(samples, RATE))
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    write_private(&path, &super::speak::wav16(samples, RATE))?;
     Ok(path)
+}
+
+/// Makes `dir` if it is not there, and makes it readable by the person alone (0700 on Unix).
+pub(crate) fn private_dir(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    Ok(())
+}
+
+/// The folder of `word`'s recordings (`dir_of`), with the folder of all the words, its parent, made readable by the
+/// person alone: what was made before C237 too.
+fn private_dir_of(word: &str) -> Result<PathBuf, String> {
+    let dir = dir_of(word);
+    within_private(&dir)?;
+    Ok(dir)
+}
+
+/// `dir` and its parent, readable by the person alone.
+fn within_private(dir: &Path) -> Result<(), String> {
+    if let Some(parent) = dir.parent() {
+        private_dir(parent)?;
+    }
+    private_dir(dir)
+}
+
+/// Writes `bytes` to `path`, readable by the person alone (0600 on Unix, from the moment it is made).
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(0o600);
+        // a file made before with another mode keeps it when opened: it is set too
+        if path.exists() {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+                .map_err(failed)?;
+        }
+    }
+    use std::io::Write;
+    options
+        .open(path)
+        .and_then(|mut f| f.write_all(bytes))
+        .map_err(failed)
 }
 
 /// What was learnt of `word`, when it was.
@@ -104,11 +174,22 @@ fn load_in(dir: &Path, word: &str) -> Option<Learnt> {
         before: count("before"),
         after: count("after"),
         dropped: count("dropped"),
+        spelt: v.get("spelt").and_then(Value::as_bool).unwrap_or(true),
+        written: v
+            .get("written")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_lowercase)
+                    .collect()
+            })
+            .unwrap_or_default(),
     })
 }
 
 fn save_in(dir: &Path, l: &Learnt) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    private_dir(dir)?;
     let value = json!({
         "word": l.word,
         "lines": l.lines.iter().map(|s| s.trim_end()).collect::<Vec<_>>(),
@@ -116,9 +197,11 @@ fn save_in(dir: &Path, l: &Learnt) -> Result<(), String> {
         "before": l.before,
         "after": l.after,
         "dropped": l.dropped,
+        "spelt": l.spelt,
+        "written": l.written,
     });
     let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("learnt.json"), text).map_err(|e| format!("{}: {e}", dir.display()))
+    write_private(&dir.join("learnt.json"), text.as_bytes())
 }
 
 /// Forgets what was learnt of `word`, and its recordings.
@@ -141,18 +224,49 @@ fn padded(samples: &[f32]) -> Vec<f32> {
 /// Learns how the person says `word` from `recordings` with `spotter`: what the model hears in each, the spellings close
 /// to the word, less those that wake on `other` (other speech the person recorded) at `threshold`; then how many of the
 /// recordings woke it with `stock` (the stock keyword line) alone, and how many wake it with what was learnt from the
-/// others. Kept with the recordings (`dir_of`). The spotter's keywords are changed: the caller sets its own again.
+/// others. `written` is what the speech model wrote of each recording, of which the ways the check after a wake is to
+/// accept are kept (C237). Kept with the recordings (`dir_of`). The spotter's keywords are changed: the caller sets its
+/// own again.
+///
+/// Without a spotter, or when it fails, the model's part is left out and why is given beside what was learnt: the ways
+/// it was written are still kept, and the word is still known by its sound (`own_voice`), which needs neither. An error
+/// only when nothing could be kept.
 pub fn learn(
-    spotter: &mut Spotter,
+    spotter: Option<&mut Spotter>,
     word: &str,
     stock: &str,
     threshold: f32,
     recordings: &[Vec<f32>],
     other: &[Vec<f32>],
-) -> Result<Learnt, String> {
-    let learnt = learn_only(spotter, word, stock, threshold, recordings, other)?;
-    save_in(&dir_of(word), &learnt)?;
-    Ok(learnt)
+    written: &[String],
+) -> Result<(Learnt, Option<String>), String> {
+    let (learnt, why) = learn_from(spotter, word, stock, threshold, recordings, other, written);
+    save_in(&private_dir_of(word)?, &learnt)?;
+    Ok((learnt, why))
+}
+
+/// `learn` without keeping it.
+#[allow(clippy::too_many_arguments)]
+fn learn_from(
+    spotter: Option<&mut Spotter>,
+    word: &str,
+    stock: &str,
+    threshold: f32,
+    recordings: &[Vec<f32>],
+    other: &[Vec<f32>],
+    written: &[String],
+) -> (Learnt, Option<String>) {
+    let (mut learnt, why) = match spotter {
+        Some(s) => match learn_only(s, word, stock, threshold, recordings, other) {
+            Ok(l) => (l, None),
+            Err(why) => (Learnt::default(), Some(why)),
+        },
+        None => (Learnt::default(), None),
+    };
+    learnt.word = word.to_string();
+    learnt.samples = recordings.len();
+    learnt.written = written_spellings(word, written);
+    (learnt, why)
 }
 
 fn learn_only(
@@ -224,7 +338,67 @@ fn learn_only(
         before,
         after,
         dropped,
+        spelt: true,
+        written: Vec::new(),
     })
+}
+
+/// What the speech model is given of a recording to write down when learning (C237): a little silence before the word
+/// and more after, as it hears a word said in a room.
+pub fn for_writing(samples: &[f32]) -> Vec<f32> {
+    let mut out = vec![0.0; RATE as usize / 4];
+    out.extend_from_slice(samples);
+    out.extend(std::iter::repeat_n(0.0, RATE as usize / 2));
+    out
+}
+
+/// The word known by the sound of the person's voice (C237), learnt from the newest `NEWEST` of `paths` (oldest first,
+/// as `recordings` gives them): what listens for it, and for each recording used how near the nearest other came to it
+/// (`None` when it holds no word, or could not be read).
+pub struct OwnVoice {
+    /// `None` with fewer than `Voice::LEAST` recordings that hold a word: the wake word is listened for as before.
+    pub voice: Option<Voice>,
+    pub files: Vec<(PathBuf, Option<f32>)>,
+}
+
+impl OwnVoice {
+    /// The recordings far from all the others (`FAR`): likely cut short, or another word.
+    pub fn far(&self) -> Vec<&Path> {
+        self.files
+            .iter()
+            .filter(|(_, d)| d.is_some_and(|d| d >= FAR))
+            .map(|(p, _)| p.as_path())
+            .collect()
+    }
+}
+
+/// Learns the sound of the word from the recordings at `paths` (reads them: call it off the window's thread).
+pub fn own_voice(paths: &[PathBuf]) -> OwnVoice {
+    let newest = &paths[paths.len().saturating_sub(NEWEST)..];
+    let read: Vec<Option<Vec<f32>>> = newest
+        .iter()
+        .map(|p| {
+            super::capture::read_wav(p)
+                .ok()
+                .and_then(|s| word_in(&s).map(<[f32]>::to_vec))
+        })
+        .collect();
+    let words: Vec<Vec<f32>> = read.iter().flatten().cloned().collect();
+    let voice = Voice::learn(&words);
+    // each word learnt from is a file read
+    let mut nearest = voice.as_ref().map(|v| v.nearest.iter());
+    let files = newest
+        .iter()
+        .zip(&read)
+        .map(|(p, r)| {
+            let d = match (r, &mut nearest) {
+                (Some(_), Some(n)) => n.next().copied().flatten(),
+                _ => None,
+            };
+            (p.clone(), d)
+        })
+        .collect();
+    OwnVoice { voice, files }
 }
 
 /// The span of a recording that holds the word: from the first sound louder than the room to the last, with a little
@@ -331,10 +505,282 @@ mod tests {
             before: 0,
             after: 2,
             dropped: 1,
+            spelt: true,
+            written: vec!["bastian".into()],
         };
         save_in(&dir, &l).unwrap();
         assert_eq!(load_in(&dir, "Sebastian"), Some(l));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(load_in(&dir, "Sebastian"), None);
+    }
+
+    /// C237: what was learnt before the ways of writing it were (0.2.15) still loads: the model spelled the recordings
+    /// then, and nothing written is accepted.
+    #[test]
+    fn an_older_learnt_file_still_loads() {
+        let dir = crate::testkit::scratch("wake-voice-old");
+        std::fs::write(
+            dir.join("learnt.json"),
+            r#"{"word": "Sebastian", "lines": ["▁SA B AS T IAN :1.5 @SEBASTIAN"], "samples": 3, "before": 1,
+                "after": 3, "dropped": 0}"#,
+        )
+        .unwrap();
+        let l = load_in(&dir, "Sebastian").unwrap();
+        assert_eq!(
+            l.lines,
+            vec!["▁SA B AS T IAN :1.5 @SEBASTIAN\n".to_string()]
+        );
+        assert!(l.spelt);
+        assert!(l.written.is_empty());
+        assert_eq!((l.samples, l.before, l.after), (3, 1, 3));
+    }
+
+    /// C237: without the wake word's model (no spotter, or one that fails), what the speech model wrote is still learnt
+    /// and kept, and it says the model did not spell them.
+    #[test]
+    fn the_ways_it_was_written_are_learnt_without_the_model() {
+        let recordings = vec![vec![0.1; 1600]; 3];
+        let written: Vec<String> = ["Bastion.", "Sebastian.", "Bastion"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (l, why) = learn_from(None, "Sebastian", "", 0.25, &recordings, &[], &written);
+        assert_eq!(why, None);
+        assert!(!l.spelt);
+        assert!(l.lines.is_empty());
+        assert_eq!(l.samples, 3);
+        assert_eq!(l.written, vec!["bastion".to_string()]);
+        assert_eq!(l.word, "Sebastian");
+    }
+
+    /// C237: a recording kept, and what was learnt, are readable by the person alone; so is their folder, and the
+    /// folder of all the words.
+    #[cfg(unix)]
+    #[test]
+    fn recordings_are_readable_by_the_person_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = crate::testkit::scratch("wake-voice-private");
+        let dir = root.join("wake-voice").join("sebastian");
+        std::fs::create_dir_all(&dir).unwrap();
+        // made before C237 with the usual modes
+        for d in [&root.join("wake-voice"), &dir] {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let old = dir.join("learnt.json");
+        std::fs::write(&old, "{}").unwrap();
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o644)).unwrap();
+        // as `keep` and `learn` keep them
+        within_private(&dir).unwrap();
+        let wav = keep_in(&dir, &[0.1; 1600]).unwrap();
+        save_in(&dir, &Learnt::default()).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&root.join("wake-voice")), 0o700);
+        assert_eq!(mode(&wav), 0o600);
+        assert_eq!(mode(&old), 0o600);
+    }
+
+    /// Recordings of a made-up word (gliding tones, as `wake_sound`'s tests make it), kept as files in `dir`; the last
+    /// `others` are of another word.
+    fn recorded(dir: &Path, paces: &[f32], others: usize) -> Vec<PathBuf> {
+        use super::super::wake_sound::tests::{noise, word, IT, OTHER};
+        let mut out = Vec::new();
+        for (k, pace) in paces.iter().enumerate() {
+            let glides = if k >= paces.len() - others {
+                &OTHER
+            } else {
+                &IT
+            };
+            let mut r = noise(4800, 0.002);
+            r.extend(word(glides, *pace, 0.2));
+            r.extend(noise(4800, 0.002));
+            out.push(keep_in(dir, &r).unwrap());
+        }
+        out
+    }
+
+    /// C237: with fewer than four recordings that hold the word, nothing listens for its sound (as before C237); with
+    /// four or more, it does, from the newest, and a recording of another word is far from all the others.
+    #[test]
+    fn the_sound_of_the_word_is_learnt_from_four_recordings_or_more() {
+        let dir = crate::testkit::scratch("wake-voice-sound");
+        let three = recorded(&dir, &[0.95, 1.0, 1.05], 0);
+        // a press with nothing said is no word
+        std::fs::write(
+            dir.join("said-00000000000000-99.wav"),
+            super::super::speak::wav16(&[0.002; 8000], RATE),
+        )
+        .unwrap();
+        let mut paths = recordings_in(&dir);
+        let v = own_voice(&paths);
+        assert!(v.voice.is_none(), "three words are too few");
+        assert_eq!(v.files.len(), 4);
+        assert!(v.files.iter().all(|(_, d)| d.is_none()));
+        let more = recorded(&dir, &[0.9, 1.1, 1.0], 1);
+        paths = recordings_in(&dir);
+        let v = own_voice(&paths);
+        let voice = v.voice.as_ref().expect("five words and another");
+        assert_eq!(voice.recordings(), 6);
+        assert_eq!(voice.recognised, 5);
+        assert_eq!(v.far(), vec![more[2].as_path()]);
+        assert!(three
+            .iter()
+            .all(|p| v.files.iter().any(|(f, d)| f == p && d.is_some())));
+        // only the newest are learnt from
+        let many: Vec<PathBuf> = (0..NEWEST + 5).map(|_| paths[0].clone()).collect();
+        assert_eq!(own_voice(&many).files.len(), NEWEST);
+    }
+
+    /// The word by its sound, measured on a person's own recordings, by sitting (C237): `QUICKAI_TEST_WAKE_VOICE` is a
+    /// folder of recordings of the word (16 kHz WAV, as Your voice keeps them), either a folder for each sitting or the
+    /// files of Your voice, whose names carry the time (a sitting ends where two are an hour apart). Each sitting is
+    /// learnt from and the others are listened to, as waiting listens: in blocks of 0.1 s, after a second of quiet. A
+    /// random split measures the recordings of one sitting against each other, which flatters (87 % on the person's
+    /// recordings of 2026-12-12, where the sittings gave 58 to 100 %); never split at random.
+    /// `QUICKAI_TEST_WAKE_OTHER`, a folder of other speech, says how often it is taken for the word. Never commit the
+    /// recordings: the repository is public.
+    #[test]
+    #[ignore = "manual: a person's recordings of the wake word (QUICKAI_TEST_WAKE_VOICE)"]
+    fn p3_i91_the_word_is_known_by_its_sound_in_another_sitting() {
+        use super::super::wake_sound::Matcher;
+        let Some(root) = std::env::var_os("QUICKAI_TEST_WAKE_VOICE") else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        let sittings = sittings_in(&root);
+        assert!(sittings.len() >= 2, "one sitting: {sittings:?}");
+        let other: Vec<Vec<f32>> = std::env::var_os("QUICKAI_TEST_WAKE_OTHER")
+            .map(|d| {
+                recordings_in(Path::new(&d))
+                    .iter()
+                    .filter_map(|p| super::super::capture::read_wav(p).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        // as waiting hears it: a second of quiet, the recording, half a second of quiet, a tenth of a second at a time
+        let heard = |m: &mut Matcher, samples: &[f32], threshold: f32| -> Option<f32> {
+            m.reset();
+            let mut sound = vec![0.0; RATE as usize];
+            sound.extend_from_slice(samples);
+            sound.extend(vec![0.0; RATE as usize / 2]);
+            sound
+                .chunks(RATE as usize / 10)
+                .filter_map(|c| m.push(c, threshold))
+                .map(|(d, _)| d)
+                .reduce(f32::min)
+        };
+        let (mut found, mut tried) = (0, 0);
+        for (name, paths) in &sittings {
+            let own = own_voice(paths);
+            let far = own
+                .far()
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>();
+            let Some(voice) = own.voice else {
+                eprintln!("{name}: fewer than {} words", Voice::LEAST);
+                continue;
+            };
+            let threshold = voice.threshold_at(0.5);
+            let sure_below = voice.sure;
+            eprintln!(
+                "trained on {name} ({} recordings, {} recognised by the others, sure below {sure_below:.2}, far {:?})",
+                voice.recordings(),
+                voice.recognised,
+                far
+            );
+            let mut m = Matcher::new(voice);
+            for (test, test_paths) in sittings.iter().filter(|(n, _)| n != name) {
+                let mut distances = Vec::new();
+                let (mut hit, mut sure) = (0, 0);
+                for p in test_paths {
+                    let Ok(s) = super::super::capture::read_wav(p) else {
+                        continue;
+                    };
+                    let d = heard(&mut m, &s, threshold);
+                    hit += usize::from(d.is_some());
+                    sure += usize::from(d.is_some_and(|d| d <= sure_below));
+                    distances.push(m.closest);
+                }
+                distances.sort_by(f32::total_cmp);
+                let median = distances
+                    .get(distances.len() / 2)
+                    .copied()
+                    .unwrap_or(f32::NAN);
+                eprintln!(
+                    "  tested on {test}: recognised {hit} of {}, {sure} of them sure; median distance {median:.2}",
+                    test_paths.len()
+                );
+                found += hit;
+                tried += test_paths.len();
+            }
+            if !other.is_empty() {
+                let taken = other
+                    .iter()
+                    .filter(|s| heard(&mut m, s, threshold).is_some())
+                    .count();
+                eprintln!(
+                    "  other speech taken for the word: {taken} of {}",
+                    other.len()
+                );
+            }
+        }
+        eprintln!("in all: {found} of {tried}");
+        assert!(tried > 0 && found * 2 >= tried, "{found} of {tried}");
+    }
+
+    /// The sittings of a folder of recordings: its folders, each a sitting; else its files, a sitting ending where the
+    /// times in two names (`said-<ms>-…`) are an hour apart.
+    fn sittings_in(root: &Path) -> Vec<(String, Vec<PathBuf>)> {
+        let mut folders: Vec<PathBuf> = std::fs::read_dir(root)
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.is_dir())
+                    .collect()
+            })
+            .unwrap_or_default();
+        folders.sort();
+        if !folders.is_empty() {
+            return folders
+                .iter()
+                .map(|f| {
+                    (
+                        f.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned(),
+                        recordings_in(f),
+                    )
+                })
+                .filter(|(_, p)| !p.is_empty())
+                .collect();
+        }
+        let ms = |p: &Path| -> Option<u64> {
+            p.file_stem()?
+                .to_str()?
+                .strip_prefix("said-")?
+                .split('-')
+                .next()?
+                .parse()
+                .ok()
+        };
+        let mut out: Vec<(String, Vec<PathBuf>)> = Vec::new();
+        let mut last = None;
+        for p in recordings_in(root) {
+            let at = ms(&p);
+            let new = match (last, at) {
+                (Some(a), Some(b)) => b.saturating_sub(a) > 3_600_000,
+                _ => out.is_empty(),
+            };
+            if new {
+                out.push((format!("sitting {}", out.len() + 1), Vec::new()));
+            }
+            if let Some(s) = out.last_mut() {
+                s.1.push(p);
+            }
+            last = at.or(last);
+        }
+        out
     }
 }
