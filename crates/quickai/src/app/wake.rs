@@ -117,6 +117,14 @@ pub(super) struct WakeState {
     /// A wake that was not sure, being checked by the speech model before anything shows (C237).
     #[cfg(feature = "voice")]
     pub(super) check: Option<super::wake_check::Check>,
+    /// What the speech model wrote of the last check it did not confirm, and when (C237): the word said again soon
+    /// after and written the same way was the word. In memory only, and only until the next check.
+    #[cfg(feature = "voice")]
+    pub(super) rejected: Option<(Instant, String)>,
+    /// The ways the speech model wrote the word that saying it again confirmed (C237), each with its word: the check
+    /// accepts them until QuickAI closes. They are never stored.
+    #[cfg(feature = "voice")]
+    pub(super) said_again: Vec<(String, String)>,
     /// The microphone waiting goes on with (a check gave it back, or the spotter was still starting).
     #[cfg(feature = "voice")]
     pub(super) spare: Option<capture::Recording>,
@@ -293,6 +301,7 @@ impl App {
                 self.talk.wake.tone = None;
             }
             self.take_end_mark();
+            self.forget_rejected();
             self.poll_wake_trial(ctx);
             if !self.talk.wake.clean_failure_logged {
                 if let Some(why) = crate::voice::clean::failed() {
@@ -3088,6 +3097,96 @@ mod tests {
             }
             assert!(app.chat.turns.is_empty() && app.talk.hands_free.is_none());
         }
+    }
+
+    /// C237: the word said again. Not answered, the person says the word alone once more, and the speech model writes
+    /// it as before ("It's a bastion.", as it wrote synthetic voices in a room they were not learnt in): it was the word,
+    /// and that way of writing it is the word's until QuickAI closes. Not so with a question the second time, written
+    /// otherwise, or too late; and what was said while a check was written down is heard by waiting, not dropped.
+    #[cfg(feature = "voice")]
+    #[test]
+    fn p3_i95_the_word_said_again_is_the_word() {
+        let ctx = egui::Context::default();
+        // what comes after the word is heard for a moment (whether a question follows), then it is written down
+        let check = |app: &mut App, after: Vec<f32>, written: &str| {
+            let (rec, heard, word_end) = heard_with(after);
+            app.begin_check(rec, heard, word_end, &ctx);
+            std::thread::sleep(Duration::from_millis(400));
+            app.poll_check(&ctx);
+            app.check_written(Ok(written.into()), &ctx);
+        };
+        let alone = || sound(0.5, false);
+        let asking = || sound(1.0, true);
+        let mut app = quiet_app("wake-said-again");
+        app.active_tab = super::super::Tab::Main;
+        let log = app.log_lines.len();
+        // the first time: rejected, and nothing shows
+        check(&mut app, alone(), "It's a bastion.");
+        assert!(app.talk.hands_free.is_none() && app.talk.listening.is_none());
+        assert!(app.active_tab == super::super::Tab::Main);
+        assert_eq!(app.log_lines.len(), log, "nothing in the log");
+        // said again, alone, and written as before: the word, alone, so the question is listened for
+        check(&mut app, alone(), "It's a bastion.");
+        let hf = app.talk.hands_free.as_ref().expect("a conversation began");
+        assert!(hf.woken && hf.phase == Phase::Listening);
+        assert!(app.talk.listening.is_some());
+        assert!(app.active_tab == super::super::Tab::Chat);
+        assert!(app
+            .log_lines
+            .iter()
+            .any(|l| l.contains("said again") && l.contains("it's a bastion")));
+        assert!(app.talk.wake.rejected.is_none());
+        // from then on, that way of writing it is the word's at once, the question after it kept
+        assert_eq!(app.learnt_written(), vec!["it's a bastion".to_string()]);
+        app.talk.hands_free = None;
+        app.talk.listening = None;
+        app.chat.input.clear();
+        check(&mut app, asking(), "It's a bastion, what time is it?");
+        let hf = app.talk.hands_free.as_ref().expect("woken the first time");
+        assert_eq!(hf.heard, "what time is it?");
+        // with "Also listen for how I say it" off, it is not
+        app.talk.hands_free = None;
+        app.talk.listening = None;
+        app.talk.settings.wake.learnt = false;
+        assert!(app.learnt_written().is_empty());
+
+        // not said again: with a question the second time, written otherwise, or too late
+        for (second, first, then, late) in [
+            (asking(), "It's a basket.", "It's a basket.", false),
+            (alone(), "It's a basket.", "It's a bus too.", false),
+            (alone(), "It's a basket.", "It's a basket.", true),
+        ] {
+            let mut app = quiet_app("wake-said-again-not");
+            check(&mut app, alone(), first);
+            assert!(app.talk.wake.rejected.is_some());
+            if late {
+                let (when, _) = app.talk.wake.rejected.as_mut().unwrap();
+                *when = Instant::now()
+                    .checked_sub(super::super::wake_check::AGAIN + Duration::from_secs(1))
+                    .unwrap();
+                app.forget_rejected();
+                assert!(app.talk.wake.rejected.is_none(), "forgotten when too late");
+            }
+            check(&mut app, second, then);
+            assert!(
+                app.talk.hands_free.is_none(),
+                "{first} / {then}, late {late}: not woken"
+            );
+            assert!(app.talk.wake.said_again.is_empty());
+        }
+
+        // what is said while a check is written down goes to waiting
+        let mut app = quiet_app("wake-said-again-heard");
+        let (rec, heard, word_end) = heard_with(sound(3.0, true));
+        app.begin_check(rec, heard, word_end, &ctx);
+        std::thread::sleep(Duration::from_millis(400));
+        app.check_written(Ok("The best one, I think.".into()), &ctx);
+        let spare = app.talk.wake.spare.take().expect("the microphone waits on");
+        let rate = crate::voice::RATE as usize;
+        assert!(
+            spare.take().len() >= rate / 4,
+            "what came meanwhile is kept for waiting"
+        );
     }
 
     /// C237: a check gives its microphone to a conversation that starts meanwhile, with what was said after the word

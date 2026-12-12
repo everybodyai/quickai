@@ -8,7 +8,13 @@
 //!   alone), and has it written down quietly: not in the box, not in the log.
 //! - Confirmed, it goes on as if the word had just woken it: the tone (or the greeting, after the word alone), the
 //!   conversation, and what was asked, sent at once.
-//! - Rejected, it waits again on the same microphone, and nothing is shown, sent or kept.
+//! - Rejected, it waits again on the same microphone, and nothing is shown, sent or kept but what was written, in
+//!   memory for ten seconds (`AGAIN`); what was said while it was written down is heard there.
+//! - Said again: a person who is not answered says the word once more. The word said alone within a few seconds of a
+//!   check that was rejected, rejected too, and written as that one began ("It's a bastion." twice, when the speech
+//!   model hears the person's word so in a room it did not learn from), was the word: it goes on as confirmed, and that
+//!   way of writing it is accepted until QuickAI closes (in memory only). Sound merely like the person's recordings is
+//!   seldom said alone twice running and written the same way, unlike the word that was not answered.
 
 use std::time::{Duration, Instant};
 
@@ -27,6 +33,11 @@ use crate::voice::RATE;
 const LONGEST: Duration = Duration::from_secs(15);
 /// After the word alone, how long it waits for something more to be said, at least (the person's pause, when longer).
 const QUESTION_BEGINS: Duration = Duration::from_millis(1200);
+/// How soon after a check was rejected the word said again counts as said again: the person waits a moment for the
+/// tone, and says it once more.
+pub(super) const AGAIN: Duration = Duration::from_secs(10);
+/// The most ways of writing the word that saying it again confirmed a run keeps, the newest.
+const MOST_SAID_AGAIN: usize = 8;
 
 /// A wake being checked.
 pub(super) struct Check {
@@ -150,14 +161,50 @@ impl App {
         let word = self.talk.settings.wake.word.clone();
         let spellings = self.learnt_written();
         let text = written.unwrap_or_default();
-        match wake_word::after_wake_word_or(&text, &word, &spellings) {
-            Some(rest) => self.check_confirmed(check, rest, ctx),
-            None => {
-                // not the word: waiting goes on with the same microphone, what it heard dropped
-                let _ = check.rec.take();
-                self.talk.wake.spare = Some(check.rec);
-                ctx.request_repaint();
+        let before = self.talk.wake.rejected.take();
+        if let Some(rest) = wake_word::after_wake_word_or(&text, &word, &spellings) {
+            return self.check_confirmed(check, rest, ctx);
+        }
+        // the word said alone soon after a check that was rejected, and written as that one began: said again
+        let again = before
+            .filter(|(when, _)| {
+                !check.asking && check.began.saturating_duration_since(*when) <= AGAIN
+            })
+            .and_then(|(_, before)| wake_word::said_again(&before, &text));
+        if let Some(spelling) = again {
+            self.push_log(format!(
+                "[voice] “{word}” said again: “{spelling}” is taken for it until QuickAI closes."
+            ));
+            let rest = wake_word::after_wake_word_or(&text, &word, std::slice::from_ref(&spelling))
+                .unwrap_or_default();
+            let kept = &mut self.talk.wake.said_again;
+            kept.retain(|(w, s)| *w == word && *s != spelling);
+            kept.push((word, spelling));
+            if kept.len() > MOST_SAID_AGAIN {
+                kept.remove(0);
             }
+            return self.check_confirmed(check, rest, ctx);
+        }
+        // not the word: waiting goes on with the same microphone, and hears what was said while it was written down (the
+        // word said again, perhaps); what was written is remembered until the next check, ten seconds at most
+        if !text.trim().is_empty() {
+            self.talk.wake.rejected = Some((Instant::now(), text));
+            ctx.request_repaint_after(AGAIN + Duration::from_millis(100));
+        }
+        self.talk.wake.spare = Some(check.rec);
+        ctx.request_repaint();
+    }
+
+    /// What a rejected check wrote is forgotten once the word can no longer be said again.
+    pub(super) fn forget_rejected(&mut self) {
+        if self
+            .talk
+            .wake
+            .rejected
+            .as_ref()
+            .is_some_and(|(when, _)| when.elapsed() > AGAIN)
+        {
+            self.talk.wake.rejected = None;
         }
     }
 

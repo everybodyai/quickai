@@ -83,7 +83,9 @@ policy creates any warranty or obligation beyond those terms.
   compares the sound of those stretches with your recordings, in memory on your computer. Nothing is written down,
   stored or sent while it waits, with one exception on this computer: when a stretch sounds only somewhat like your
   recordings, what is said next is recorded and written down on this computer first, and if it does not begin with the
-  wake word, it is dropped without anything being shown, kept or sent. After the word, what you say is written down on
+  wake word, it is dropped without anything being shown or sent. Only the words written are kept, in memory and for ten
+  seconds, so that the word said again and written the same way wakes QuickAI; that way of writing it is then accepted,
+  in memory, until QuickAI closes. Neither is stored or sent. After the word, what you say is written down on
   this computer, as with the microphone button, and the words are sent to the model that answers, wherever it runs, as
   any message you type. The conversation ends by itself; a word that sounds like the wake word can start one by mistake,
   in which case what was said is written down on this computer and is not sent if it does not begin with the wake word.

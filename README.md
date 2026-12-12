@@ -174,8 +174,9 @@ wake word's model does not understand your accent: about eight, said from where 
 more on another day help most. On one person's 48 recordings of "Sebastian", made in three sittings, of which the wake
 word's model recognised 5, the recordings of one sitting recognised 57 of 67 from the others (between 11 of 19 and 10 of
 10 for each pair). A sound only somewhat like your recordings is checked first: nothing happens until the speech model
-has written down what you said and it begins with the word, or with a way it wrote your recordings. This recognises the
-word as you say it; it does not verify who is speaking, and it is not a security feature. **Try it** also says, each
+has written down what you said and it begins with the word, or with a way it wrote your recordings. If nothing happens,
+say the word again: said alone and written the same way twice running, it is taken for the word, and that way of writing
+it is accepted at once until QuickAI closes. This recognises the word as you say it; it does not verify who is speaking, and it is not a security feature. **Try it** also says, each
 time you said the word, whether it woke by your voice or by the model, was rejected, or was missed, and adds the missed
 ones to your recordings with one click. The recordings are kept in `~/.quickai/voice/wake-voice` (on Linux and macOS,
 readable by your user account alone, as are the tries; QuickAI makes older ones so when it starts) until you press

@@ -155,15 +155,23 @@ impl App {
         self.talk.wake.learnt.as_ref().and_then(|(_, l)| l.as_ref())
     }
 
-    /// The ways the speech model wrote the person's recordings of the word in use (C237), when they are listened for:
-    /// the check after a wake accepts them besides the word.
+    /// The ways the speech model wrote the person's recordings of the word in use (C237), and those that saying it again
+    /// confirmed in this run, when they are listened for: the check after a wake accepts them besides the word.
     pub(super) fn learnt_written(&mut self) -> Vec<String> {
         if !self.talk.settings.wake.learnt {
             return Vec::new();
         }
-        self.learnt_now()
+        let word = self.talk.settings.wake.word.clone();
+        let mut written = self
+            .learnt_now()
             .map(|l| l.written.clone())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        for (w, spelling) in &self.talk.wake.said_again {
+            if *w == word && !written.contains(spelling) {
+                written.push(spelling.clone());
+            }
+        }
+        written
     }
 
     /// The person's voice is learnt again from their recordings when they changed (or the word did), on a thread; it
@@ -839,6 +847,7 @@ impl App {
                         Some(format!("It could not all be deleted: {why}"));
                 }
                 self.talk.wake.trial.teach.list = None;
+                self.talk.wake.said_again.retain(|(w, _)| *w != word);
                 self.talk.wake.learnt = Some((word, None));
                 self.wake_keywords_changed(ctx);
             }

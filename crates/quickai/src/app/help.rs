@@ -437,7 +437,9 @@ const PAGES: &[Page] = &[
                  setting of **Wakes** that catches them. Your tries are kept on this computer, in \
                  ~/.quickai/voice/wake-tries, until you delete them. Under **Your voice**, hold the button while \
                  you say the word, a few times (or press **Learn from the words you marked** in a try): QuickAI \
-                 learns the ways the wake word's model hears you say it and listens for those too. It says how many \
+                 learns the ways the wake word's model hears you say it and listens for those too; with four \
+                 recordings or more, it also knows the word by the sound of your voice. If it does not answer, say \
+                 the word again. It says how many \
                  of your recordings wake it now and how many did before; **Forget it** deletes the recordings and \
                  what was learnt. They are kept in ~/.quickai/voice/wake-voice. The first time, QuickAI downloads \
                  the newer voice program that learns, by itself.",

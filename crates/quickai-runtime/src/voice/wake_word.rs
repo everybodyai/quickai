@@ -353,6 +353,45 @@ pub fn after_wake_word_or(text: &str, word: &str, written: &[String]) -> Option<
     None
 }
 
+/// The words of `text` in lower case after a lead-in or two ("hey"), each with whether a mark (a comma, a full stop...)
+/// or the end of `text` follows it.
+fn led_words(text: &str) -> Vec<(String, bool)> {
+    let spans = word_spans(text);
+    let mut words: Vec<(String, bool)> = spans
+        .iter()
+        .enumerate()
+        .map(|(k, &(s, e))| {
+            let next = spans.get(k + 1).map_or(text.len(), |&(n, _)| n);
+            let marked =
+                k + 1 == spans.len() || text[e..next].contains([',', '.', '?', '!', ';', ':']);
+            (text[s..e].to_lowercase(), marked)
+        })
+        .collect();
+    let lead = words
+        .iter()
+        .take(2)
+        .take_while(|(w, _)| LEAD_INS.contains(&w.as_str()))
+        .count()
+        .min(words.len().saturating_sub(1));
+    words.drain(..lead);
+    words
+}
+
+/// The way the speech model wrote the wake word when the person said it again because nothing happened (C237): `now`
+/// begins as `before` (what a check rejected just before) did, word for word after a lead-in or two, up to a mark or
+/// the end of either ("It's a bastion." and "It's a bastion, what time is it?" give "it's a bastion"). The spelling is
+/// kept by the rules of [`written_spellings`]: 3 to 24 letters, and not only words said before the wake word. `None`
+/// when the two begin differently, or share only a part of a phrase ("It's a bastion." and "It's a basket.").
+pub fn said_again(before: &str, now: &str) -> Option<String> {
+    let (a, b) = (led_words(before), led_words(now));
+    let same = a.iter().zip(&b).take_while(|(x, y)| x.0 == y.0).count();
+    let end = (0..same).find(|&k| a[k].1 || b[k].1)? + 1;
+    let spelling: Vec<&str> = b[..end].iter().map(|(w, _)| w.as_str()).collect();
+    let letters: usize = spelling.iter().map(|w| w.chars().count()).sum();
+    (WRITTEN_LETTERS.contains(&letters) && !spelling.iter().all(|w| LEAD_INS.contains(w)))
+        .then(|| spelling.join(" "))
+}
+
 /// The fewest and most letters a way the speech model wrote the word may have to be kept.
 const WRITTEN_LETTERS: std::ops::RangeInclusive<usize> = 3..=24;
 /// The most ways of writing it that are kept, the most written first.
@@ -710,6 +749,55 @@ mod tests {
             Some("Set a timer.")
         );
         assert_eq!(after_wake_word_or("Bastion, hi", w, &[]), None);
+    }
+
+    /// C237: the word said again because nothing happened, written as the time before (as the speech model wrote it on
+    /// synthetic voices, 2026-12-12): its spelling is where the two begin alike, up to a mark or the end of either.
+    #[test]
+    fn the_word_said_again_is_written_as_before() {
+        let s = |a: &str, b: &str| said_again(a, b);
+        assert_eq!(
+            s("It's a bastion.", "It's a bastion.").as_deref(),
+            Some("it's a bastion")
+        );
+        // with the question the first time or the second, and with no comma before it
+        assert_eq!(
+            s("It's a bastion, what time is it?", "It's a bastion.").as_deref(),
+            Some("it's a bastion")
+        );
+        assert_eq!(
+            s("It's a bastion.", "It's a bastion what time is it").as_deref(),
+            Some("it's a bastion")
+        );
+        // after a lead-in, on either side
+        assert_eq!(
+            s("Hey, it's a basket.", "It's a basket").as_deref(),
+            Some("it's a basket")
+        );
+        // the spelling is accepted as the word's, and what follows it is the question
+        let spelling = s("It's a bastion.", "It's a bastion, what time is it?").unwrap();
+        assert_eq!(
+            after_wake_word_or("It's a bastion, what time is it?", "Sebastian", &[spelling])
+                .as_deref(),
+            Some("what time is it?")
+        );
+        // written differently: a part of a phrase alike is not a spelling
+        assert_eq!(s("It's a bastion.", "It's a basket."), None);
+        assert_eq!(s("It's a bastion.", "Ita Batschen"), None);
+        assert_eq!(s("The best one I think.", "The best is yet to come."), None);
+        // only words said before the wake word, too few letters or too many, or nothing written
+        assert_eq!(s("Okay.", "Okay."), None);
+        assert_eq!(s("Oh, a.", "Oh, a."), None);
+        assert_eq!(s("Hm.", "Hm."), None);
+        assert_eq!(
+            s(
+                "Is there anybody out there listening?",
+                "Is there anybody out there listening?"
+            ),
+            None
+        );
+        assert_eq!(s("", ""), None);
+        assert_eq!(s("It's a bastion.", ""), None);
     }
 
     #[test]
