@@ -876,6 +876,23 @@ fn same_host(a: &str, b: &str) -> bool {
     host(a).is_some() && host(a) == host(b)
 }
 
+/// How long the file at `url` is whose answer has just begun, when that is worth several connections: `least` bytes or
+/// more, and its server does not say that it gives no ranges. An answer that does not say its length is asked for it.
+pub(super) fn long_enough(
+    url: &str,
+    response: &ureq::http::Response<ureq::Body>,
+    least: u64,
+) -> Option<u64> {
+    if header(response, "accept-ranges").is_some_and(|v| v.trim().eq_ignore_ascii_case("none")) {
+        return None;
+    }
+    response
+        .body()
+        .content_length()
+        .or_else(|| size_of(url))
+        .filter(|s| *s >= least)
+}
+
 /// The size of the file at `url`, when its server gives it in pieces: the whole that a one-byte range says it is part
 /// of. `None` when the server gives no ranges, or does not answer.
 pub fn size_of(url: &str) -> Option<u64> {

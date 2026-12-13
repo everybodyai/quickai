@@ -567,7 +567,7 @@ fn p3_b35_a_link_to_a_big_file_comes_in_pieces_too_and_one_stream_goes_on_from_t
             ..Served::new(data.clone())
         },
     );
-    // a link pasted in the window: its size is asked for, and it comes over more connections than one
+    // a link pasted in the window: its answer says how long it is, and it comes over more connections than one
     let dir = crate::testkit::scratch("b35");
     let job = spawn_download_with(hub.url("link.gguf"), None, dir.clone(), with(4), || {});
     let ran = follow(job, |_, _| {});
@@ -591,6 +591,24 @@ fn p3_b35_a_link_to_a_big_file_comes_in_pieces_too_and_one_stream_goes_on_from_t
         "{:?}",
         ran.details
     );
+
+    // a link to a small file is asked for once, whatever the cap: no probe, no second request
+    let small = bytes(200 * KIB, 15);
+    hub.add("small.gguf", Served::new(small.clone()));
+    let dir = crate::testkit::scratch("b35-small");
+    let asked_before = hub.seen().len();
+    let job = spawn_download_with(hub.url("small.gguf"), None, dir.clone(), with(16), || {});
+    let ran = follow(job, |_, _| {});
+    assert_eq!(
+        ran.outcome.as_deref(),
+        Ok("small.gguf"),
+        "{:?}",
+        ran.statuses
+    );
+    assert!(std::fs::read(dir.join("small.gguf")).unwrap() == small);
+    let seen = hub.seen()[asked_before..].to_vec();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!((seen[0].range.as_deref(), seen[0].status), (None, 200));
 
     // a download in pieces that stopped, then the same link in one stream: it goes on from the pieces that run from
     // the start, and the list goes

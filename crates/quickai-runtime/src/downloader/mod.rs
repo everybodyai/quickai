@@ -438,8 +438,28 @@ pub fn spawn_download_with(
         // a large file from a server that gives pieces comes over several connections; else in one stream
         let mut in_pieces = false;
         let (cap, rules) = (with.cap(), &with.rules);
+        // the answer the one stream reads, when the first request already has it
+        let mut opened = None;
         if from_url && cap > 1 {
-            if let Some(size) = pieces::size_of(&input).filter(|s| *s >= rules.min_parallel) {
+            let size = if part_path.exists() {
+                pieces::size_of(&input)
+            } else {
+                // the request for the file says how long it is: a small one is asked for once, and never probed
+                match get_with_limits(&input).call() {
+                    Ok(answer) => match pieces::long_enough(&input, &answer, rules.min_parallel) {
+                        Some(size) => Some(size),
+                        None => {
+                            opened = Some(answer);
+                            None
+                        }
+                    },
+                    Err(e) => {
+                        send(JobEvent::Failed(format!("request failed: {e}")));
+                        return;
+                    }
+                }
+            };
+            if let Some(size) = size.filter(|s| *s >= rules.min_parallel) {
                 let said = |s: &pieces::Said| {
                     send(JobEvent::Progress {
                         downloaded: s.have,
@@ -483,6 +503,9 @@ pub fn spawn_download_with(
             // what an earlier try left is gone on from, when the server can give the rest
             let mut from = resumable(&part_path, None);
             let resp = loop {
+                if let Some(answer) = opened.take() {
+                    break answer;
+                }
                 let mut request = get_with_limits(&input);
                 if from > 0 {
                     request = request.header("Range", format!("bytes={from}-"));

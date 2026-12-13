@@ -385,13 +385,20 @@ fn answer(
             &format!("bytes {from}-{}/{len}", to - 1),
         ));
     }
-    let _ = request.respond(tiny_http::Response::new(
+    let answer = tiny_http::Response::new(
         tiny_http::StatusCode(status),
         headers,
         body,
         Some(to - from),
         None,
-    ));
+    );
+    // a whole file says its length, as the stores of models do; a piece may be cut (`cut_after`), which only an answer
+    // that does not say its length shows to the one who reads it
+    let _ = request.respond(if status == 200 {
+        answer.with_chunked_threshold(usize::MAX)
+    } else {
+        answer
+    });
 }
 
 #[cfg(test)]
