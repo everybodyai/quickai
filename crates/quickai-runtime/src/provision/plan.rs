@@ -380,6 +380,29 @@ fn download_from_source(
     })
 }
 
+/// The files of a configuration as the window gets them (Get on the page of an engine's list, C238 S3b): every file it
+/// names with a place to get it from, as one download, at the addresses a run here would fetch them from. A file with no
+/// such place is left out; `None` when there is none.
+pub fn configuration_download(engine: &Engine, configuration: &Configuration) -> Option<Download> {
+    let mut whole: Option<Download> = None;
+    for pick in &configuration.models {
+        let ModelSource::File { name } = &pick.source else {
+            continue;
+        };
+        if pick.from.is_none() && pick.url.is_none() {
+            continue;
+        }
+        let Ok(one) = download_from_source(engine, pick, name) else {
+            continue;
+        };
+        match &mut whole {
+            Some(all) => all.files.extend(one.files),
+            None => whole = Some(one),
+        }
+    }
+    whole
+}
+
 /// What a person who says where a file is can mean, and what the pieces of a download look like to it.
 struct Located {
     /// The download, with the address of each piece as it will be fetched.

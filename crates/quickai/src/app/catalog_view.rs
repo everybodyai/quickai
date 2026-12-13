@@ -191,6 +191,18 @@ impl App {
             .for_engine(&self.engine)
             .next()
             .is_some()
+            || self.has_engine_list()
+    }
+
+    /// Whether the engine has a list of configurations of its own (Strata's packs) and no recommended list: its page
+    /// of Recommended is that list (C238 S3b).
+    pub(super) fn has_engine_list(&self) -> bool {
+        self.registry
+            .catalog()
+            .for_engine(&self.engine)
+            .next()
+            .is_none()
+            && !self.engine_list().is_empty()
     }
 
     /// Opens the window on the list of this engine: on what the person wants to do, with the first
@@ -268,6 +280,10 @@ impl App {
     pub(super) fn show_catalog_page(&mut self, ui: &mut egui::Ui) {
         if !self.catalog.open {
             self.open_catalog();
+        }
+        if self.has_engine_list() {
+            self.show_engine_list_page(ui);
+            return;
         }
         let ctx = ui.ctx().clone();
         let types = self.registry.vocabulary().model_types().to_vec();

@@ -40,6 +40,7 @@ mod controls;
 mod diagnostics;
 mod engine;
 mod engine_bar;
+mod engine_list;
 mod extras;
 mod foreign_program;
 mod given;
@@ -176,6 +177,8 @@ pub struct App {
     /// Where the files of the download that is going come from (`huggingface:owner/repo`), remembered when
     /// it ends well so that a configuration can say where to get the model.
     download_source: Option<DownloadSource>,
+    /// The configuration of the engine's list whose files the download that is going gets (C238 S3b).
+    list_getting: Option<String>,
     /// What the models area of an engine that runs on its own holds besides its models: the folder a
     /// file given by hand goes in, and what the last fetch did.
     bench: workbench::Bench,
@@ -528,6 +531,7 @@ impl App {
             bench: workbench::Bench::default(),
             download: None,
             download_source: None,
+            list_getting: None,
             lookup: LookupView::default(),
             catalog: catalog_view::CatalogView::default(),
             total_ram_bytes,

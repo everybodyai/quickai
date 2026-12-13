@@ -148,7 +148,7 @@ default = "${data}/strata/models"
 help = "The files of Strata's models, a folder for each family (qwen4-35b-a3b), as Strata keeps them. The models folder of your own Strata app can be named here: its files are then used where they are, and QuickAI adds what is missing."
 applies = "spawn_only"
 enabled_when = "not session.running"
-ui = { section = "advanced", order = 3 }
+ui = { section = "app", order = 1 }          # the General page's models folder row, as ComfyUI's
 
 # Which of Strata's models a configuration is: the family and the pack, in Strata's own words (`--family`, `--model` of
 # its setup, step S3c). A configuration of Strata's list sets them; the person does not see them.

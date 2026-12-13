@@ -180,7 +180,11 @@ impl App {
         let computers = self.computers_to_recommend_for();
         let (title, said) = match self.view {
             super::MainView::Recommended => (
-                super::catalog_view::CATALOG_TITLE.to_string(),
+                if self.has_engine_list() {
+                    format!("Models for {}", self.engine_name())
+                } else {
+                    super::catalog_view::CATALOG_TITLE.to_string()
+                },
                 match self.setup_in_use() {
                     Some(_) => self.there_words(),
                     None => format!(

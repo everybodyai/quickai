@@ -507,10 +507,14 @@ impl App {
             self.configs.error = Some(self.engine_locked_sentence());
             return;
         }
+        // one of the engine's list of models (Strata's packs) is chosen from its page
         let Some(entry) = self
             .configuration_entries()
             .into_iter()
             .find(|e| e.id == id)
+            .or_else(|| {
+                crate::configurations::entry(&self.registry, id).filter(|e| e.list.is_some())
+            })
         else {
             self.configs.error = Some(StoreError::Missing(id.to_string()).to_string());
             return;

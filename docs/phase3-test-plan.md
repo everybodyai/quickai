@@ -330,6 +330,7 @@ Asked for on 2026-12-12 ("find out the possibility to incorporate https://github
 | E68 | C238 | ready | **Strata's packs are built-in configurations of the engine's list** (S3b): twelve, made by `scripts/strata/packs.py` from the release the engine document tests (the first line of each says it), each with a name of its own, `family` and `pack` for the preparation, a note with the licence, the main file first; every file from Hugging Face (never ModelScope), at a commit, into the family's folder `qwen4-35b-a3b` (the one folder of Strata's document), with its size and SHA-256. They are not among the configurations a person keeps (`entries`), are found by their id (`entry`), and Strata is the only engine with such a list. | `p3/strata.rs` |
 | E69 | C238 | ready | **A check of a pack plans each file from its commit into Strata's models folder** (S3b): Balanced, with Hugging Face at a closed address of the computer, plans its four files from `<hub>/<repo>/resolve/<commit>/<path>` into `<data>/strata/models/qwen4-35b-a3b/<file>`, each with its size and SHA-256; a disk without the room may refuse the check, and the plan is the same; nothing is written. | `p3/strata.rs` |
 | E70 | C238 | ready | **The models folder of the person's own Strata is used where it is** (S3b): with `strata.models_dir` naming another folder that has the Compact pack's main file, the check fetches only the three others, into that folder's `qwen4-35b-a3b`, and the file that is there is left as it was. | `p3/strata.rs` |
+| E71 | C238 | ready | **Strata's page of Recommended is its list of packs, with Get and Use** (S3b): Strata chosen on a computer with an NVIDIA card, Recommended is *Models for Strata*; one family, *Qwen4 35B A3B*, Strata's builds first (Compact, Balanced, Ultra), then ISTA-DASLab's and Unsloth's, smallest first; each row with what its files weigh and Apache-2.0; Balanced's download is its four files from their commit into `qwen4-35b-a3b` with their sizes and SHA-256; with Compact's files there (files with holes) and Balanced's own main file missing, the rows say Use, Get the rest and Get; Use chooses Compact with no error, and its row then says In use. | `quickai/app/engine_list.rs` |
 
 ### L. Finding the binary and asking its version (WP3.11)
 
@@ -1143,7 +1144,7 @@ Phase 3 touches the supervisor, the installer, the feed and the proxy that llama
 | N04 | - | spec | Every `cfg` branch compiles for Windows and macOS: `quickai-core` is checked here for `x86_64-pc-windows-gnu`; the application crate by CI. | — |
 | N05 | - | spec | `cargo test --workspace` uses the network only in the tests that say so, and those pass when GitHub's anonymous allowance is used up (R08, the llama.cpp feed test). | — |
 
-**Counts** (`ready` / `red` / `manual` / `spec`): 816 / 0 / 20 / 5 (total 841). The test kit has 29 tests of its own and the Python fake
+**Counts** (`ready` / `red` / `manual` / `spec`): 817 / 0 / 20 / 5 (total 842). The test kit has 29 tests of its own and the Python fake
 22, none of them in the table (they are tests of the tests); the ready tests of the table are the ones that
 describe the application.
 
