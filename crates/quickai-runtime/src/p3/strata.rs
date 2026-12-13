@@ -1208,3 +1208,321 @@ fn p3_e72_modelscope_is_used_only_when_the_person_chooses_it() {
     assert!(fetch(download, &elsewhere).is_err());
     assert!(!elsewhere.join(FAMILY).join("tiny.gguf").exists());
 }
+
+/// The stand-in for Strata's setup behind `strata install` (C238 S3c): it says what it was given, asks QuickAI's service
+/// for files as Strata's setup does (the size of a file of the pack, a range of it, the tokenizer of Strata's builds at the
+/// base `STRATA_QWEN4_SOURCE` names, a file at ModelScope's address), then prints the lines of JSON Strata's setup prints
+/// and writes a run config in its install folder.
+#[cfg(unix)]
+fn setup_stand_in(dir: &Path) -> std::path::PathBuf {
+    let bin = dir.join("terminal/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let log = dir.join("said");
+    std::fs::create_dir_all(&log).unwrap();
+    let script = format!(
+        r#"#!/bin/sh
+case "$1" in
+  --version) echo 'strata-control 0.1.79'; exit 0 ;;
+  install) shift ;;
+  *) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+log='{log}'
+echo "$@" > "$log/args"
+env | grep -E '^(HF_ENDPOINT|MODELSCOPE_ENDPOINT|STRATA_QWEN4_SOURCE|STRATA_FEED_MODELS|STRATA_NO_ACQUIRE|STRATA_INSTALL_DIR|HOME)=' | sort > "$log/env"
+[ -f "$STRATA_INSTALL_DIR/setup.py" ] || {{ echo '{{"schema_version":1,"event":"error","message":"this folder has no installer (setup.py)","exit_code":5}}'; exit 5; }}
+echo '{{"schema_version":1,"event":"step","n":1,"title":"Checking the model files"}}'
+curl -sfI "$HF_ENDPOINT/unsloth/Qwen4-35B-A3B-GGUF/resolve/85a51187d937d87d799be9a10fa30732ee31432c/mmproj-BF16.gguf" > "$log/head" || exit 3
+curl -sf -r 0-3 "$HF_ENDPOINT/unsloth/Qwen4-35B-A3B-GGUF/resolve/85a51187d937d87d799be9a10fa30732ee31432c/mmproj-BF16.gguf" -o "$log/range" || exit 4
+curl -sf "$STRATA_QWEN4_SOURCE/tokenizer/tokenizer.json" -o "$log/tokenizer.json" || exit 5
+curl -sf "$MODELSCOPE_ENDPOINT/models/Qwen/Qwen4-35B-A3B/resolve/master/model.safetensors.index.json" -o "$log/index.json" || exit 6
+echo '{{"schema_version":1,"event":"step","n":2,"title":"Building the view of the trunk"}}'
+echo '{{"schema_version":1,"event":"progress","label":"trunk40.gguf","done_bytes":50,"total_bytes":100}}'
+echo 'a line for people, on the side' >&2
+echo '{{"schema_version":1,"event":"warning","message":"a warning that is not a failure"}}'
+config="$STRATA_INSTALL_DIR/strata-qwen4-35b-a3b-ud-q4_k_xl.json"
+echo '{{"exe":"component:strata-engine"}}' > "$config"
+echo "{{\"schema_version\":1,\"event\":\"done\",\"exit_code\":0,\"run_config\":\"$config\"}}"
+"#,
+        log = log.display()
+    );
+    let path = bin.join("strata");
+    std::fs::write(&path, script).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// E74 (C238 S3c): a pack whose files are all here is prepared by Strata's setup (`strata install --family --model … --yes
+/// --no-start --output jsonl`), with its download addresses at QuickAI's service: the files QuickAI has are given from
+/// where they are, the ones the pack does not list are fetched by QuickAI (from Hugging Face, ModelScope not being
+/// chosen), Strata's lines say how far along it is, and the run config it names is kept with the command. The plan of a
+/// run has the step until then, and none after: the run config is the model. A changed value prepares again.
+#[cfg(unix)]
+#[test]
+fn p3_e74_a_pack_is_prepared_by_strata_s_setup_with_quickai_s_service_of_files() {
+    use crate::jobs::JobEvent;
+    use crate::prepare::hub::{Hub, HubFile, Upstream};
+    use crate::testkit::range_server::{RangeServer, Served};
+    use quickai_core::value::Value;
+    if std::process::Command::new("curl")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("no curl here: the stand-in needs it");
+        return;
+    }
+    let root = crate::testkit::scratch("e74");
+    let registry = registry();
+    let engine = strata(&registry);
+    let id = format!("strata-{FAMILY}-ud-q4-k-xl");
+    let pack = crate::configurations::entry(&registry, &id).expect("the pack");
+    let models = root.join("models");
+    let data = root.join("data");
+
+    // the command, from the pack's values over the person's
+    let mut facts = computer("linux", "x86_64", &["nvidia"], &[], &[]);
+    facts.data_dir = data.display().to_string();
+    let mut values: BTreeMap<String, Value> = pack.configuration.values.clone();
+    values.insert(
+        "strata.models_dir".into(),
+        Value::from(models.display().to_string()),
+    );
+    let command =
+        quickai_core::models::prepare_command(engine, &values, &facts).expect("a pack is prepared");
+    let models_dir = models.display().to_string();
+    let data_dir = format!("{}/strata/data", data.display());
+    assert_eq!(
+        command.args,
+        [
+            "install",
+            "--family",
+            FAMILY,
+            "--model",
+            "UD-Q4_K_XL",
+            "--yes",
+            "--no-start",
+            "--output",
+            "jsonl",
+            "--models-dir",
+            &models_dir,
+            "--data-dir",
+            &data_dir,
+            "--source",
+            "huggingface",
+            "--mtp",
+            "on",
+        ]
+    );
+    assert_eq!(command.unset, ["STRATA_NO_ACQUIRE"]);
+    // ModelScope chosen: Strata's setup is told so
+    let mut chose = values.clone();
+    chose.insert("strata.download_source".into(), Value::from("modelscope"));
+    let other = quickai_core::models::prepare_command(engine, &chose, &facts).unwrap();
+    assert!(other
+        .args
+        .windows(2)
+        .any(|w| w == ["--source", "modelscope"]));
+    // a configuration of Strata's that names no pack (a run config of the person's own) is not prepared
+    let mut own = values.clone();
+    own.remove("strata.pack");
+    assert!(quickai_core::models::prepare_command(engine, &own, &facts).is_none());
+
+    // the pack's files, here; Hugging Face is the tests' service, which has the files the pack does not list
+    let folder = models.join(FAMILY);
+    std::fs::create_dir_all(&folder).unwrap();
+    let files: Vec<HubFile> = pack
+        .configuration
+        .models
+        .iter()
+        .map(|m| {
+            let name = file_of(m);
+            std::fs::write(folder.join(name), b"0123456789").unwrap();
+            HubFile {
+                repo: m
+                    .from
+                    .as_deref()
+                    .unwrap()
+                    .trim_start_matches("huggingface:")
+                    .into(),
+                path: m.path.clone().unwrap_or_else(|| name.to_string()),
+                local: folder.join(name),
+            }
+        })
+        .collect();
+    let hf = RangeServer::start();
+    hf.add(
+        "strata-engine/Qwen4-35B-A3B-Strata/resolve/main/tokenizer/tokenizer.json",
+        Served::new(b"{\"model\":{}}".to_vec()),
+    );
+    hf.add(
+        "Qwen/Qwen4-35B-A3B/resolve/main/model.safetensors.index.json",
+        Served::new(b"{\"weight_map\":{}}".to_vec()),
+    );
+    let hub = Hub::start(
+        files,
+        Upstream {
+            hugging_face: hf.url("").trim_end_matches('/').to_string(),
+            mirrors: quickai_core::models::mirrors(engine).to_vec(),
+            chosen: None,
+            with: crate::downloader::FetchWith::default(),
+            cache: data.join("prepared/strata/fetched"),
+        },
+    )
+    .unwrap();
+    let binary = setup_stand_in(&root);
+    facts.binary = Some(binary.display().to_string());
+    let (engine_env, mkdir) = quickai_core::models::spawn_env_alone(engine, &facts);
+    let events = std::sync::Mutex::new(Vec::new());
+    let run = crate::prepare::Run {
+        engine: "strata",
+        configuration: &id,
+        binary: &binary,
+        command: &command,
+        engine_env: &engine_env,
+        mkdir: &mkdir,
+        data_dir: &data,
+        hub: Some(&hub),
+    };
+    let send = |e: JobEvent<std::path::PathBuf>| events.lock().unwrap().push(e);
+    let result = crate::prepare::run(&run, &send, &std::sync::atomic::AtomicBool::new(false))
+        .unwrap_or_else(|e| {
+            let said: Vec<String> = events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|e| match e {
+                    JobEvent::Status(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect();
+            panic!("{e}\n{said:#?}")
+        });
+    let install = data.join("strata/install");
+    assert_eq!(result, install.join("strata-qwen4-35b-a3b-ud-q4_k_xl.json"));
+    assert!(
+        install.join("setup.py").is_file(),
+        "what `strata install` runs, beside the run configs"
+    );
+    let said = root.join("said");
+    let env = std::fs::read_to_string(said.join("env")).unwrap();
+    assert!(env.contains("HF_ENDPOINT=http://127.0.0.1:"), "{env}");
+    assert!(env.contains("/huggingface\n"), "{env}");
+    assert!(
+        env.contains("/strata-engine/Qwen4-35B-A3B-Strata/resolve/main\n"),
+        "{env}"
+    );
+    assert!(
+        env.contains("MODELSCOPE_ENDPOINT=http://127.0.0.1:"),
+        "{env}"
+    );
+    assert!(env.contains("STRATA_FEED_MODELS=0"), "{env}");
+    assert!(
+        !env.contains("STRATA_NO_ACQUIRE"),
+        "it would refuse the preparation: {env}"
+    );
+    assert!(
+        env.contains(&format!("HOME={}/strata/home", data.display())),
+        "in Strata's folders: {env}"
+    );
+    assert_eq!(std::fs::read(said.join("range")).unwrap(), b"0123");
+    assert_eq!(
+        std::fs::read(said.join("tokenizer.json")).unwrap(),
+        b"{\"model\":{}}"
+    );
+    // what QuickAI has was not fetched; what it had not was, once each, from Hugging Face
+    let asked: Vec<String> = hf.seen().iter().map(|s| s.path.clone()).collect();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked.iter().all(|p| !p.contains(".gguf")), "{asked:?}");
+    let events = events.into_inner().unwrap();
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, JobEvent::Fraction(f) if (*f - 0.5).abs() < 0.01)));
+    assert!(events.iter().any(|e| matches!(e, JobEvent::Detail(d) if d == "Strata prepares the files · Building the view of the trunk")));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, JobEvent::Status(s) if s.starts_with("QuickAI: Gave unsloth/"))));
+    drop(hub);
+
+    // kept: the same command finds it, another does not
+    assert_eq!(
+        crate::prepare::prepared(&data, "strata", &id, &command.args),
+        Some(result.clone())
+    );
+    assert_eq!(
+        crate::prepare::prepared(&data, "strata", &id, &other.args),
+        None
+    );
+    assert_eq!(
+        crate::prepare::prepared_once(&data, "strata", &id),
+        Some(result.clone())
+    );
+
+    // the plan of a run: until it is prepared, a step after the downloads; then none, and the run config is what runs
+    let plan_root = crate::testkit::scratch("e74-plan");
+    let (_, events) = check_pack(&plan_root, &id, &[]);
+    let kinds: Vec<String> = plan_steps(&events).iter().map(|s| s.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        ["install", "fetch", "fetch", "fetch", "prepare", "start"]
+    );
+    let step = plan_steps(&events)
+        .into_iter()
+        .find(|s| s.kind == "prepare")
+        .unwrap();
+    assert_eq!(step.text, format!("Strata prepares the files ({id})"));
+    assert!(!plan_root.join("data").exists(), "a check writes nothing");
+    // prepared with what the run would give it: no step, and nothing else changes
+    let plan_data = plan_root.join("data");
+    let mut there = values.clone();
+    there.insert(
+        "strata.models_dir".into(),
+        Value::from(plan_data.join("strata/models").display().to_string()),
+    );
+    facts.data_dir = plan_data.display().to_string();
+    let args = quickai_core::models::prepare_command(engine, &there, &facts)
+        .unwrap()
+        .args;
+    let config = plan_data.join("strata/install/strata-qwen4-35b-a3b-ud-q4_k_xl.json");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, "{}").unwrap();
+    let record = crate::prepare::record_path(&plan_data, "strata", &id);
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(
+        &record,
+        serde_json::to_string(&crate::prepare::Record {
+            args,
+            result: config.clone(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let (_, events) = check_pack(&plan_root, &id, &[]);
+    let kinds: Vec<String> = plan_steps(&events).iter().map(|s| s.kind.clone()).collect();
+    assert_eq!(kinds, ["install", "fetch", "fetch", "fetch", "start"]);
+    // another context than it was prepared with: prepared again
+    std::fs::write(
+        &record,
+        serde_json::to_string(&crate::prepare::Record {
+            args: vec!["install".into()],
+            result: config,
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let (_, events) = check_pack(&plan_root, &id, &[]);
+    assert!(plan_steps(&events).iter().any(|s| s.kind == "prepare"));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&plan_root);
+}
+
+#[cfg(unix)]
+fn plan_steps(events: &[crate::provision::Event]) -> Vec<crate::provision::StepInfo> {
+    events
+        .iter()
+        .find_map(|e| match e {
+            crate::provision::Event::Plan { steps } => Some(steps.clone()),
+            _ => None,
+        })
+        .expect("a plan was made")
+}

@@ -212,6 +212,43 @@ url = "https://www.modelscope.cn/models/{repo}/resolve/master/{path}"
 repos = ["unsloth/Qwen4-35B-A3B-GGUF", "Qwen/Qwen4-35B-A3B"]
 field = "download_source"
 
+# What Strata's setup makes of a pack once QuickAI has downloaded every file of it (C238 S3c, decision D3): the pack the
+# engine reads, the tokenizer, the view of the model's trunk, the draft layer; then the run config `strata serve` takes,
+# in Strata's install folder (where the models list finds it), named in its last line. Its download addresses (Hugging
+# Face, ModelScope, and the base of Strata's own builds) point at QuickAI's service on this computer while it runs, which
+# gives it the files QuickAI has and fetches, through QuickAI's downloader, any other it asks for: the tokenizer of
+# Strata's builds and the 31 tensors the draft layer of Unsloth's builds is made from (D8), each checked by Strata against
+# the SHA-256 it pins. `--source` follows the person's choice of where models come from (D4). The engine for the
+# model's kind may come from Strata's signed feed, as the engine does at the install (S2).
+# `strata install` runs the setup.py of the folder STRATA_INSTALL_DIR names, which is where QuickAI keeps the run
+# configs: the few lines written there run the setup of the Terminal whose Python runs them.
+[models.prepare]
+label = "Strata prepares the files"
+exec = ["${binary}", "install", "--family", "${field.family}", "--model", "${field.pack}", "--yes", "--no-start", "--output", "jsonl", "--models-dir", "${field.models_dir}", "--data-dir", "${data}/strata/data", "--source", "${field.download_source}", "--mtp", "on"]
+env = [ { name = "STRATA_FEED_MODELS", value = "0" } ]
+unset = ["STRATA_NO_ACQUIRE"]
+hub = [
+  { env = "HF_ENDPOINT", site = "huggingface" },
+  { env = "MODELSCOPE_ENDPOINT", site = "modelscope" },
+  { env = "STRATA_QWEN4_SOURCE", site = "huggingface", path = "/strata-engine/Qwen4-35B-A3B-Strata/resolve/main" },
+]
+write = [ { path = "${data}/strata/install/setup.py", text = """
+# Written by QuickAI before Strata prepares a model's files. `strata install` runs the setup.py of the folder
+# STRATA_INSTALL_DIR names, where QuickAI keeps Strata's run configs; this runs the setup of the Terminal whose Python
+# runs it.
+import os, runpy, sys
+here = os.path.dirname(os.path.realpath(sys.executable))
+while not (os.path.isfile(os.path.join(here, "setup.py")) and os.path.isfile(os.path.join(here, "VERSION"))):
+    if os.path.dirname(here) == here:
+        sys.exit("QuickAI: the setup of Strata's Terminal is not beside " + sys.executable)
+    here = os.path.dirname(here)
+sys.argv[0] = os.path.join(here, "setup.py")
+runpy.run_path(sys.argv[0], run_name="__main__")
+""" } ]
+progress = { message = "/title", done = "/done_bytes", total = "/total_bytes", error = "/message" }
+result = "/run_config"
+timeout = "7200s"
+
 [traffic]
 apis = ["openai.chat", "anthropic.messages"]
 

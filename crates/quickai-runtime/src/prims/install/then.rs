@@ -23,14 +23,14 @@ const TAIL: usize = 12;
 
 /// What one line of the step says, as its document reads it.
 #[derive(Debug, Default, PartialEq)]
-pub(super) struct Said {
+pub(crate) struct Said {
     pub percent: Option<f32>,
     pub message: Option<String>,
     pub error: Option<String>,
 }
 
 /// Reads one line: a JSON object is looked into where `progress` says; any other line says nothing.
-pub(super) fn read_line(line: &str, progress: Option<&ThenProgress>) -> Said {
+pub(crate) fn read_line(line: &str, progress: Option<&ThenProgress>) -> Said {
     let (Some(progress), Ok(value)) = (progress, serde_json::from_str::<Value>(line.trim())) else {
         return Said::default();
     };
@@ -45,10 +45,19 @@ pub(super) fn read_line(line: &str, progress: Option<&ThenProgress>) -> Said {
             .filter(|t| !t.is_empty())
             .map(str::to_string)
     };
+    let fraction = || {
+        let done = at(&progress.done).and_then(Value::as_f64)?;
+        let total = at(&progress.total)
+            .and_then(Value::as_f64)
+            .filter(|t| *t > 0.0)?;
+        Some((done / total * 100.0) as f32)
+    };
     Said {
         percent: at(&progress.percent)
             .and_then(Value::as_f64)
-            .map(|p| (p as f32).clamp(0.0, 100.0)),
+            .map(|p| p as f32)
+            .or_else(fraction)
+            .map(|p| p.clamp(0.0, 100.0)),
         message: text(at(&progress.message)),
         error: text(at(&progress.error)),
     }
@@ -184,6 +193,8 @@ mod tests {
             percent: Some("/percent".into()),
             message: Some("/message".into()),
             error: Some("/error/message".into()),
+            done: None,
+            total: None,
         }
     }
 

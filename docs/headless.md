@@ -313,8 +313,17 @@ file is then verified against its checksum, as a file in one stream is.
 Strata's packs are built-in configurations of this kind (C238 S3b): `quickai-headless prepare strata-qwen4-35b-a3b-compact` fetches every file of
 the Compact build from its commit on Hugging Face into `<models_dir>/qwen4-35b-a3b/`, as Strata keeps them (`quickai configuration list strata` lists
 the packs). Strata's `models_dir` (*Where Strata's models are kept*, `${data}/strata/models` by default) may name the models folder of a Strata
-installed separately (`--set strata.models_dir=DIR`): the files already there are used where they are, and only the missing ones are fetched. The
-preparation that makes a pack runnable is Strata's own and comes with S3c; until then `check` and `prepare` work for a pack and `up` does not.
+installed separately (`--set strata.models_dir=DIR`): the files already there are used where they are, and only the missing ones are fetched.
+
+Once every file is in, Strata's own setup prepares them (C238 S3c, `[models.prepare]` of the engine document): a step of `prepare` and `up` after
+the downloads, `Strata prepares the files (strata-qwen4-35b-a3b-compact)`, which runs `strata install --family qwen4-35b-a3b --model Compact --yes
+--no-start --output jsonl --models-dir … --data-dir … --source huggingface --mtp on` with Strata's folders. Its download addresses (`HF_ENDPOINT`,
+`MODELSCOPE_ENDPOINT`, `STRATA_QWEN4_SOURCE`) point at a service of QuickAI's on `127.0.0.1` for as long as the step runs: it gives the files of the
+pack from where they are and fetches, through QuickAI's downloader, with the Hugging Face login of the environment and only from the site chosen,
+any other file Strata asks for (the tokenizer of Strata's builds, the 31 tensors of the draft layer of Unsloth's builds), keeping those under
+`<data>/prepared/strata/fetched`; its lines say in the log what it gave and fetched. The run config Strata names in its last line is the model
+`up` then runs, and it is kept with the command in `<data>/prepared/strata/<configuration>.json`: the next run with the same values has no step,
+and one with others (`--set strata.download_source=modelscope`) prepares again.
 
 A file from outside that names a source is reviewed before anything is downloaded from it: `quickai-headless` stops with code 3, shows the full source
 (the repository, the file within it and the revision, or the address) and how to approve it (`--accept-review`), and nothing is downloaded or

@@ -421,6 +421,18 @@ chat. It connects only when you press a button, or press Enter in an input box, 
     its current files rather than the commit recorded in the app, so each file is checked against the same SHA-256
     checksum, and a file that has changed there is not kept. The choice is kept in your settings
     (`strata.download_source`); `quickai-headless` takes it as `--set strata.download_source=modelscope`.
+  - **Preparing a model.** Once every file of a model is here, Strata's own setup prepares them (it builds the pack
+    its engine reads, the tokenizer and, for some builds, a draft layer that makes answers faster); this happens from
+    **Prepare** on the same page, by itself after **Get**, or at the first start. While it runs, Strata's download
+    addresses point at a small service of QuickAI's that listens on `127.0.0.1` only and exists only during that
+    step: it gives Strata the files QuickAI has, and downloads for Strata, from Hugging Face (or from ModelScope if you
+    chose it, for the repositories it has), the few files the model's list does not name, which Strata then checks
+    against the SHA-256 checksums it records: the tokenizer of Strata's own builds (a few megabytes), and, for
+    Unsloth's builds, 31 tensors of the original Qwen4 model (about 1.7 GB, read by ranges), from which Strata
+    builds the draft layer. These files are kept under `~/.quickai/prepared/strata/fetched` and in the model's folder.
+    The setup may also install the engine for the model's kind from Strata's signed list of releases on GitHub, as the
+    engine is installed with Strata itself. What it writes goes to Strata's models folder (the files it makes from the
+    model) and under `~/.quickai/strata`; QuickAI keeps a record of each preparation under `~/.quickai/prepared`.
 - **QuickAI's own Python.** Open WebUI and ComfyUI run in a Python environment that QuickAI creates with its own Python
   installation, so that your computer's Python is neither required nor modified. Unless you selected a Python
   installation in the engine's Python box in Settings, the first installation of each downloads that Python once

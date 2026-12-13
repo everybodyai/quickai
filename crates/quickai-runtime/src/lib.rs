@@ -38,6 +38,7 @@ mod p3;
 pub mod paths;
 pub mod phone_door;
 pub mod ports;
+pub mod prepare;
 pub mod prims;
 pub mod provision;
 pub mod proxy;

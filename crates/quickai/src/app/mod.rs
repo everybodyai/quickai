@@ -64,6 +64,7 @@ mod named_models;
 mod phones;
 mod placement;
 mod port_taken;
+mod prepare;
 #[cfg(feature = "remote-setup")]
 mod remote_models;
 #[cfg(feature = "remote-setup")]
@@ -179,6 +180,9 @@ pub struct App {
     download_source: Option<DownloadSource>,
     /// The configuration of the engine's list whose files the download that is going gets (C238 S3b).
     list_getting: Option<String>,
+    /// The preparation of a configuration of the engine's list that is going (C238 S3c), and the last that failed.
+    preparing: Option<prepare::Preparing>,
+    prepare_failed: Option<(String, String)>,
     /// The memory of this computer's largest card, asked of its driver for the page of an engine's list.
     list_card: engine_list::CardProbe,
     /// What the models area of an engine that runs on its own holds besides its models: the folder a
@@ -534,6 +538,8 @@ impl App {
             download: None,
             download_source: None,
             list_getting: None,
+            preparing: None,
+            prepare_failed: None,
             list_card: engine_list::CardProbe::default(),
             lookup: LookupView::default(),
             catalog: catalog_view::CatalogView::default(),
@@ -1133,6 +1139,7 @@ impl eframe::App for App {
             self.apply_traffic_event(evt);
         }
         self.poll_download();
+        self.poll_preparing(ui.ctx());
         self.poll_lookup();
         self.poll_runtime_manager();
         self.poll_companion(ui.ctx());

@@ -164,6 +164,60 @@ pub(super) fn do_step(
             );
             drive(job, index, say, stop, &|| {}, false)?;
         }
+        Work::Prepare(work) => {
+            let Some(binary) = intent.binary.clone() else {
+                return Err(Halt::Failed(Failure::new(
+                    FailureKind::Needs,
+                    format!(
+                        "{} needs the engine's program, and it is not installed",
+                        work.command.label
+                    ),
+                )));
+            };
+            let hub = crate::prepare::hub::Hub::start(work.files.clone(), work.upstream.clone())
+                .map_err(|e| {
+                    Halt::Failed(Failure::new(
+                        FailureKind::Fetch,
+                        format!(
+                            "QuickAI's service of files for {} could not start: {e}",
+                            work.command.label
+                        ),
+                    ))
+                })?;
+            let work = (**work).clone();
+            let cancel = std::sync::Arc::new(AtomicBool::new(false));
+            let cancelled = cancel.clone();
+            let job = crate::jobs::Job::spawn_cancellable(
+                work.command.label.clone(),
+                "Preparing",
+                || {},
+                move |send, _| {
+                    let run = crate::prepare::Run {
+                        engine: &work.engine,
+                        configuration: &work.configuration,
+                        binary: &binary,
+                        command: &work.command,
+                        engine_env: &work.engine_env,
+                        mkdir: &work.mkdir,
+                        data_dir: &work.data_dir,
+                        hub: Some(&hub),
+                    };
+                    match crate::prepare::run(&run, &send, &cancelled) {
+                        Ok(result) => send(crate::jobs::JobEvent::Done(result)),
+                        Err(e) => send(crate::jobs::JobEvent::Failed(e)),
+                    }
+                },
+            );
+            let result = drive(
+                job,
+                index,
+                say,
+                stop,
+                &|| cancel.store(true, Ordering::SeqCst),
+                true,
+            )?;
+            intent.model_file = Some(result.display().to_string());
+        }
     }
     say(Event::StepDone { index });
     Ok(())

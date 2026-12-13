@@ -604,6 +604,12 @@ pub struct InstallThen {
 pub struct ThenProgress {
     /// A number from 0 to 100.
     pub percent: Option<String>,
+    /// How much of the work in hand is done, with `total` (bytes, files): the fraction where no `percent` is said.
+    #[serde(default)]
+    pub done: Option<String>,
+    /// How much there is of the work in hand, with `done`.
+    #[serde(default)]
+    pub total: Option<String>,
     /// What it is doing, in words.
     pub message: Option<String>,
     /// What went wrong, in words, in a line that says so.
@@ -750,6 +756,71 @@ pub struct Models {
     /// the person chooses it (C238, decision D4).
     #[serde(default)]
     pub mirror: Vec<ModelMirror>,
+    /// What the engine's own program makes of a model's files once they are all downloaded, before it can run them
+    /// (C238 S3c: Strata's setup prepares a pack and writes the run config `strata serve` takes).
+    pub prepare: Option<ModelPrepare>,
+}
+
+/// How the engine's program prepares the files of a configuration of its list (`[models.prepare]`): a command of the
+/// installed program, run with the environment the engine is started with, that reads the files QuickAI downloaded and
+/// names, in its last lines of JSON, the model the engine then runs. It runs again when what it is given changes (a
+/// value of the engine's fields it names), and never fetches anything behind QuickAI's back: the variables of `hub`
+/// point the program's download addresses at a service of QuickAI's on this computer, which gives it the files QuickAI
+/// has and fetches, through QuickAI's own downloader, any other it asks for.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ModelPrepare {
+    /// What the step is called (`Strata prepares the files`).
+    pub label: String,
+    /// The command: the engine's executable (`${binary}`), then its arguments, each a template over the engine's fields
+    /// (`${field.pack}`) and `${models_dir}`, the folder the files are in.
+    pub exec: Vec<String>,
+    /// More variables of its environment, besides the engine's own (`STRATA_FEED_MODELS = 0`).
+    #[serde(default)]
+    pub env: Vec<PrepareEnv>,
+    /// Variables of the engine's environment it must not have (`STRATA_NO_ACQUIRE`, which refuses a preparation).
+    #[serde(default)]
+    pub unset: Vec<String>,
+    /// The variables that name a site the program downloads from, each set to QuickAI's service for that site.
+    #[serde(default)]
+    pub hub: Vec<PrepareHub>,
+    /// Small files written before it runs, each a path and a text, both templates (`${runtime.dir}`): what the program
+    /// looks for where QuickAI keeps its things (Strata's `strata install` runs the `setup.py` of the folder it writes
+    /// its run configs in, so a few lines there run the setup of the Terminal QuickAI installed).
+    #[serde(default)]
+    pub write: Vec<PrepareWrite>,
+    /// How what it prints says how far along it is, a JSON object a line.
+    pub progress: Option<ThenProgress>,
+    /// Where, in a line of JSON it prints, the model the engine runs is named (a JSON pointer, `/run_config`): the
+    /// last line that names one counts. A preparation that names none failed.
+    pub result: String,
+    /// How long it may take (default `7200s`: it may write tens of gigabytes).
+    pub timeout: Option<String>,
+}
+
+/// A variable of a preparation's environment.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PrepareEnv {
+    pub name: String,
+    pub value: String,
+}
+
+/// A variable that names a site a preparation downloads from (`HF_ENDPOINT`), and which: `huggingface`, or the id of
+/// one of the engine's `[[models.mirror]]`. Its value is QuickAI's service for that site, on this computer.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PrepareHub {
+    pub env: String,
+    pub site: String,
+    /// What follows the service's address for the site, for a variable that names a folder of one repository
+    /// (`/strata-engine/Qwen4-35B-A3B-Strata/resolve/main`).
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+/// A file a preparation writes before it runs.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PrepareWrite {
+    pub path: String,
+    pub text: String,
 }
 
 /// Another site that has some repositories of Hugging Face (`[[models.mirror]]`): their files are fetched from it, and

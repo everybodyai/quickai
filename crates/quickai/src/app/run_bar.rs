@@ -128,6 +128,14 @@ impl App {
             self.missing_binary_warned = true;
             return;
         }
+        // a model of the engine's list prepared with other values (another context), or not yet: prepared first, then
+        // started (C238 S3c)
+        if let Some(id) = self.active_needs_preparing() {
+            if self.preparing.is_none() {
+                self.start_preparing(&id, true, ctx);
+            }
+            return;
+        }
         // here, a port another program holds is asked about first (an engine that already runs: use it, or override)
         if !remote && !std::mem::take(&mut self.port_check_skip) {
             if let Some(taken) = self.port_taken_now() {

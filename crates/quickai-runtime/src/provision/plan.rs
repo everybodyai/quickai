@@ -68,6 +68,22 @@ pub(super) enum Work {
         download: Download,
         with: FetchWith,
     },
+    /// The engine's program prepares the configuration's files (`[models.prepare]`, C238 S3c), with QuickAI's service
+    /// of files at its download addresses; what it names is the model the engine runs.
+    Prepare(Box<PrepareWork>),
+}
+
+/// What a preparation is run with.
+#[derive(Clone)]
+pub(super) struct PrepareWork {
+    pub engine: String,
+    pub configuration: String,
+    pub command: quickai_core::models::PrepareCommand,
+    pub engine_env: Vec<(String, String)>,
+    pub mkdir: Vec<String>,
+    pub files: Vec<crate::prepare::hub::HubFile>,
+    pub upstream: crate::prepare::hub::Upstream,
+    pub data_dir: PathBuf,
 }
 
 pub(super) struct Step {
@@ -673,6 +689,105 @@ fn fetch_step(located: Located) -> Option<Step> {
     })
 }
 
+/// The step that prepares the configuration's files, for an engine whose models need it and a configuration that says
+/// which model of its list it is; `None` when it was prepared with the same command and what it named is there, which
+/// then is the model the engine runs.
+fn prepare_step(
+    ctx: &Ctx<'_>,
+    engine: &Engine,
+    values: &BTreeMap<String, Value>,
+    models_dir: &Path,
+    model_file: &mut Option<String>,
+) -> Option<Step> {
+    let command = quickai_core::models::prepare_command(engine, values, ctx.facts)?;
+    let data_dir = PathBuf::from(&ctx.facts.data_dir);
+    let id = &ctx.configuration.id;
+    if let Some(done) = crate::prepare::prepared(&data_dir, &engine.id, id, &command.args) {
+        *model_file = Some(done.display().to_string());
+        return None;
+    }
+    // the files of the configuration QuickAI has or is about to fetch, by the repository and path they have there
+    let files = ctx
+        .configuration
+        .models
+        .iter()
+        .filter_map(|pick| {
+            let ModelSource::File { name } = &pick.source else {
+                return None;
+            };
+            let repo = pick
+                .from
+                .as_deref()?
+                .strip_prefix("huggingface:")?
+                .to_string();
+            let folder = match pick.into.as_deref() {
+                Some(place) => models_dir.join(place),
+                None => models_dir.to_path_buf(),
+            };
+            // a file the person said they have is given from where it is
+            let local = match ctx.environment.models.get(name) {
+                Some(Where::Path(path)) if Path::new(path).is_file() => PathBuf::from(path),
+                Some(Where::Path(path)) if Path::new(path).join(name).is_file() => {
+                    Path::new(path).join(name)
+                }
+                _ => folder.join(name),
+            };
+            Some(crate::prepare::hub::HubFile {
+                repo,
+                path: pick.path.clone().unwrap_or_else(|| name.clone()),
+                local,
+            })
+        })
+        .collect();
+    let mut with = FetchWith {
+        connections: ctx.environment.fetch.connections.unwrap_or(0),
+        ..FetchWith::default()
+    };
+    // Hugging Face, or the address the person gave for it; the login goes to that host alone
+    let hugging_face = ctx
+        .environment
+        .fetch
+        .huggingface_endpoint
+        .clone()
+        .unwrap_or_else(|| crate::prepare::hub::HUGGING_FACE.to_string());
+    if let Some(token) = &ctx.environment.fetch.huggingface_token {
+        if let Some((_, host, _)) = quickai_core::profile::split_url_with(&hugging_face, true) {
+            let host = host.split(':').next().unwrap_or(host);
+            with.logins.push((host.to_string(), token.clone()));
+        }
+    }
+    let mirrors = quickai_core::models::mirrors(engine).to_vec();
+    let chosen = mirrors
+        .iter()
+        .find(|m| {
+            values
+                .get(&format!("{}.{}", engine.id, m.field))
+                .and_then(Value::as_str)
+                == Some(m.id.as_str())
+        })
+        .map(|m| m.id.clone());
+    let (engine_env, mkdir) = quickai_core::models::spawn_env_alone(engine, ctx.facts);
+    Some(Step {
+        info: info("prepare", format!("{} ({id})", command.label), None),
+        work: Work::Prepare(Box::new(PrepareWork {
+            engine: engine.id.clone(),
+            configuration: id.clone(),
+            command,
+            engine_env,
+            mkdir,
+            files,
+            upstream: crate::prepare::hub::Upstream {
+                hugging_face,
+                mirrors,
+                chosen,
+                with,
+                cache: data_dir.join("prepared").join(&engine.id).join("fetched"),
+            },
+            data_dir,
+        })),
+    })
+}
+
 /// A file model, as a download: where it comes from and what the person has said about it. `None` when it
 /// is in the models folder already, or when the engine runs without it.
 struct Wanted {
@@ -1058,6 +1173,11 @@ pub(super) fn make(ctx: &Ctx<'_>) -> Result<Plan, Failure> {
                 steps.extend(fetch_step(located));
             }
         }
+    }
+    // what the engine's program makes of the files before it can run them (C238 S3c): done once for what it is given,
+    // and again when that changes; what it named last time is run while it still holds
+    if let Some(step) = prepare_step(ctx, engine, &values, &models_dir, &mut model_file) {
+        steps.push(step);
     }
     // a place the person named for a file the configuration does not fetch is a mistake in what they said
     let unused: Vec<&String> = ctx

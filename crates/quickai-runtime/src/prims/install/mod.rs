@@ -24,7 +24,7 @@
 mod extract;
 mod journal;
 mod python_app;
-mod then;
+pub(crate) mod then;
 mod zstd;
 
 /// The voices of reading aloud are unpacked as an install is (`voice::voices`).

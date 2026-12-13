@@ -92,6 +92,92 @@ pub fn chosen_mirror<'a>(
     })
 }
 
+/// The command that prepares the files of a configuration of the engine's list (`[models.prepare]`, C238 S3c), filled in
+/// from the values of its fields (`<engine>.<field>`: the configuration's over the person's) on this computer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PrepareCommand {
+    pub label: String,
+    /// The arguments after the engine's executable.
+    pub args: Vec<String>,
+    /// The variables of the preparation itself; the engine's own environment is the launcher's to add.
+    pub env: Vec<(String, String)>,
+    pub unset: Vec<String>,
+    /// `(variable, site, path)`: set to QuickAI's service for that site, then `path`, while it runs.
+    pub hub: Vec<(String, String, String)>,
+    /// `(path, text)`: files written before it runs.
+    pub write: Vec<(String, String)>,
+    pub progress: Option<crate::doc::engine::ThenProgress>,
+    pub result: String,
+    pub timeout: std::time::Duration,
+}
+
+/// The preparation of a configuration's files, filled in; `None` for an engine whose models need none, and for a
+/// configuration that does not say which model of the engine's list it is (an argument comes out empty: its file is one
+/// the engine runs as it is, such as a run config Strata's setup wrote).
+pub fn prepare_command(
+    engine: &Engine,
+    values: &std::collections::BTreeMap<String, Value>,
+    facts: &HostFacts,
+) -> Option<PrepareCommand> {
+    let prepare = engine.models.as_ref()?.prepare.as_ref()?;
+    let mut selection = Selection::new(&engine.id);
+    selection.values = values.clone();
+    let (_, context) = crate::plan::resolve::resolve_fields(engine, &selection, facts);
+    let fill = |t: &crate::expr::template::Template| -> Option<String> {
+        t.render_string(&context)
+            .ok()
+            .filter(|text| !text.trim().is_empty() && text != "null")
+    };
+    let args = prepare.args.iter().map(fill).collect::<Option<Vec<_>>>()?;
+    let env = prepare
+        .env
+        .iter()
+        .map(|(name, t)| Some((name.clone(), fill(t)?)))
+        .collect::<Option<Vec<_>>>()?;
+    let write = prepare
+        .write
+        .iter()
+        .map(|(path, text)| Some((fill(path)?, text.render_string(&context).ok()?)))
+        .collect::<Option<Vec<_>>>()?;
+    Some(PrepareCommand {
+        label: prepare.label.clone(),
+        args,
+        env,
+        unset: prepare.unset.clone(),
+        hub: prepare.hub.clone(),
+        write,
+        progress: prepare.progress.clone(),
+        result: prepare.result.clone(),
+        timeout: prepare.timeout,
+    })
+}
+
+/// The variables of the engine's `[launch.spawn] env` that have no condition and are filled in from the computer alone
+/// (`${data}`), and the folders of its `mkdir`: what a step that runs the engine's program outside a run is given (an
+/// install's `then`, a preparation), so that it keeps its things where the engine does.
+pub fn spawn_env_alone(engine: &Engine, facts: &HostFacts) -> (Vec<(String, String)>, Vec<String>) {
+    let context = base_context(&Selection::default(), facts);
+    match &engine.spawn {
+        Some(spawn) => (
+            spawn
+                .env
+                .iter()
+                .filter(|e| e.when.is_none())
+                .filter_map(|e| {
+                    let value = e.value.as_ref()?.render_string(&context).ok()?;
+                    Some((e.name.clone(), value))
+                })
+                .collect(),
+            spawn
+                .mkdir
+                .iter()
+                .filter_map(|t| t.render_string(&context).ok())
+                .collect(),
+        ),
+        None => (Vec::new(), Vec::new()),
+    }
+}
+
 /// What the engine's document says is fetched together with a model's weights, in its order. None
 /// for an engine whose document says nothing about it.
 pub fn bundles(engine: &Engine) -> &[crate::lookup::bundle::Bundle] {

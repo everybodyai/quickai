@@ -273,6 +273,7 @@ For an engine that keeps its own models, named references it lists, pulls and re
 | `bundle` | list of tables, below | What is fetched together with a model's weights: a vision model's projector. A result that has a file for every part of a bundle is offered in it, as one download. |
 | `mode` | list of tables, below | The ways the engine is started for a kind of model (`embedding`). A catalog names one by its `id`, and the record beside a fetched model remembers it. |
 | `mirror` | list of tables, below | Other sites that have some of the repositories of Hugging Face the engine's files come from, each used only when the person chooses it. |
+| `prepare` | table, below | What the engine's own program makes of a model's files once QuickAI has downloaded them all, before it can run them: Strata's setup prepares a pack and writes the run config `strata serve` takes. |
 
 ## `[[models.sources]]`
 
@@ -378,6 +379,22 @@ Another site that has some repositories of Hugging Face under the same names and
 | `url` | text | The address of a file there, `https` (or `http` on this computer's own address, `127.0.0.1` or `localhost`), with `{repo}` for the repository's name and `{path}` for the file's path in it, as Hugging Face has them: `https://www.modelscope.cn/models/{repo}/resolve/master/{path}`. Required. |
 | `repos` | list of text | The repositories it has (`owner/name`), and the only ones fetched from it. Required. |
 | `field` | text | The engine's `choice` field that chooses it: one of its `options` is the mirror's `id`, it is not its default, and it has `share = "never"`. Required. |
+
+## `[models.prepare]`
+
+How the engine's program prepares the files of a configuration that says which model of the engine's list it is (every argument comes out non-empty), once they are all downloaded: a step of `quickai-headless up` after the downloads, and *Preparing* on the page of the engine's models. It runs with the environment the engine is started with, and its download addresses point at a service of QuickAI's on this computer, which gives it the files of the configuration from where they are and fetches, through QuickAI's own downloader and with the person's logins and choice of site, any other file it asks for; a site the person did not choose is never contacted. What it names is the model the engine runs; QuickAI keeps it, with the command, in `<data>/prepared/<engine>/<configuration>.json`, and prepares again when the command changes (a value of a field it names).
+
+| Key | Value | Meaning |
+|---|---|---|
+| `label` | text | What the step is called (`Strata prepares the files`). Required. |
+| `exec` | list of templates | The command: `${binary}`, the engine's executable, then its arguments, each a template over the engine's context (`${field.pack}`). An argument that comes out empty means the configuration is not one of the engine's list, and nothing is prepared. Required. |
+| `env` | list of `{ name, value }` | More variables, besides the engine's own environment; each value a template. |
+| `unset` | list of text | Variables of the engine's environment it must not have (`STRATA_NO_ACQUIRE`, which refuses a preparation). |
+| `hub` | list of `{ env, site, path }` | The variables that name a site the program downloads from (`HF_ENDPOINT`), and which site: `huggingface`, or the `id` of one of the engine's `[[models.mirror]]`. Each is set to QuickAI's service for that site, followed by `path` when it names a folder of one repository (`/strata-engine/Qwen4-35B-A3B-Strata/resolve/main`). The service reads a file's address as `…/<owner>/<name>/resolve/<revision>/<path>`, the form of Hugging Face and its mirrors. |
+| `write` | list of `{ path, text }` | Small files written before it runs, both templates: what the program looks for where QuickAI keeps its things (`strata install` runs the `setup.py` of its install folder, so a few lines there run the Terminal's own). |
+| `progress` | `{ percent, done, total, message, error }` | Where a line of JSON it prints says how far along it is: a number from 0 to 100, or what is done of a total; what it is doing; what went wrong. JSON pointers. |
+| `result` | text | The JSON pointer, in a line it prints, of the model the engine runs (`/run_config`): the last line that names one counts, and a preparation that names none failed. Required. |
+| `timeout` | duration | How long it may take. Default `7200s`. |
 
 ## `[components.<kind>]`
 
@@ -730,7 +747,7 @@ One command of `then`. It runs with the variables of `[launch.spawn] env` that h
 | `id` | text | Its name among the steps: letters, digits and `_`. Required, and unique. |
 | `label` | text | What the install page calls the step (`The engine for this graphics card`). Required. |
 | `exec` | list of text | The command, starting with `${binary}`, the build's executable (`["${binary}", "update", "--yes"]`). Required. |
-| `progress` | `{ percent, message, error }` | Where a line of JSON the command prints says how far along it is (0 to 100), what it is doing, and what went wrong, as JSON pointers (`/percent`, `/message`, `/error/message`). A failure says the last error it gave, or else the last of what it printed. Without it, the page says only the step. |
+| `progress` | `{ percent, done, total, message, error }` | Where a line of JSON the command prints says how far along it is (0 to 100, or `done` of `total`), what it is doing, and what went wrong, as JSON pointers (`/percent`, `/message`, `/error/message`). A failure says the last error it gave, or else the last of what it printed. Without it, the page says only the step. |
 | `timeout` | duration | How long it may take (default `3600s`). |
 | `unset` | list of text | Variables of `[launch.spawn] env` the command must not have, not even from QuickAI's own environment (`STRATA_NO_ACQUIRE`, which forbids the download the step is for). |
 

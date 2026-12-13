@@ -170,6 +170,8 @@ pub struct CompiledModels {
     pub modes: Vec<Mode>,
     /// Other sites that have some of its repositories, each used only when the person chooses it (`[[models.mirror]]`).
     pub mirrors: Vec<Mirror>,
+    /// How the engine's program prepares a model's files once they are downloaded (`[models.prepare]`, C238 S3c).
+    pub prepare: Option<Prepare>,
     /// Where an engine whose models are files finds them, in the order the document gives them.
     pub sources: Vec<CompiledSource>,
     /// Where a file fetched for the engine is put, for an engine that says (`[models.acquire]`).
@@ -187,6 +189,27 @@ pub struct Mirror {
     pub repos: Vec<String>,
     pub field: String,
 }
+
+/// `[models.prepare]`, checked: the command after the executable, each argument a template; the variables it is given;
+/// the sites its download addresses are pointed away from.
+#[derive(Clone, Debug)]
+pub struct Prepare {
+    pub label: String,
+    pub args: Vec<Template>,
+    pub env: Vec<(String, Template)>,
+    pub unset: Vec<String>,
+    /// `(variable, site, path)`: `huggingface` or the id of one of the engine's mirrors, and what follows its address.
+    pub hub: Vec<(String, String, String)>,
+    /// `(path, text)`: files written before it runs.
+    pub write: Vec<(Template, Template)>,
+    pub progress: Option<crate::doc::engine::ThenProgress>,
+    /// A JSON pointer.
+    pub result: String,
+    pub timeout: Duration,
+}
+
+/// How long a preparation may take when its document does not say.
+pub const DEFAULT_PREPARE_TIMEOUT: Duration = Duration::from_secs(7200);
 
 impl Mirror {
     /// The address of the file `path` of the repository `repo` there.
@@ -3370,9 +3393,135 @@ fn compile_models(
         bundles,
         modes: compile_modes(c, &at, &models.mode),
         mirrors: compile_mirrors(c, doc, &at, &models.mirror),
+        prepare: models
+            .prepare
+            .as_ref()
+            .and_then(|prepare| compile_prepare(c, doc, &at, prepare)),
         sources,
         files,
     }
+}
+
+/// `[models.prepare]`: a command of the engine's own executable whose arguments are templates over its context; plain
+/// names for the variables; a site of `hub` that is Hugging Face or one of the engine's mirrors; a JSON pointer for the
+/// result; a time it may take.
+fn compile_prepare(
+    c: &mut Checker,
+    doc: &EngineDoc,
+    at: &DocPath,
+    prepare: &crate::doc::engine::ModelPrepare,
+) -> Option<Prepare> {
+    let at = at.clone().key("prepare");
+    let schema = schema(doc, Site::Engine);
+    if prepare.label.trim().is_empty() {
+        c.error(
+            &at.clone().key("label"),
+            "a preparation needs a label".to_string(),
+        );
+        return None;
+    }
+    match prepare.exec.first().map(String::as_str) {
+        Some("${binary}") | Some("${runtime.binary}") => {}
+        _ => {
+            c.error_hint(
+                &at.clone().key("exec"),
+                "a preparation runs the engine's own executable".to_string(),
+                "begin exec with \"${binary}\"",
+            );
+            return None;
+        }
+    }
+    let mut args = Vec::new();
+    for (i, text) in prepare.exec.iter().enumerate().skip(1) {
+        args.push(c.template(&at.clone().key("exec").index(i), text, &schema)?);
+    }
+    let name_ok = |name: &str| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    };
+    let mut env = Vec::new();
+    for (i, entry) in prepare.env.iter().enumerate() {
+        let at = at.clone().key("env").index(i);
+        if !name_ok(&entry.name) {
+            c.error(
+                &at.key("name"),
+                format!("`{}` is not the name of a variable", entry.name),
+            );
+            return None;
+        }
+        env.push((
+            entry.name.clone(),
+            c.template(&at.key("value"), &entry.value, &schema)?,
+        ));
+    }
+    let mut hub = Vec::new();
+    for (i, entry) in prepare.hub.iter().enumerate() {
+        let at = at.clone().key("hub").index(i);
+        if !name_ok(&entry.env) {
+            c.error(
+                &at.key("env"),
+                format!("`{}` is not the name of a variable", entry.env),
+            );
+            return None;
+        }
+        let known = entry.site == "huggingface"
+            || doc
+                .models
+                .as_ref()
+                .is_some_and(|m| m.mirror.iter().any(|mirror| mirror.id == entry.site));
+        if !known {
+            c.error_hint(
+                &at.key("site"),
+                format!("`{}` is not a site QuickAI fetches from", entry.site),
+                "huggingface, or the id of one of the engine's [[models.mirror]]",
+            );
+            return None;
+        }
+        let path = entry.path.clone().unwrap_or_default();
+        if !path.is_empty() && !path.starts_with('/') {
+            c.error(&at.key("path"), format!("`{path}` does not begin with /"));
+            return None;
+        }
+        hub.push((entry.env.clone(), entry.site.clone(), path));
+    }
+    let mut write = Vec::new();
+    for (i, file) in prepare.write.iter().enumerate() {
+        let at = at.clone().key("write").index(i);
+        let path = c.template(&at.clone().key("path"), &file.path, &schema)?;
+        let text = c.template(&at.key("text"), &file.text, &schema)?;
+        write.push((path, text));
+    }
+    if !prepare.result.starts_with('/') {
+        c.error_hint(
+            &at.clone().key("result"),
+            format!("`{}` is not a JSON pointer", prepare.result),
+            "such as /run_config",
+        );
+        return None;
+    }
+    let timeout = match prepare.timeout.as_deref() {
+        None => DEFAULT_PREPARE_TIMEOUT,
+        Some(text) => match crate::doc::duration::parse_duration(text) {
+            Ok(d) => d,
+            Err(e) => {
+                c.error(&at.clone().key("timeout"), e.to_string());
+                return None;
+            }
+        },
+    };
+    Some(Prepare {
+        label: prepare.label.clone(),
+        args,
+        env,
+        unset: prepare.unset.clone(),
+        hub,
+        write,
+        progress: prepare.progress.clone(),
+        result: prepare.result.clone(),
+        timeout,
+    })
 }
 
 /// `[[models.mirror]]`: a word for its id, unique; an `https` address with `{repo}` and `{path}`; repositories named as

@@ -126,7 +126,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// A request for `url` with those limits.
-fn get_with_limits(url: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+pub(crate) fn get_with_limits(url: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
     ureq::get(url)
         .header("User-Agent", concat!("quickai/", env!("CARGO_PKG_VERSION")))
         .config()
@@ -702,7 +702,7 @@ fn hash_file(
 
 impl FetchWith {
     /// The token to send with a request for `url`, if its host is one a login was given for.
-    fn login_for(&self, url: &str) -> Option<&str> {
+    pub(crate) fn login_for(&self, url: &str) -> Option<&str> {
         let host = quickai_core::profile::split_url_with(url, true)?.1;
         let host = host.split(':').next().unwrap_or(host);
         self.logins

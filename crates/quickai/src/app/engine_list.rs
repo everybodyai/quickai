@@ -33,6 +33,10 @@ pub(super) struct Row {
     pub download: Option<Download>,
     /// The memory its model takes, as the makers of the engine count it.
     pub fit: Option<quickai_core::profile::Fit>,
+    /// The engine's program prepares its files before it runs them (C238 S3c), and has done so for what it would be
+    /// given now.
+    pub prepares: bool,
+    pub prepared: bool,
 }
 
 /// The memory of the largest card of this computer, when llama.cpp's list of devices is not to hand: asked of the driver
@@ -140,6 +144,8 @@ fn row_of(
         missing,
         download: download.filter(|d| !d.files.is_empty()),
         fit: configuration.meta.fit,
+        prepares: false,
+        prepared: false,
     }
 }
 
@@ -283,6 +289,9 @@ enum Asked {
     Get(String, Download),
     Use(String),
     Cancel,
+    /// Prepare the files of the configuration (C238 S3c), and stop a preparation.
+    Prepare(String),
+    CancelPreparing,
     OwnFolder,
     /// The value of the field that chooses where files come from (`download_source`).
     Source(String, String),
@@ -395,12 +404,25 @@ impl App {
             return;
         };
         let p = theme::palette();
-        let families = families(
-            &engine,
-            &self.engine_list(),
-            &self.models_dir,
-            self.values.map(),
-        );
+        let entries = self.engine_list();
+        let mut families = families(&engine, &entries, &self.models_dir, self.values.map());
+        // which of them the engine's program prepares, and has prepared for what it would be given now (C238 S3c)
+        for row in families.iter_mut().flat_map(|f| f.rows.iter_mut()) {
+            if let Some(entry) = entries.iter().find(|e| e.id == row.id) {
+                row.prepares = self.prepare_command_for(&entry.configuration).is_some();
+                row.prepared = row.prepares && self.prepared_for(&entry.configuration).is_some();
+            }
+        }
+        // the row says Strata's step (`Strata prepares the files · Making the pack`), with how far along it is when it says
+        let preparing = self.preparing.as_ref().map(|p| {
+            let step = p.job.detail().unwrap_or("Preparing").to_string();
+            let line = match p.job.fraction() {
+                Some(f) if f > 0.0 => format!("{step} · {}%", (f * 100.0).floor() as u32),
+                _ => step,
+            };
+            (p.id.clone(), line)
+        });
+        let failed = self.prepare_failed.clone();
         // where the files come from: Hugging Face, or a mirror the person chose for the repositories it has
         let sources = sources_of(&engine, self.values.map());
         let there = self.setup_in_use().map(|s| s.name.clone());
@@ -482,6 +504,31 @@ impl App {
                                             if let Some((line, _)) = &progress {
                                                 ui.label(theme::muted(line).small());
                                             }
+                                        } else if preparing.as_ref().is_some_and(|(id, _)| *id == row.id) {
+                                            if ui.small_button("Cancel").clicked() {
+                                                asked = Some(Asked::CancelPreparing);
+                                            }
+                                            if let Some((_, line)) = &preparing {
+                                                ui.label(theme::muted(line).small());
+                                            }
+                                        } else if row.missing == 0 && row.prepares && !row.prepared {
+                                            let why_not = if there.is_some() {
+                                                Some("On another computer, the run there prepares the files.")
+                                            } else if preparing.is_some() {
+                                                Some("Wait for the preparation that is going to finish.")
+                                            } else {
+                                                None
+                                            };
+                                            if ui
+                                                .add_enabled(why_not.is_none(), egui::Button::new("Prepare"))
+                                                .on_hover_text(format!(
+                                                    "{name}'s setup makes what it runs from these files. It downloads nothing itself: what it asks for besides them, QuickAI fetches."
+                                                ))
+                                                .on_disabled_hover_text(why_not.unwrap_or_default())
+                                                .clicked()
+                                            {
+                                                asked = Some(Asked::Prepare(row.id.clone()));
+                                            }
                                         } else if row.missing == 0 {
                                             if row.id == in_use {
                                                 ui.label(theme::muted("In use"));
@@ -531,6 +578,10 @@ impl App {
                         if let Some(error) = &error {
                             ui.add_space(6.0);
                             ui.colored_label(p.bad, error);
+                        }
+                        if let Some((_, why)) = &failed {
+                            ui.add_space(6.0);
+                            ui.colored_label(p.bad, why);
                         }
                         ui.add_space(10.0);
                         if let Some(sources) = &sources {
@@ -587,12 +638,36 @@ impl App {
                     });
             });
 
+        // the files Get brought are prepared at once (C238 S3c)
+        if let (Some(id), false, None) = (self.list_getting.clone(), busy, &self.preparing) {
+            let ready = families
+                .iter()
+                .flat_map(|f| f.rows.iter())
+                .find(|r| r.id == id)
+                .is_some_and(|r| r.missing == 0 && r.prepares && !r.prepared);
+            if ready && there.is_none() && self.prepare_failed.is_none() {
+                self.list_getting = None;
+                self.start_preparing(&id, false, ui.ctx());
+            }
+        }
         match asked {
+            Some(Asked::Prepare(id)) => self.start_preparing(&id, false, ui.ctx()),
+            Some(Asked::CancelPreparing) => self.cancel_preparing(),
             Some(Asked::Get(id, download)) => {
                 self.list_getting = Some(id);
                 self.fetch_offer(&Fetch::Files(download), ui.ctx());
             }
-            Some(Asked::Use(id)) => self.choose_configuration(&id),
+            Some(Asked::Use(id)) => {
+                self.choose_configuration(&id);
+                // the model is what the engine's program made of the files
+                let prepared = entries
+                    .iter()
+                    .find(|e| e.id == id)
+                    .and_then(|e| self.prepared_for(&e.configuration));
+                if let (Some(result), true) = (prepared, self.configs.active == id) {
+                    self.select_prepared(&result);
+                }
+            }
             Some(Asked::Cancel) => self.cancel_download(),
             Some(Asked::OwnFolder) => {
                 if let Some(dir) = rfd::FileDialog::new()
@@ -827,6 +902,32 @@ mod tests {
             "{row:?}"
         );
         assert!(on_row(&texts, "Balanced").contains(&"Get the rest"));
+        // every file is here and Strata has not prepared them: Prepare (C238 S3c)
+        assert!(
+            on_row(&texts, "Compact").contains(&"Prepare"),
+            "{:?}",
+            on_row(&texts, "Compact")
+        );
+        assert!(!on_row(&texts, "Compact").contains(&"Use"));
+        // prepared with what it would be given now: Use, and the model is the run config Strata wrote
+        let entry = quickai_runtime::configurations::entry(&app.registry, compact).unwrap();
+        let args = app.prepare_command_for(&entry.configuration).unwrap().args;
+        let data = std::path::PathBuf::from(&app.host_facts.data_dir);
+        let config = data.join("strata/install/strata-qwen4-35b-a3b-compact.json");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(&config, "{}").unwrap();
+        let record = quickai_runtime::prepare::record_path(&data, "strata", compact);
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        std::fs::write(
+            &record,
+            serde_json::to_string(&quickai_runtime::prepare::Record {
+                args,
+                result: config.clone(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        let texts = page(&mut app, &ctx, Vec::new());
         assert!(on_row(&texts, "Compact").contains(&"Use"));
 
         // Use chooses it, and the row says so
@@ -843,6 +944,132 @@ mod tests {
         assert_eq!(app.configs.active, compact);
         let texts = page(&mut app, &ctx, Vec::new());
         assert!(on_row(&texts, "Compact").contains(&"In use"));
+        assert_eq!(
+            app.models.get(app.selected).map(|m| m.path.clone()),
+            Some(config),
+            "the model selected is what Strata made of the files"
+        );
+        assert_eq!(app.active_needs_preparing(), None);
+    }
+
+    /// E75 (C238 S3c): Prepare on the page runs Strata's setup with QuickAI's service at its download addresses, its step
+    /// is in the row while it goes, and the run config it names is kept and becomes the model when the pack is used.
+    /// Start of a pack that was prepared with other values prepares it again first, then starts.
+    #[cfg(unix)]
+    #[test]
+    fn p3_e75_prepare_on_the_page_runs_strata_s_setup_and_its_run_config_is_the_model() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::testkit::scratch("e75-page");
+        let mut app = strata_app(&dir);
+        app.list_card = CardProbe::Known(None);
+        let compact = format!("strata-{FAMILY}-compact");
+        put_files(&app, &compact, &[]);
+        // the stand-in for `strata install`: it says what it was given, takes its time, and writes a run config
+        let bin = dir.join("terminal/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let said = dir.join("said");
+        let script = format!(
+            "#!/bin/sh\n[ \"$1\" = install ] || exit 2\necho \"$@\" > '{said}'\necho \"$HF_ENDPOINT\" >> '{said}'\n\
+             echo '{{\"schema_version\":1,\"event\":\"step\",\"n\":1,\"title\":\"Making the pack\"}}'\nsleep 1\n\
+             c=\"$STRATA_INSTALL_DIR/strata-qwen4-35b-a3b-compact.json\"\necho '{{}}' > \"$c\"\n\
+             echo \"{{\\\"schema_version\\\":1,\\\"event\\\":\\\"done\\\",\\\"exit_code\\\":0,\\\"run_config\\\":\\\"$c\\\"}}\"\n",
+            said = said.display()
+        );
+        let strata = bin.join("strata");
+        std::fs::write(&strata, script).unwrap();
+        std::fs::set_permissions(&strata, std::fs::Permissions::from_mode(0o755)).unwrap();
+        app.binary = strata.clone();
+        app.host_facts.binary = Some(strata.display().to_string());
+        app.open_catalog();
+        let ctx = egui::Context::default();
+        page(&mut app, &ctx, Vec::new());
+        let texts = page(&mut app, &ctx, Vec::new());
+        let prepare_at = {
+            let label = texts.iter().find(|t| t.text == "Compact").unwrap().at.y;
+            texts
+                .iter()
+                .find(|t| t.text == "Prepare" && (t.at.y - label).abs() < 6.0)
+                .unwrap_or_else(|| panic!("{:?}", on_row(&texts, "Compact")))
+                .at
+        };
+        page(&mut app, &ctx, click_at(prepare_at));
+        assert!(app.preparing.is_some(), "{:?}", app.prepare_failed);
+        let texts = page(&mut app, &ctx, Vec::new());
+        assert!(
+            on_row(&texts, "Compact").contains(&"Cancel"),
+            "{:?}",
+            on_row(&texts, "Compact")
+        );
+        let began = std::time::Instant::now();
+        while app.preparing.is_some() && began.elapsed() < std::time::Duration::from_secs(20) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            app.poll_preparing(&ctx);
+            if app
+                .preparing
+                .as_ref()
+                .is_some_and(|p| p.job.detail().is_some())
+            {
+                let texts = page(&mut app, &ctx, Vec::new());
+                assert!(
+                    on_row(&texts, "Compact")
+                        .contains(&"Strata prepares the files · Making the pack"),
+                    "{:?}",
+                    on_row(&texts, "Compact")
+                );
+            }
+        }
+        assert_eq!(app.prepare_failed, None);
+        let given = std::fs::read_to_string(&said).unwrap();
+        assert!(
+            given.starts_with("install --family qwen4-35b-a3b --model Compact --yes --no-start"),
+            "{given}"
+        );
+        assert!(given.contains("\nhttp://127.0.0.1:"), "{given}");
+        let texts = page(&mut app, &ctx, Vec::new());
+        assert!(
+            on_row(&texts, "Compact").contains(&"Use"),
+            "{:?}",
+            on_row(&texts, "Compact")
+        );
+        let use_at = {
+            let label = texts.iter().find(|t| t.text == "Compact").unwrap().at.y;
+            texts
+                .iter()
+                .find(|t| t.text == "Use" && (t.at.y - label).abs() < 6.0)
+                .unwrap()
+                .at
+        };
+        page(&mut app, &ctx, click_at(use_at));
+        assert_eq!(app.configs.active, compact);
+        let config = std::path::PathBuf::from(&app.host_facts.data_dir)
+            .join("strata/install/strata-qwen4-35b-a3b-compact.json");
+        assert_eq!(
+            app.models.get(app.selected).map(|m| m.path.clone()),
+            Some(config)
+        );
+        assert_eq!(app.active_needs_preparing(), None);
+        // another source of models is another command: Start prepares again before it starts
+        app.values.set("download_source", "modelscope".to_string());
+        assert_eq!(app.active_needs_preparing(), Some(compact.clone()));
+        // (choosing the configuration looked for Strata's program again: the stand-in is no installed build)
+        app.binary = strata.clone();
+        app.host_facts.binary = Some(strata.display().to_string());
+        app.start_selected(&ctx);
+        assert!(
+            app.preparing.as_ref().is_some_and(|p| p.start_after),
+            "Start prepares first"
+        );
+        app.cancel_preparing();
+        let began = std::time::Instant::now();
+        while app.preparing.is_some() && began.elapsed() < std::time::Duration::from_secs(20) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            app.poll_preparing(&ctx);
+        }
+        assert_eq!(
+            app.prepare_failed, None,
+            "a preparation cancelled is no failure"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// E73: *Download from* on Strata's page is Hugging Face until the person chooses ModelScope there; the
