@@ -41,10 +41,14 @@ impl App {
             self.model_input.clear();
             self.catalog.note = None;
             self.lookup.open = false;
-            self.download = Some(downloader::spawn_download(
+            self.download = Some(downloader::spawn_download_with(
                 source,
                 None,
                 self.models_dir.clone(),
+                downloader::FetchWith {
+                    connections: self.stored.download_connections(),
+                    ..Default::default()
+                },
                 super::calm_wake(ctx.clone()),
             ));
         }

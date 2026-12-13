@@ -135,7 +135,8 @@ pub fn facts(
 
 /// Starts the download of `download` on `spec`, in the background (`quickai-headless get --detach`), into
 /// `models_dir` there or QuickAI's models folder: what to fetch is copied there as a file, and the files are fetched
-/// by that computer from where they come from.
+/// by that computer from where they come from, over at most `connections` connections a file (0 is its default).
+#[allow(clippy::too_many_arguments)]
 pub fn get_start(
     ssh: &Path,
     scp: &Path,
@@ -144,6 +145,7 @@ pub fn get_start(
     version: &str,
     download: &Download,
     models_dir: Option<&str>,
+    connections: usize,
 ) -> Result<(), String> {
     let text = serde_json::to_string_pretty(download)
         .map_err(|e| format!("What to fetch could not be written: {e}"))?;
@@ -160,15 +162,7 @@ pub fn get_start(
     let copied = deploy::copy_file(ssh, scp, spec, computer, &file, there);
     let _ = std::fs::remove_file(&file);
     copied?;
-    let mut command = format!(
-        "{} get {} --detach",
-        computer.program_command(version),
-        computer.shell_path(there)
-    );
-    if let Some(folder) = models_dir {
-        command.push_str(" --models-dir ");
-        command.push_str(&word(computer, folder));
-    }
+    let command = get_command(computer, version, there, models_dir, connections);
     let said = ssh::run(ssh, spec, &command, START_TIMEOUT)?;
     match said.code {
         Some(0) => Ok(()),
@@ -183,6 +177,30 @@ pub fn get_start(
         }
         _ => Err(failed(spec, "start the download", &said)),
     }
+}
+
+/// The command that starts the download there: what to fetch is the file `there`; the connections are said only when
+/// they are not the default (a headless program of an older release does not take the word).
+fn get_command(
+    computer: &Computer,
+    version: &str,
+    there: &str,
+    models_dir: Option<&str>,
+    connections: usize,
+) -> String {
+    let mut command = format!(
+        "{} get {} --detach",
+        computer.program_command(version),
+        computer.shell_path(there)
+    );
+    if let Some(folder) = models_dir {
+        command.push_str(" --models-dir ");
+        command.push_str(&word(computer, folder));
+    }
+    if connections > 0 && connections != crate::downloader::pieces::DEFAULT_CONNECTIONS {
+        command.push_str(&format!(" --connections {connections}"));
+    }
+    command
 }
 
 /// The download that goes on on `spec`, or how the last one ended (`quickai-headless get --status --json`).
@@ -522,6 +540,33 @@ fn failed(spec: &RemoteSpec, what: &str, said: &ssh::Said) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B39 (C238): the window's choice of connections goes with the download it has another computer make, said only
+    /// when it is not the default.
+    #[test]
+    fn p3_b39_the_connections_go_with_a_download_on_another_computer_when_they_are_not_the_default()
+    {
+        let computer = Computer {
+            system: System::Linux,
+            arch: "x86_64".into(),
+            home: "/home/u".into(),
+            headless: None,
+        };
+        let there = ".quickai/remote/get.json";
+        let plain = get_command(&computer, "0.3.0", there, None, 16);
+        assert!(
+            plain.ends_with("get \"$HOME\"/'.quickai/remote/get.json' --detach"),
+            "{plain}"
+        );
+        assert_eq!(get_command(&computer, "0.3.0", there, None, 0), plain);
+        let four = get_command(&computer, "0.3.0", there, Some("/data"), 4);
+        assert!(
+            four.ends_with(" --detach --models-dir '/data' --connections 4"),
+            "{four}"
+        );
+        let one = get_command(&computer, "0.3.0", there, None, 1);
+        assert!(one.ends_with(" --detach --connections 1"), "{one}");
+    }
 
     fn endpoint(role: &str, url: &str) -> EndpointInfo {
         EndpointInfo {

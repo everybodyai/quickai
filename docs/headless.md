@@ -130,7 +130,7 @@ quickai-headless up|prepare|check <configuration> [--accept-review] [--build [PR
                              [--gpu nvidia|amd|intel|apple|none] [--allow-program HASH] [--dry-run] [--json] [--quiet] [--ready-file PATH]
                              [--environment FILE]... [--set ENGINE.FIELD=VALUE]... [--env [PROGRAM:]NAME=VALUE]...
                              [--model-source FILE=WHERE]... [--models-from DIR]... [--offline]
-                             [--hf-token TOKEN] [--hf-endpoint URL] [--github-token TOKEN]
+                             [--hf-token TOKEN] [--hf-endpoint URL] [--github-token TOKEN] [--connections N]
                              [--install-system-packages] [--skip-prerequisites]
 quickai-headless init <configuration> [-o FILE | -o -] [--force]
 quickai-headless plan | config | configuration ...         QuickAI's other headless commands, the same code as `quickai`'s
@@ -277,6 +277,17 @@ percent-encoded; the hub is the site that the engine's document specifies for Hu
 as can `--hf-endpoint`). An incoming file is verified as it is written (the hash is computed on its way to disk) and is discarded if it does not
 match the configuration; nothing partial is left behind.
 
+**Downloads in pieces (C238).** A file of 256 MiB or more whose size is known, from a server that answers byte ranges, is fetched in pieces of
+32 MiB over several connections, after Strata's downloader (MIT; see `THIRD_PARTY_LICENSES.md`). The download starts with one connection and
+adds one every 3 seconds while the speed still grows by at least 10%; it removes one when the server reports that it is busy (429 or 503, waiting
+as long as `Retry-After` asks), and never exceeds the cap: `--connections N` or `connections` under `[fetch]` of an environment file, from 1 to
+32, 16 when neither is given. With 1, a smaller file, or a server that does not answer ranges, the file comes in one stream, as before. The list
+of finished pieces is kept beside the `.part` file (`<name>.part.chunks`, in Strata's format, written only after the data it lists is on the
+disk), so a download that stops resumes from the pieces it has, and the next attempt in one stream resumes from the first gap. Each answer is
+checked (206, the exact range, its length, the same ETag); a file that changes on the server during the download is discarded; a signed address
+to which the hub redirects is requested once and again shortly before it expires; the login goes only to the host it was given for. The whole
+file is then verified against its checksum, as a file in one stream is.
+
 | To specify | Use |
 |---|---|
 | "this file is already on this computer" | `--model-source FILE=/path/to/file`, or a folder: `FILE=/path/to/folder` |
@@ -284,6 +295,7 @@ match the configuration; nothing partial is left behind.
 | "get it from here instead" | `--model-source FILE=https://...` or `FILE=huggingface:me/my-copy` |
 | "my hub is a mirror" | `--hf-endpoint https://mirror.example` or `HF_ENDPOINT` |
 | "the repository requires a login" | `--hf-token`, `HF_TOKEN`, or `[fetch] huggingface_token` of an environment file |
+| "fewer connections on this line" (or one stream) | `--connections N` (1 is one stream), or `[fetch] connections = N` of an environment file |
 | "do not use the network" | `--offline`: the plan is reported, then what is missing, with where to put it and where it would come from |
 | "I will download them myself" | `quickai-headless check wan.toml --json` provides each file's address and destination; download them (`aria2c`, `rsync`...), then use `--offline --models-from DIR` |
 | "keep the models on the large disk" | `--models-dir DIR`, or `[values.<engine>] models_dir` of an environment file |
@@ -306,6 +318,7 @@ schema = 1
 huggingface_token = ""                   # NEEDED by this configuration: the repository asks you to accept its licence
 # huggingface_endpoint = ""              # a mirror of huggingface.co (also HF_ENDPOINT)
 # github_token = ""                      # the list of builds: 60 requests an hour without one (also GITHUB_TOKEN)
+# connections = 16                       # the most connections one download may come over, from 1 (one stream) to 32 (also --connections)
 
 [values.comfyui]                         # the settings of the engine that belong to a computer (from its document: share = "never" or "review")
 # models_dir = ""                        # Where the models are kept, in the folders ComfyUI looks in ...
@@ -792,7 +805,7 @@ as useful by hand:
 
 ```sh
 quickai-headless computer [--json]                      # the memory (and how much is free), the makers of the cards, the devices of llama.cpp
-quickai-headless get get.json [--detach] [--json]       # download the files get.json names into the models folder
+quickai-headless get get.json [--connections N] [--detach] [--json]   # download the files get.json names into the models folder
 quickai-headless get --status [--json]                  # the download that goes on and how far each file has got, or how the last one ended
 quickai-headless get --cancel [--no-wait]               # stop it (what came stays, and the next download of it goes on from there)
 quickai-headless models --delete FILE [--json]          # delete a model file and what came with it that no other model uses
@@ -807,7 +820,8 @@ quickai-headless models --delete FILE [--json]          # delete a model file an
   a model: into QuickAI's models folder (`--models-dir DIR` for another), checked against the sizes and checksums, a `.part` file going on
   from where it stopped, and the record that pairs a model with its projector written once all of it is there. `HF_ENDPOINT` puts the hub's
   addresses on a mirror; `HF_TOKEN` (or `HUGGING_FACE_HUB_TOKEN`) is sent to the hub, or its mirror, and to no other site. A file name that
-  is not a plain name is refused.
+  is not a plain name is refused. `--connections N` is the most connections one file may come over (1 to 32, 16 when it is not given); the
+  window passes its own setting, *Connections for one download, at most*, only when it is not 16.
 - **One download at a time**, apart from the run: a download is held, said and stopped as a run is, in the `get` folder of the data folder
   (`~/.quickai/get`: `lock`, `run.json` with a step for each file and its bytes, `last.json` with `done`, `failed` or `stopped`, `stop`,
   and `events.jsonl` in the background), so a model can be fetched while another runs. A second download exits with 7. `--detach` goes on

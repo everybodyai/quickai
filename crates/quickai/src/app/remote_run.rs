@@ -188,6 +188,13 @@ impl App {
                 flags.extend(["--models-from".to_string(), folder]);
             }
         }
+        // the connections a download there may come over, when the person chose other than the default (C238)
+        let connections = self.stored.download_connections();
+        if connections != crate::downloader::pieces::DEFAULT_CONNECTIONS
+            && !flags.iter().any(|f| f == "--connections")
+        {
+            flags.extend(["--connections".to_string(), connections.to_string()]);
+        }
         let updates = job::start(
             job,
             Launching {

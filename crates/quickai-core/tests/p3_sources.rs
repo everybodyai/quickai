@@ -2060,3 +2060,72 @@ fn p3_y27_an_engine_that_is_only_a_document_takes_part_and_the_code_names_none()
         }
     }
 }
+
+/// B36 (C238): how many connections one download may come over is a thing of the computer, said under `[fetch]` of an
+/// environment file or by `--connections`: from 1 (one stream) to 32, where it was said remembered, the flag over the
+/// file, anything else refused with its place; the file to fill in has it as a comment, with the default.
+#[test]
+fn p3_b36_the_connections_of_a_download_are_said_under_fetch_or_by_a_flag() {
+    let (env, unknown) = env_of("schema = 1\n[fetch]\nconnections = 8\n", "ollama").expect("read");
+    assert!(unknown.is_empty(), "{unknown:?}");
+    assert_eq!(env.fetch.connections, Some(8));
+    let r = common::shipped_registry(&[]);
+    let described = env.describe(r.engine_map());
+    let line = described
+        .iter()
+        .find(|d| d.key == "fetch.connections")
+        .expect("it is said");
+    assert_eq!(line.shown.as_deref(), Some("8"));
+    assert_eq!(line.origin, "environment file server.toml");
+    // not said, it is QuickAI's default
+    let (env, _) = env_of("schema = 1\n", "ollama").expect("read");
+    assert_eq!(env.fetch.connections, None);
+    // what is not a number of connections is refused, at its place
+    for wrong in ["0", "33", "-2", "\"eight\"", "1.5"] {
+        let problems = env_of(
+            &format!("schema = 1\n[fetch]\nconnections = {wrong}\n"),
+            "ollama",
+        )
+        .expect_err(wrong);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("fetch.connections") && p.contains("from 1")),
+            "{wrong}: {problems:?}"
+        );
+    }
+    // the flag goes over the file
+    let (mut env, _) = env_of("schema = 1\n[fetch]\nconnections = 8\n", "ollama").expect("read");
+    env.set_fetch("connections", "1", "--connections").unwrap();
+    assert_eq!(env.fetch.connections, Some(1));
+    let described = env.describe(r.engine_map());
+    let line = described
+        .iter()
+        .find(|d| d.key == "fetch.connections")
+        .unwrap();
+    assert_eq!(line.origin, "--connections");
+    assert!(env.set_fetch("connections", "64", "--connections").is_err());
+    // a later file over an earlier one
+    let (mut first, _) = env_of("schema = 1\n[fetch]\nconnections = 8\n", "ollama").unwrap();
+    let (later, _) = env_of("schema = 1\n[fetch]\nconnections = 3\n", "ollama").unwrap();
+    first.merge(later);
+    assert_eq!(first.fetch.connections, Some(3));
+    let (mut first, _) = env_of("schema = 1\n[fetch]\nconnections = 8\n", "ollama").unwrap();
+    let (later, _) = env_of("schema = 1\n", "ollama").unwrap();
+    first.merge(later);
+    assert_eq!(
+        first.fetch.connections,
+        Some(8),
+        "a file that says nothing keeps it"
+    );
+    // the file to fill in says it in a comment, with the default
+    let c = read(&document("ollama", ""));
+    let text = template(r.engine_map(), &c, &[]);
+    assert!(text.contains("\n# connections = 16\n"), "{text}");
+    assert!(
+        text.contains("The connections one download may come over at most"),
+        "{text}"
+    );
+    let (env, unknown) = env_of(&text, "ollama").expect("the file to fill in reads back");
+    assert!(unknown.is_empty() && env.fetch.connections.is_none());
+}

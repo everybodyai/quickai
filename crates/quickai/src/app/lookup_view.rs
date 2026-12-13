@@ -277,9 +277,14 @@ impl App {
         let ctx = ctx.clone();
         self.bench_fetching(&download);
         self.download_source = Some(DownloadSource::of(&download));
-        self.download = Some(downloader::spawn_files(
+        let with = downloader::FetchWith {
+            connections: self.stored.download_connections(),
+            ..Default::default()
+        };
+        self.download = Some(downloader::spawn_files_with(
             download,
             self.models_dir.clone(),
+            with,
             move || ctx.request_repaint(),
         ));
     }

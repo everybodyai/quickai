@@ -286,7 +286,7 @@ impl App {
         }
     }
 
-    /// General: where the models are, and the live traffic.
+    /// General: where the models are, the live traffic, and how many connections a download may have.
     fn show_general_page(&mut self, ui: &mut egui::Ui, form: &Option<FormModel>) {
         page_head(ui, "General", None);
         group(ui, |ui| {
@@ -304,6 +304,61 @@ impl App {
                 self.show_live_traffic_row(ui);
             }
         });
+        ui.add_space(10.0);
+        group(ui, |ui| self.show_download_connections_row(ui));
+        ui.add_space(6.0);
+        super::chat::info_note(
+            ui,
+            "On another computer, quickai-headless takes the same number from --connections, or from connections \
+             under [fetch] of an environment file.",
+        );
+    }
+
+    /// The connections one download may come over at most (C238): from 1, one stream, to the most.
+    fn show_download_connections_row(&mut self, ui: &mut egui::Ui) {
+        use crate::downloader::pieces::MAX_CONNECTIONS;
+        let mut connections = self.stored.download_connections();
+        let before = connections;
+        setting_row(
+            ui,
+            "Connections for one download, at most",
+            Some(&format!(
+                "QuickAI starts with one and adds more while the download gets faster. 1 downloads each file in one \
+                 stream, as before. From 1 to {MAX_CONNECTIONS}."
+            )),
+            Some(
+                "A file of 256 MB or more, from a server that gives a file in pieces, comes over several connections at \
+                 once; a download that stops goes on from the pieces it has.",
+            ),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if ui
+                    .add_enabled(connections < MAX_CONNECTIONS, egui::Button::new("+").small())
+                    .on_hover_text("One more")
+                    .clicked()
+                {
+                    connections += 1;
+                }
+                ui.add(
+                    egui::DragValue::new(&mut connections)
+                        .range(1..=MAX_CONNECTIONS)
+                        .speed(0.2),
+                );
+                if ui
+                    .add_enabled(connections > 1, egui::Button::new("\u{2212}").small())
+                    .on_hover_text("One fewer")
+                    .clicked()
+                {
+                    connections -= 1;
+                }
+            },
+        );
+        if connections != before {
+            let mut stored = self.settings_now();
+            stored.set_download_connections(connections);
+            self.write_settings(&stored);
+            self.stored = stored;
+        }
     }
 
     /// Program: the builds of the engine's program, and the Python an install is made with when it has one.
@@ -1327,6 +1382,68 @@ mod tests {
         // its lead is said on the hover of its title; its own content is shown
         assert!(where_is(&display, "Use a program on disk…").is_some());
         assert!(where_is(&display, "Downloaded models folder").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// B38 (C238): the General page has how many connections one download may come over, 16 until the person chooses:
+    /// − and + on the row of its name change it and keep it, from 1 to 32 and no further, and the note under it says
+    /// where quickai-headless takes the same number.
+    #[test]
+    fn p3_b38_the_connections_of_one_download_are_a_setting_of_the_general_page() {
+        let dir = scratch("b38");
+        let mut app = app_in(&dir, "llamacpp");
+        let ctx = egui::Context::default();
+        let display = Display::attach(&ctx);
+        app.toggle_settings();
+        settle(&mut app, &ctx, &display);
+        let name = where_is(&display, "Connections for one download, at most").expect("its row");
+        let number = where_is(&display, "16").expect("the default, 16");
+        let more = where_is(&display, "+").expect("a + to add one");
+        let fewer = where_is(&display, "\u{2212}").expect("a − to take one away");
+        for control in [number, more, fewer] {
+            assert!(
+                (control.center().y - name.center().y).abs() < 10.0
+                    && control.left() > name.right(),
+                "{control:?} is not at the end of the row of {name:?}"
+            );
+        }
+        {
+            let shown = display.0.borrow();
+            let window = &shown.windows[&settings_viewport()];
+            assert!(
+                texts(&window.shapes).iter().any(|(t, _)| t.contains(
+                    "quickai-headless takes the same number from --connections, or from connections under [fetch]"
+                )),
+                "the note under it"
+            );
+        }
+        click_in_settings(&mut app, &ctx, &display, more.center());
+        settle(&mut app, &ctx, &display);
+        assert_eq!(app.stored.download_connections(), 17);
+        assert!(where_is(&display, "17").is_some());
+        // it is kept: a window built again from the file has it
+        let kept = Settings::load_from(&dir.join("settings.json"));
+        assert_eq!(kept.download_connections(), 17);
+        for _ in 0..2 {
+            click_in_settings(&mut app, &ctx, &display, fewer.center());
+        }
+        settle(&mut app, &ctx, &display);
+        assert_eq!(app.stored.download_connections(), 15);
+        // at the most, + adds nothing; at 1, − takes nothing away
+        let mut stored = app.settings_now();
+        stored.set_download_connections(32);
+        app.write_settings(&stored);
+        app.stored = stored;
+        settle(&mut app, &ctx, &display);
+        click_in_settings(&mut app, &ctx, &display, more.center());
+        assert_eq!(app.stored.download_connections(), 32);
+        let mut stored = app.settings_now();
+        stored.set_download_connections(1);
+        app.write_settings(&stored);
+        app.stored = stored;
+        settle(&mut app, &ctx, &display);
+        click_in_settings(&mut app, &ctx, &display, fewer.center());
+        assert_eq!(app.stored.download_connections(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

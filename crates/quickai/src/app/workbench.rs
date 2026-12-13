@@ -982,7 +982,13 @@ impl App {
             Some(folder) => format!("{name} (in {folder})"),
             None => name.clone(),
         });
-        self.download = Some(downloader::spawn_download(input, None, into, wake));
+        let with = downloader::FetchWith {
+            connections: self.stored.download_connections(),
+            ..Default::default()
+        };
+        self.download = Some(downloader::spawn_download_with(
+            input, None, into, with, wake,
+        ));
     }
 
     /// Remembers what a button that fetches files is about to do, to say it when it has.

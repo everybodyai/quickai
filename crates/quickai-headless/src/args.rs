@@ -36,10 +36,11 @@ quickai-headless: run a QuickAI configuration with no window
       What this computer has for models: its memory and how much is free, the makers of its graphics
       cards, and each device the installed llama.cpp can put a model on, with its memory.
 
-  quickai-headless get FILE [--models-dir DIR] [--detach] [--json]
+  quickai-headless get FILE [--models-dir DIR] [--connections N] [--detach] [--json]
       Download the files FILE names (JSON, as the window of another computer writes it) into QuickAI's
       models folder here, or DIR; a file that stopped half-way goes on from where it was. One download at
       a time, while a run goes on or not. `--detach` goes on in the background and returns at once.
+      `--connections` is the most connections one file may come over, from 1 to 32 (16 when not said).
 
   quickai-headless get --status [--json]
       The download that goes on here and how far it has got, or how the last one ended.
@@ -111,6 +112,9 @@ What belongs to this computer and not to the configuration:
                        a login for Hugging Face, another address for it (a mirror), a login for GitHub's
                        list of builds; the variables HF_TOKEN, HF_ENDPOINT and GITHUB_TOKEN do the same
                        (a flag wins). Prefer the variable or the file: a flag shows in `ps`
+  --connections N      the connections one download may come over at most, from 1 (each file in one
+                       stream) to 32; a file of 256 MB or more comes over as many as make it faster, up
+                       to N (16 when not said; also `connections` under [fetch] of an environment file)
 
 Where the models come from, when not where the configuration says:
   --model-source FILE=WHERE  get this file from WHERE: a path of the file (or of a folder that has it),
@@ -156,6 +160,8 @@ pub struct GetInvocation {
     pub detach: bool,
     /// `--detached`: this is the download in the background `--detach` started (it is not said in the help).
     pub background: bool,
+    /// `--connections`: the most connections one file may come over; `None` is the default.
+    pub connections: Option<usize>,
 }
 
 /// `init`: the file to fill in.
@@ -329,6 +335,11 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
                 value: Secret::new(value("--github-token")?),
                 origin: "--github-token".into(),
             }),
+            "--connections" => invocation.options.fetch.push(FetchWord {
+                key: "connections".into(),
+                value: Secret::new(value("--connections")?),
+                origin: "--connections".into(),
+            }),
             other if other.starts_with('-') => return Err(format!("`{other}` is not an option")),
             other if invocation.target.is_empty() => invocation.target = other.to_string(),
             other => {
@@ -403,6 +414,7 @@ fn parse_computer(args: &[String]) -> Result<Parsed, String> {
 fn parse_get(args: &[String]) -> Result<Parsed, String> {
     let mut file: Option<PathBuf> = None;
     let mut models_dir = None;
+    let mut connections = None;
     let (mut json, mut detach, mut background) = (false, false, false);
     let (mut status, mut cancel, mut wait) = (false, false, true);
     let mut it = args.iter();
@@ -419,6 +431,17 @@ fn parse_get(args: &[String]) -> Result<Parsed, String> {
                 models_dir = Some(PathBuf::from(
                     it.next().ok_or("`--models-dir` needs a value")?,
                 ))
+            }
+            "--connections" => {
+                let text = it.next().ok_or("`--connections` needs a value")?;
+                match text.trim().parse::<usize>() {
+                    Ok(n) if (1..=32).contains(&n) => connections = Some(n),
+                    _ => {
+                        return Err(format!(
+                            "`--connections {text}`: it is a number from 1 (one stream) to 32"
+                        ))
+                    }
+                }
             }
             other if other.starts_with('-') => {
                 return Err(format!("`{other}` is not an option of `get`"))
@@ -453,6 +476,7 @@ fn parse_get(args: &[String]) -> Result<Parsed, String> {
         json,
         detach,
         background,
+        connections,
     }))
 }
 
@@ -627,6 +651,7 @@ mod tests {
                 json: false,
                 detach: true,
                 background: false,
+                connections: None,
             }))
         );
         match parse(&words("get g.json --detached --json")) {
@@ -793,6 +818,7 @@ mod tests {
             "--hf-token",
             "--hf-endpoint",
             "--github-token",
+            "--connections",
             "--build",
         ] {
             assert!(
@@ -804,6 +830,44 @@ mod tests {
         assert!(wrong("init a b").contains("one configuration at a time"));
         assert!(wrong("init a --nonsense").contains("`--nonsense`"));
         assert!(wrong("init a -o").contains("needs a value"));
+    }
+
+    /// B37 (C238): `--connections` is read for a run as a word of fetching (checked where the others are), and for
+    /// `get`, where a number that is not from 1 to 32 is refused at once; both are in the usage.
+    #[test]
+    fn p3_b37_the_connections_of_a_download_are_read_for_a_run_and_for_get() {
+        let up = run("up x --connections 4");
+        let given: Vec<(&str, &str, &str)> = up
+            .options
+            .fetch
+            .iter()
+            .map(|w| (w.key.as_str(), w.value.expose(), w.origin.as_str()))
+            .collect();
+        assert_eq!(given, [("connections", "4", "--connections")]);
+        match parse(&words("get g.json --connections 4 --detach")) {
+            Ok(Parsed::Get(get)) => assert_eq!((get.connections, get.detach), (Some(4), true)),
+            other => panic!("{other:?}"),
+        }
+        match parse(&words("get g.json")) {
+            Ok(Parsed::Get(get)) => assert_eq!(get.connections, None, "the default is not said"),
+            other => panic!("{other:?}"),
+        }
+        for wrong in ["0", "33", "x", "-1"] {
+            let said = parse(&words(&format!("get g.json --connections {wrong}"))).unwrap_err();
+            assert!(
+                said.contains("from 1 (one stream) to 32"),
+                "{wrong}: {said}"
+            );
+        }
+        assert!(parse(&words("get g.json --connections"))
+            .unwrap_err()
+            .contains("needs a value"));
+        for word in [
+            "--connections N",
+            "get FILE [--models-dir DIR] [--connections N]",
+        ] {
+            assert!(USAGE.contains(word), "{word} in the usage");
+        }
     }
 
     #[test]

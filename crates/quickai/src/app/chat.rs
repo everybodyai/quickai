@@ -1812,7 +1812,7 @@ pub(super) fn joint(before: &str, after: &str) -> &'static str {
 }
 
 /// A note under the conversation that informs: a grey (i), then its words, their lines under the first.
-fn info_note(ui: &mut egui::Ui, text: &str) {
+pub(super) fn info_note(ui: &mut egui::Ui, text: &str) {
     ui.horizontal_top(|ui| {
         ui.add_space(8.0);
         info_mark(ui);

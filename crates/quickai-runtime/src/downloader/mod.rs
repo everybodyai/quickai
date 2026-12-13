@@ -15,6 +15,8 @@ use sha2::{Digest, Sha256};
 use crate::bundles;
 use crate::jobs::{Job, JobEvent, CANCELLED};
 
+pub mod pieces;
+
 /// Whether `input` should be fetched over HTTP rather than treated as a
 /// local filesystem path. Deliberately just a scheme check — everything
 /// else (a bare filename, a relative path, a Windows `C:\...` or UNC
@@ -397,6 +399,22 @@ pub fn spawn_download(
     models_dir: PathBuf,
     wake: impl Fn() + Send + Sync + 'static,
 ) -> Job<String> {
+    let one_stream = FetchWith {
+        connections: 1,
+        ..FetchWith::default()
+    };
+    spawn_download_with(input, filename_hint, models_dir, one_stream, wake)
+}
+
+/// `spawn_download`, with how its file is got (C238): one from an address of 256 MiB or more, from a server that gives
+/// a file in pieces, comes over as many connections as make it faster, at most `with.connections`; 1 is one stream.
+pub fn spawn_download_with(
+    input: String,
+    filename_hint: Option<String>,
+    models_dir: PathBuf,
+    with: FetchWith,
+    wake: impl Fn() + Send + Sync + 'static,
+) -> Job<String> {
     let filename = safe_filename(&input, filename_hint.as_deref());
     let label = filename.clone();
     let from_url = looks_like_url(&input);
@@ -417,7 +435,51 @@ pub fn spawn_download(
             return;
         }
 
-        if from_url {
+        // a large file from a server that gives pieces comes over several connections; else in one stream
+        let mut in_pieces = false;
+        let (cap, rules) = (with.cap(), &with.rules);
+        if from_url && cap > 1 {
+            if let Some(size) = pieces::size_of(&input).filter(|s| *s >= rules.min_parallel) {
+                let said = |s: &pieces::Said| {
+                    send(JobEvent::Progress {
+                        downloaded: s.have,
+                        total: Some(size),
+                    });
+                    send(JobEvent::Detail(pieces::line(&filename, s)));
+                };
+                let wanted = pieces::Wanted {
+                    url: input.clone(),
+                    offset: 0,
+                    size,
+                };
+                match pieces::fetch(&wanted, &part_path, None, cap, rules, &said, cancel) {
+                    pieces::Ended::Done => in_pieces = true,
+                    pieces::Ended::NoRanges => {
+                        send(JobEvent::Status(format!(
+                            "The server of {filename} does not give a file in pieces: it comes in one stream."
+                        )));
+                        pieces::single_ready(&part_path, Some(size));
+                    }
+                    pieces::Ended::Stopped(why) if why.starts_with("request failed") => {
+                        send(JobEvent::Failed(why));
+                        return;
+                    }
+                    pieces::Ended::Stopped(why) => {
+                        send(JobEvent::Failed(format!(
+                            "the download of {filename} stopped ({why}). Get it again: it goes on from where it stopped."
+                        )));
+                        return;
+                    }
+                    pieces::Ended::Cancelled => {
+                        send(JobEvent::Failed(CANCELLED.to_string()));
+                        return;
+                    }
+                }
+            }
+        }
+        if from_url && !in_pieces {
+            // a part a download in pieces left is gone on from as far as its pieces run without a gap
+            pieces::single_ready(&part_path, None);
             // what an earlier try left is gone on from, when the server can give the rest
             let mut from = resumable(&part_path, None);
             let resp = loop {
@@ -455,7 +517,7 @@ pub fn spawn_download(
                 )));
                 return;
             }
-        } else {
+        } else if !from_url {
             let source = PathBuf::from(input.trim());
             let metadata = match std::fs::metadata(&source) {
                 Ok(m) => m,
@@ -529,6 +591,7 @@ pub fn spawn_download(
             )));
             return;
         }
+        pieces::forget(&part_path);
         // a file of this name that came with a projector has gone: so has what paired them
         let _ = bundles::forget(&final_path);
 
@@ -568,6 +631,73 @@ pub struct FetchWith {
     /// A size that a file states for itself is the size of what arrives, with or without a checksum (the
     /// window's downloads come from lists whose sizes are approximate in places, and are not held to it).
     pub strict_size: bool,
+    /// The connections one file may come over at most (C238): a file of 256 MiB or more whose size is known comes
+    /// in pieces over as many as make it faster; 1 is one stream, as before. 0 is the default, 16.
+    pub connections: usize,
+    /// The numbers of a download in pieces (the tests make them small).
+    pub rules: pieces::Rules,
+}
+
+impl FetchWith {
+    /// The connections a file may have at most, with the default for 0.
+    pub fn cap(&self) -> usize {
+        match self.connections {
+            0 => pieces::DEFAULT_CONNECTIONS,
+            n => n.min(pieces::MAX_CONNECTIONS),
+        }
+    }
+}
+
+/// `1.2 GB/s`, `840 KB/s`.
+fn speed_words(bytes_per_sec: f64) -> String {
+    format!(
+        "{}/s",
+        crate::hardware::format_bytes(bytes_per_sec.max(0.0) as u64)
+    )
+}
+
+/// Works out the SHA-256 of `path`, saying how far it is in the line under the bar.
+fn hash_file(
+    path: &Path,
+    name: &str,
+    send: &dyn Fn(JobEvent<String>),
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    let mut file =
+        std::fs::File::open(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    let size = file.metadata().map(|m| m.len()).unwrap_or(0).max(1);
+    send(JobEvent::Status(format!(
+        "Checking {name} against its checksum."
+    )));
+    let mut digest = Sha256::new();
+    let mut buf = vec![0u8; 4 * CHUNK];
+    let mut read_so_far = 0u64;
+    let mut last = std::time::Instant::now();
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(CANCELLED.to_string());
+        }
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        digest.update(&buf[..n]);
+        read_so_far += n as u64;
+        if last.elapsed() >= PROGRESS_EVERY {
+            send(JobEvent::Detail(format!(
+                "Checking {name} against its checksum · {}%",
+                read_so_far * 100 / size
+            )));
+            last = std::time::Instant::now();
+        }
+    }
+    Ok(digest
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 impl FetchWith {
@@ -803,6 +933,107 @@ pub fn spawn_files_with(
                 )));
             }
             let login = with.login_for(&piece.url);
+            // a big file whose size is known comes in pieces, over as many connections as make it faster
+            let cap = with.cap();
+            if let Some(size) = piece.size.filter(|size| {
+                cap > 1 && *size >= with.rules.min_parallel && looks_like_url(&piece.url)
+            }) {
+                let (base, bar) = match total {
+                    Some(_) => (before, total),
+                    None => (0, Some(size)),
+                };
+                let wanted = pieces::Wanted {
+                    url: piece.url.clone(),
+                    offset: 0,
+                    size,
+                };
+                let said = |s: &pieces::Said| {
+                    send(JobEvent::Progress {
+                        downloaded: base + s.have,
+                        total: bar,
+                    });
+                    send(JobEvent::Detail(pieces::line(&piece.name, s)));
+                };
+                match pieces::fetch(
+                    &wanted,
+                    &part_path,
+                    login.map(str::to_string),
+                    cap,
+                    &with.rules,
+                    &said,
+                    cancel,
+                ) {
+                    pieces::Ended::Done => {
+                        if let Some(want) = &piece.sha256 {
+                            let got = match hash_file(&part_path, &piece.name, &|e| send(e), cancel)
+                            {
+                                Ok(got) => got,
+                                Err(e) if e == CANCELLED => {
+                                    let _ = std::fs::remove_file(&part_path);
+                                    pieces::forget(&part_path);
+                                    send(JobEvent::Failed(CANCELLED.to_string()));
+                                    return;
+                                }
+                                Err(e) => {
+                                    send(failed(e));
+                                    return;
+                                }
+                            };
+                            if got != *want {
+                                let _ = std::fs::remove_file(&part_path);
+                                pieces::forget(&part_path);
+                                send(failed(format!(
+                                    "{} does not match the checksum the list was made with (expected {}, got {}): it was not kept",
+                                    piece.name,
+                                    short(want),
+                                    short(&got)
+                                )));
+                                return;
+                            }
+                        }
+                        if let Err(e) = std::fs::rename(&part_path, &final_path) {
+                            send(failed(format!(
+                                "could not finalize {}: {e}",
+                                final_path.display()
+                            )));
+                            return;
+                        }
+                        pieces::forget(&part_path);
+                        before += size;
+                        send(JobEvent::Progress {
+                            downloaded: base + size,
+                            total: bar,
+                        });
+                        if let Some(place) = piece.place.as_deref() {
+                            send(JobEvent::Status(format!("{name} is in {place}.")));
+                        }
+                        continue;
+                    }
+                    pieces::Ended::NoRanges => {
+                        send(JobEvent::Status(format!(
+                            "The server of {} does not give a file in pieces: it comes in one stream.",
+                            piece.name
+                        )));
+                    }
+                    pieces::Ended::Stopped(why) if why.starts_with("request failed") => {
+                        send(failed(why));
+                        return;
+                    }
+                    pieces::Ended::Stopped(why) => {
+                        send(failed(format!(
+                            "the download of {} stopped ({why}). Get it again: it goes on from where it stopped.",
+                            piece.name
+                        )));
+                        return;
+                    }
+                    pieces::Ended::Cancelled => {
+                        send(JobEvent::Failed(CANCELLED.to_string()));
+                        return;
+                    }
+                }
+            }
+            // one stream: what came in pieces before is cut back to its unbroken start
+            pieces::single_ready(&part_path, piece.size);
             // what an earlier try left of this file is gone on from, when the server can give the rest
             let from = resumable(&part_path, piece.size);
             let mut request = get_with_limits(&piece.url);

@@ -116,6 +116,10 @@ pub const VOICE_KEY: &str = "app.voice";
 /// not, and no key was made yet. The key and the port are kept when the person turns it off, so that a phone that scanned
 /// the code connects again once it is turned on.
 pub const PHONES_KEY: &str = "app.phones";
+/// The connections one download may come over at most (C238): a large file comes in pieces over as many as make it
+/// faster, up to this; 1 is one stream. Absent is `crate::downloader::pieces::DEFAULT_CONNECTIONS`, kept between 1 and
+/// `crate::downloader::pieces::MAX_CONNECTIONS`.
+pub const DOWNLOAD_CONNECTIONS_KEY: &str = "app.download_connections";
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Settings {
@@ -571,6 +575,27 @@ impl Settings {
     pub fn set_tool_media_kept(&mut self, kept: usize) {
         let value = (kept != DEFAULT_TOOL_MEDIA_KEPT).then(|| serde_json::Value::from(kept.max(1)));
         self.set_app_value(TOOL_MEDIA_KEPT_KEY, value);
+    }
+
+    /// The connections one download may come over at most (C238), between 1 and the most.
+    pub fn download_connections(&self) -> usize {
+        use crate::downloader::pieces::{DEFAULT_CONNECTIONS, MAX_CONNECTIONS};
+        self.app_value(DOWNLOAD_CONNECTIONS_KEY)
+            .and_then(serde_json::Value::as_u64)
+            .map_or(DEFAULT_CONNECTIONS, |n| {
+                usize::try_from(n)
+                    .unwrap_or(usize::MAX)
+                    .clamp(1, MAX_CONNECTIONS)
+            })
+    }
+
+    /// Keeps it (between 1 and the most); the default takes the key away.
+    pub fn set_download_connections(&mut self, connections: usize) {
+        use crate::downloader::pieces::{DEFAULT_CONNECTIONS, MAX_CONNECTIONS};
+        let connections = connections.clamp(1, MAX_CONNECTIONS);
+        let value =
+            (connections != DEFAULT_CONNECTIONS).then(|| serde_json::Value::from(connections));
+        self.set_app_value(DOWNLOAD_CONNECTIONS_KEY, value);
     }
 
     /// Whether the chat summarizes its earlier messages when the conversation nears the end of the context.
@@ -1400,6 +1425,20 @@ default = 1.5
         assert_eq!(s.tool_failures(), 1, "0 is not a limit the chat takes");
         s.set_tool_failures(DEFAULT_TOOL_FAILURES);
         assert_eq!(s.app_value(TOOL_FAILURES_KEY), None);
+        // the connections of one download: 16 until chosen, kept between 1 (one stream) and 32
+        assert_eq!(s.download_connections(), 16);
+        s.set_download_connections(4);
+        assert_eq!(s.download_connections(), 4);
+        assert_eq!(
+            s.app_value(DOWNLOAD_CONNECTIONS_KEY),
+            Some(&serde_json::json!(4))
+        );
+        s.set_download_connections(0);
+        assert_eq!(s.download_connections(), 1, "1 is one stream, the least");
+        s.set_download_connections(500);
+        assert_eq!(s.download_connections(), 32);
+        s.set_download_connections(16);
+        assert_eq!(s.app_value(DOWNLOAD_CONNECTIONS_KEY), None);
         // the share of the context from which Auto-compact makes room: 75% until chosen, kept between 50% and 90%
         assert_eq!(s.auto_compact_at(), DEFAULT_AUTO_COMPACT_AT);
         s.set_auto_compact_at(60);

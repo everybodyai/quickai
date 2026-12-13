@@ -21,6 +21,7 @@ pub mod headless_world;
 pub mod http;
 pub mod mini_http;
 pub mod procs;
+pub mod range_server;
 pub mod recorded;
 
 use std::path::PathBuf;

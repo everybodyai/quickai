@@ -281,6 +281,10 @@ not looked at again. The fit is `heuristics::fit` against the computer's memory,
 (graphics memory is not known); `check` says it only when a smaller file of the same model fits, and `up` does not
 look at it.
 
+The window's *Connections for one download, at most* (Settings › General, C238) goes with a run and with a download
+there (`--connections N`, for `up` and for `get`), only when the person chose a number other than 16: otherwise the
+computer's own environment file, or the default, decides.
+
 ## 7. Decided, and what is left
 
 Asked on 2026-10-28 and answered the same day:

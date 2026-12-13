@@ -67,6 +67,23 @@ pub struct Fetch {
     pub huggingface_endpoint: Option<String>,
     /// A GitHub login, for the list of builds (60 requests an hour without one).
     pub github_token: Option<Secret>,
+    /// The connections one download may come over at most (C238), from 1 (one stream) to `MOST_CONNECTIONS`;
+    /// `None` is QuickAI's default.
+    pub connections: Option<usize>,
+}
+
+/// The most connections one download may come over (`connections` under `[fetch]`).
+pub const MOST_CONNECTIONS: usize = 32;
+
+/// `connections` read from words: a whole number from 1 to `MOST_CONNECTIONS`.
+fn connections_of(text: &str) -> Result<usize, String> {
+    match text.trim().parse::<usize>() {
+        Ok(n) if (1..=MOST_CONNECTIONS).contains(&n) => Ok(n),
+        _ => Err(format!(
+            "`{}` is not a number of connections from 1 (one stream) to {MOST_CONNECTIONS}",
+            clean_text(text.trim(), 40, false)
+        )),
+    }
 }
 
 /// Where a file is got from instead of where the configuration says.
@@ -205,6 +222,7 @@ struct FetchDoc {
     huggingface_token: Option<String>,
     huggingface_endpoint: Option<String>,
     github_token: Option<String>,
+    connections: Option<toml::Value>,
 }
 
 /// The line a parse error is on.
@@ -294,6 +312,19 @@ impl Environment {
                     say(&mut found, "fetch.huggingface_endpoint".into());
                 }
                 Err(why) => problems.push(problem(at("fetch.huggingface_endpoint"), why)),
+            }
+        }
+        if let Some(raw) = &doc.fetch.connections {
+            let text = match raw {
+                toml::Value::Integer(n) => n.to_string(),
+                other => other.to_string(),
+            };
+            match connections_of(&text) {
+                Ok(n) => {
+                    found.fetch.connections = Some(n);
+                    say(&mut found, "fetch.connections".into());
+                }
+                Err(why) => problems.push(problem(at("fetch.connections"), why)),
             }
         }
 
@@ -440,6 +471,9 @@ impl Environment {
         if later.fetch.github_token.is_some() {
             self.fetch.github_token = later.fetch.github_token;
         }
+        if later.fetch.connections.is_some() {
+            self.fetch.connections = later.fetch.connections;
+        }
         self.values.extend(later.values);
         for (program, lines) in later.env {
             self.env.entry(program).or_default().extend(lines);
@@ -572,6 +606,7 @@ impl Environment {
             "huggingface_endpoint" => {
                 self.fetch.huggingface_endpoint = Some(endpoint_of(text)?);
             }
+            "connections" => self.fetch.connections = Some(connections_of(text)?),
             other => return Err(format!("`{other}` is not something fetching takes")),
         }
         self.origins
@@ -636,6 +671,13 @@ impl Environment {
                     origin: origin(&format!("fetch.{key}")),
                 });
             }
+        }
+        if let Some(n) = self.fetch.connections {
+            out.push(Described {
+                key: "fetch.connections".into(),
+                shown: Some(n.to_string()),
+                origin: origin("fetch.connections"),
+            });
         }
         for (key, value) in &self.values {
             let secret = is_secret_name(key);
@@ -933,6 +975,15 @@ pub fn template(
             out.push_str(&format!("# {key} = \"\"\n"));
         }
     }
+    comment_lines(
+        &mut out,
+        &format!(
+            "The connections one download may come over at most, from 1 (each file in one stream) to {MOST_CONNECTIONS} \
+             (also given by --connections). A file of 256 MB or more, from a server that gives a file in pieces, comes \
+             over as many as make it faster, up to this. Left out, it is 16."
+        ),
+    );
+    out.push_str("# connections = 16\n");
 
     // [values.<program>]
     for engine in &family {

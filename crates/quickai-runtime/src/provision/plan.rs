@@ -451,6 +451,7 @@ fn locate(
     let endpoint = ctx.environment.fetch.huggingface_endpoint.clone();
     let mut with = FetchWith {
         strict_size: strict,
+        connections: ctx.environment.fetch.connections.unwrap_or(0),
         ..FetchWith::default()
     };
     if let Some(token) = &ctx.environment.fetch.huggingface_token {

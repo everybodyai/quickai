@@ -528,6 +528,7 @@ impl App {
         let updates = job::get(
             self.job_for(spec),
             download,
+            self.stored.download_connections(),
             move || wake.request_repaint(),
             cancel.clone(),
         );

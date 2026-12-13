@@ -269,11 +269,13 @@ pub fn facts(job: Job, wake: impl Fn() + Send + 'static) -> Receiver<Update> {
     })
 }
 
-/// Has the job's computer download `download` itself, in the background there, and follows it until it ends (then
-/// says the models it keeps). `cancel` ends the following, not the download, which goes on there.
+/// Has the job's computer download `download` itself, in the background there, over at most `connections` connections
+/// a file (0 is its default), and follows it until it ends (then says the models it keeps). `cancel` ends the
+/// following, not the download, which goes on there.
 pub fn get(
     job: Job,
     download: Download,
+    connections: usize,
     wake: impl Fn() + Send + 'static,
     cancel: Arc<AtomicBool>,
 ) -> Receiver<Update> {
@@ -295,6 +297,7 @@ pub fn get(
             &job.version,
             &download,
             None,
+            connections,
         )?;
         follow_download(&job, &computer, say, &cancel)
     })

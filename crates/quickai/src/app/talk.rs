@@ -571,6 +571,7 @@ impl App {
         };
         let with = crate::downloader::FetchWith {
             strict_size: true,
+            connections: self.stored.download_connections(),
             ..Default::default()
         };
         let job = crate::downloader::spawn_files_with(
@@ -1562,6 +1563,7 @@ impl App {
         };
         let with = crate::downloader::FetchWith {
             strict_size: true,
+            connections: self.stored.download_connections(),
             ..Default::default()
         };
         self.talk.download = Some(crate::downloader::spawn_files_with(

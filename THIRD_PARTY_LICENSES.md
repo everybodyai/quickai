@@ -20,6 +20,11 @@ their own license terms, reproduced in full below:
 - **IBM Plex Sans** and **IBM Plex Mono**, the window's typefaces, from
   [IBM](https://github.com/IBM/plex) — SIL Open Font License 1.1. Embedded in the
   application unmodified (`assets/fonts/`).
+- **How a large file is downloaded in pieces** (`crates/quickai-runtime/src/downloader/pieces.rs`) follows the
+  downloader of [Strata](https://github.com/Niko1221/Strata): its sizes of pieces, its list of the finished pieces
+  (which QuickAI writes in Strata's own format), and how it checks each answer of a server — MIT License, © 2026
+  Niko1221 and the Strata contributors. QuickAI's code for it is written in Rust after Strata's Python; Strata's
+  notice is kept with it, below.
 - **Rust libraries**: the programs are built from several hundred open-source libraries, each under its own
   license, mostly MIT or Apache-2.0. They are listed with their license texts under "Rust libraries" below, with
   the Rust standard library, the fonts the window toolkit embeds and the runtime of the Windows programs.
@@ -452,6 +457,36 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+```
+
+---
+
+## Strata's downloader — MIT License
+
+[Strata](https://github.com/Niko1221/Strata), whose downloader QuickAI's download in pieces follows:
+
+```
+MIT License
+
+Copyright (c) 2026 Niko1221 and the Strata contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ---

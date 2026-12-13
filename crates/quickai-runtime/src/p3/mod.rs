@@ -20,6 +20,7 @@ mod headless;
 mod http_call;
 mod install;
 mod models;
+mod pieces;
 #[cfg(target_os = "linux")]
 mod prerequisites;
 #[cfg(unix)]

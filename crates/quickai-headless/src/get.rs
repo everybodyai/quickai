@@ -77,7 +77,8 @@ pub fn run(get: &GetInvocation, args: &[String]) -> i32 {
         .models_dir
         .clone()
         .unwrap_or_else(|| quickai_runtime::resolve::models_dirs(&dirs).1);
-    let (download, with) = mirrored(download, &|name| std::env::var(name).ok());
+    let (download, mut with) = mirrored(download, &|name| std::env::var(name).ok());
+    with.connections = get.connections.unwrap_or(0);
     fetch(download, &models_dir, with, held, get.json)
 }
 
