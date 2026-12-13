@@ -1126,7 +1126,7 @@ fn read_models(
                     fatal.push(
                         Fatal::at(
                             at.clone().key("into"),
-                            "`into` is the name of one folder of the models folder: lower case letters, digits, `_` and `-`",
+                            "`into` is the name of one folder of the models folder: letters, digits, `_`, `-` and `.`, not first or last",
                         )
                         .hint("for example `vae`"),
                     );

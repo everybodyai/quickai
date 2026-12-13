@@ -186,6 +186,23 @@ fn memory_words(
     }
 }
 
+/// The folders of the models folder an engine with a list keeps its files in: those its document names, then those its
+/// list puts files in (Strata's families with an engine path of their own keep each size in a folder of its own,
+/// `qwen36-UD-Q4_K_XL`).
+pub(super) fn places_of(engine: &quickai_core::registry::Engine, entries: &[Entry]) -> Vec<String> {
+    let mut places = quickai_core::models::folders(engine);
+    for into in entries
+        .iter()
+        .flat_map(|e| e.configuration.models.iter())
+        .filter_map(|m| m.into.clone())
+    {
+        if !places.contains(&into) {
+            places.push(into);
+        }
+    }
+    places
+}
+
 /// The files the folders of an engine's families hold, and how big they are together: what the General page counts for an
 /// engine with a list (its own list of models is of something else, Strata's prepared runs).
 pub(super) fn files_in_places(models_dir: &Path, places: &[String]) -> (usize, u64) {
@@ -208,7 +225,9 @@ pub(super) fn files_in_places(models_dir: &Path, places: &[String]) -> (usize, u
     (count, bytes)
 }
 
-/// The configurations of `engine`'s list in families: by the engine's `family` value, in the order of their files.
+/// The configurations of `engine`'s list in families: by the engine's `family` value; the families with builds of the
+/// engine's own first (a name with no maker in brackets: Strata's Qwen4 35B A3B), then the others, in the order of their
+/// files.
 pub(super) fn families(
     engine: &quickai_core::registry::Engine,
     entries: &[Entry],
@@ -231,7 +250,7 @@ pub(super) fn families(
         }
         by_family.entry(family).or_default().push(entry);
     }
-    order
+    let mut out: Vec<Family> = order
         .into_iter()
         .map(|family| {
             let members = &by_family[&family];
@@ -253,7 +272,10 @@ pub(super) fn families(
                 },
             }
         })
-        .collect()
+        .collect();
+    // a stable sort: the order of the files stays within each kind
+    out.sort_by_key(|f| !f.rows.iter().any(|r| !r.label.ends_with(')')));
+    out
 }
 
 /// The share of the width of the pack's name, its files, the memory it needs and its licence; what can be done takes the
@@ -812,8 +834,23 @@ mod tests {
         let entries = app.engine_list();
         let engine = app.engine_doc().unwrap().clone();
         let families = families(&engine, &entries, &app.models_dir, app.values.map());
-        assert_eq!(families.len(), 1);
-        assert_eq!(families[0].title, "Qwen4 35B A3B");
+        // the family of Strata's own builds first, then the families with an engine path of their own (S6)
+        let titles: Vec<&str> = families.iter().map(|f| f.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["Qwen4 35B A3B", "Ornith 1.5 35B A3B", "Qwen3.6 35B A3B"]
+        );
+        let labels_of =
+            |i: usize| -> Vec<&str> { families[i].rows.iter().map(|r| r.label.as_str()).collect() };
+        assert_eq!(
+            labels_of(2),
+            [
+                "UD-Q4_K_XL (Unsloth)",
+                "UD-Q6_K_XL (Unsloth)",
+                "Q8_0 (Unsloth)"
+            ]
+        );
+        assert_eq!(labels_of(1)[0], "Q4_K_M (Ornith AI)");
         let rows = &families[0].rows;
         assert_eq!(rows.len(), 12);
         // Strata's own builds first, then each maker's, each smallest first
@@ -1195,6 +1232,23 @@ mod tests {
             (2, 1024)
         );
         assert_eq!(files_in_places(&dir, &[]), (0, 0));
+    }
+
+    #[test]
+    fn the_general_page_looks_in_every_folder_of_strata_s_list() {
+        let dir = crate::testkit::scratch("places-of-strata");
+        let app = strata_app(&dir);
+        let engine = app.engine_doc().expect("Strata").clone();
+        let places = places_of(&engine, &app.engine_list());
+        assert_eq!(places[0], "qwen4-35b-a3b", "the document's folder first");
+        for folder in [
+            "qwen36-UD-Q4_K_XL",
+            "qwen36-Q8_0",
+            "ornith-1.5-35b-a3b-Q4_K_M",
+        ] {
+            assert!(places.iter().any(|p| p == folder), "{folder}: {places:?}");
+        }
+        assert_eq!(places.len(), 1 + 3 + 4, "each folder once: {places:?}");
     }
 
     #[test]

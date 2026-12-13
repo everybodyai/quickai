@@ -499,10 +499,8 @@ impl App {
         // (the runs Strata prepared from them): what the folder holds is its files
         if self.has_engine_list() {
             if let Some(engine) = self.engine_doc() {
-                (count, size) = super::engine_list::files_in_places(
-                    &self.models_dir,
-                    &quickai_core::models::folders(engine),
-                );
+                let places = super::engine_list::places_of(engine, &self.engine_list());
+                (count, size) = super::engine_list::files_in_places(&self.models_dir, &places);
             }
         }
         let (one, many) = if self.has_engine_list() {

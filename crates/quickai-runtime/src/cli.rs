@@ -893,19 +893,17 @@ mod tests {
         assert!(
             !out.contains("strata-qwen4")
                 && out.contains(
-                    "and 12 of strata's list of models: quickai configuration list strata"
+                    "and 19 of strata's list of models: quickai configuration list strata"
                 ),
             "{out}"
         );
         let (code, listed, _) = run_capture(&["configuration", "list", "strata"], &dirs);
         assert_eq!(code, 0);
-        assert_eq!(listed.lines().count(), 12, "{listed}");
+        assert_eq!(listed.lines().count(), 19, "{listed}");
         assert!(
-            listed
-                .lines()
-                .all(|l| l.starts_with("  strata-qwen4-35b-a3b-")
-                    && l.contains("strata")
-                    && l.contains("built in")),
+            listed.lines().all(|l| l.starts_with("  strata-")
+                && l.contains("strata")
+                && l.contains("built in")),
             "{listed}"
         );
         // the one in use is in the list of all, even when it is one of an engine's list

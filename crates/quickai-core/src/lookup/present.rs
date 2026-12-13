@@ -284,14 +284,18 @@ impl Download {
     }
 }
 
-/// Whether `text` can name a folder of the models folder: one plain name of lower case letters, digits,
-/// `_` and `-`, so that nothing climbs out of the models folder or goes into a folder inside another.
+/// Whether `text` can name a folder of the models folder: one plain name of letters, digits, `_`, `-` and `.`, that
+/// neither starts nor ends with `.`, so that nothing climbs out of the models folder or goes into a folder inside
+/// another, and Windows keeps the name as it is. Capitals and dots are for the folders of an engine of its own layout
+/// (Strata's `qwen36-UD-Q4_K_XL`, `ornith-1.5-35b-a3b-Q4_K_M`, C238).
 pub fn is_place(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 64
+        && !text.starts_with('.')
+        && !text.ends_with('.')
         && text
             .chars()
-            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' || ch == '-')
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
 }
 
 /// A name safe to keep a file under in a folder: letters, digits, `.`, `-` and `_`, no leading dot.
@@ -742,5 +746,36 @@ fn with_size(label: &str, bytes: Option<u64>) -> String {
     match bytes {
         Some(b) => format!("{label} · {}", format_bytes(b)),
         None => label.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_place;
+
+    #[test]
+    fn a_place_is_one_plain_folder_name_with_strata_s_capitals_and_dots() {
+        for ok in [
+            "vae",
+            "qwen4-35b-a3b",
+            "qwen36-UD-Q4_K_XL",
+            "ornith-1.5-35b-a3b-Q4_K_M",
+        ] {
+            assert!(is_place(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            ".hidden",
+            "ends.",
+            "a/b",
+            r"a\b",
+            "a b",
+            "C:",
+            &"x".repeat(65),
+        ] {
+            assert!(!is_place(bad), "{bad}");
+        }
     }
 }

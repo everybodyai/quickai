@@ -702,8 +702,10 @@ fn hex(text: &str, len: usize) -> bool {
 }
 
 /// E68: each of Strata's packs is a built-in configuration of the engine, made by `scripts/strata/packs.py` from the
-/// tested release: its files from Hugging Face at a commit, each with its size and SHA-256, all in the family's folder
-/// as Strata keeps them. They are Strata's list of models and not among the configurations a person keeps.
+/// tested release: its files from Hugging Face at a commit, each with its size and SHA-256, all in the folder Strata
+/// keeps them in (the family's for Qwen4 35B A3B; each size's own for Qwen3.6 35B A3B and Ornith 1.5 35B A3B, the
+/// families with an engine path of their own, S6). They are Strata's list of models and not among the configurations
+/// a person keeps.
 #[test]
 fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
     let registry = registry();
@@ -718,7 +720,28 @@ fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
         .collect();
     assert!(problems.is_empty(), "{problems:#?}");
     let packs = crate::configurations::listed(&registry, "strata");
-    assert_eq!(packs.len(), 12, "3 of Strata's builds and 9 GGUF builds");
+    assert_eq!(
+        packs.len(),
+        19,
+        "Qwen4 35B A3B: 3 of Strata's builds and 9 GGUF builds; Qwen3.6 35B A3B: 3; Ornith 1.5 35B A3B: 4"
+    );
+    // each family: the start of its ids, the folder of a pack (from its size), its licence
+    let family_of = |family: &str, pack: &str| -> (&'static str, String, &'static str) {
+        match family {
+            FAMILY => ("strata-qwen4-35b-a3b-", FAMILY.to_string(), "Apache-2.0"),
+            "qwen36" => (
+                "strata-qwen3-6-35b-a3b-",
+                format!("qwen36-{pack}"),
+                "Apache-2.0",
+            ),
+            "ornith" => (
+                "strata-ornith-1-5-35b-a3b-",
+                format!("ornith-1.5-35b-a3b-{pack}"),
+                "MIT",
+            ),
+            other => panic!("a family E68 does not know: {other}"),
+        }
+    };
     let folders = quickai_core::models::folders(strata(&registry));
     assert_eq!(folders, [FAMILY], "the family's folder is one of Strata's");
 
@@ -746,11 +769,18 @@ fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
         );
         assert_eq!(pack.list.as_deref(), Some("strata"), "{}", pack.id);
         assert_eq!(c.engine, "strata");
-        assert!(
-            pack.id.starts_with(&format!("strata-{FAMILY}-")),
-            "{}",
-            pack.id
-        );
+        let family = c
+            .values
+            .get("strata.family")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let pack_word = c
+            .values
+            .get("strata.pack")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let (prefix, folder, licence) = family_of(family, pack_word);
+        assert!(pack.id.starts_with(prefix), "{}", pack.id);
         let text = text_of(&pack.file);
         assert!(
             text.starts_with(&format!(
@@ -760,22 +790,17 @@ fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
             pack.file,
             text.lines().next().unwrap_or_default()
         );
-        assert_eq!(
-            c.values.get("strata.family").and_then(|v| v.as_str()),
-            Some(FAMILY),
-            "{}",
-            pack.id
-        );
         assert!(
-            c.values
-                .get("strata.pack")
-                .and_then(|v| v.as_str())
-                .is_some(),
+            !pack_word.is_empty(),
             "{}: the pack Strata prepares",
             pack.id
         );
         let note = c.meta.note.as_deref().unwrap_or_default();
-        assert!(note.contains("Licence: Apache-2.0."), "{}: {note}", pack.id);
+        assert!(
+            note.contains(&format!("Licence: {licence}.")),
+            "{}: {note}",
+            pack.id
+        );
         assert!(!note.contains("n't"), "formal wording: {note}");
         assert_eq!(
             c.models.first().map(|m| m.role.as_str()),
@@ -783,7 +808,7 @@ fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
             "{}",
             pack.id
         );
-        assert!((3..=4).contains(&c.models.len()), "{}", pack.id);
+        assert!((2..=4).contains(&c.models.len()), "{}", pack.id);
         // the memory it takes as Strata counts it, at the context Strata starts with
         let fit = c
             .meta
@@ -815,7 +840,7 @@ fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
                 "{}: a commit, not a branch",
                 pack.id
             );
-            assert_eq!(m.into.as_deref(), Some(FAMILY), "{}", pack.id);
+            assert_eq!(m.into.as_deref(), Some(folder.as_str()), "{}", pack.id);
             assert!(m.size.is_some_and(|s| s > 100 << 20), "{}", pack.id);
             assert!(
                 hex(m.sha256.as_deref().unwrap_or_default(), 64),
