@@ -343,6 +343,7 @@ mod tests {
             step,
             options: vec!["a".into(), "b".into()],
             labels: Vec::new(),
+            longest: None,
             applies: Applies::OnStart,
             persist: Persist::Global,
             legacy_key: None,

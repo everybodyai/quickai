@@ -111,6 +111,18 @@ pub struct PrepareCommand {
     pub timeout: std::time::Duration,
 }
 
+impl PrepareCommand {
+    /// What it is given of the person's values: its variables (`NAME=value`), then its arguments. Another value of a
+    /// setting is another preparation.
+    pub fn given(&self) -> Vec<String> {
+        self.env
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .chain(self.args.iter().cloned())
+            .collect()
+    }
+}
+
 /// The preparation of a configuration's files, filled in; `None` for an engine whose models need none, and for a
 /// configuration that does not say which model of the engine's list it is (an argument comes out empty: its file is one
 /// the engine runs as it is, such as a run config Strata's setup wrote).

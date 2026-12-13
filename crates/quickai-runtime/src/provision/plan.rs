@@ -702,7 +702,7 @@ fn prepare_step(
     let command = quickai_core::models::prepare_command(engine, values, ctx.facts)?;
     let data_dir = PathBuf::from(&ctx.facts.data_dir);
     let id = &ctx.configuration.id;
-    if let Some(done) = crate::prepare::prepared(&data_dir, &engine.id, id, &command.args) {
+    if let Some(done) = crate::prepare::prepared(&data_dir, &engine.id, id, &command.given()) {
         *model_file = Some(done.display().to_string());
         return None;
     }
@@ -835,7 +835,7 @@ fn wanted_downloads(
     entries: &[quickai_core::lookup::present::Entry],
 ) -> Result<Vec<Wanted>, Failure> {
     let needs_model = engine.doc.provides.needs_model;
-    let folders = quickai_core::models::folders(engine);
+    let folders = crate::configurations::folders(ctx.registry, engine);
     let mut out = Vec::new();
     for pick in &ctx.configuration.models {
         let wanted = match &pick.source {

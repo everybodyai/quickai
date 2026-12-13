@@ -255,6 +255,7 @@ How the window shows a field.
 | `hint` | text | Greyed text shown in an empty text box. A number with a hint is a box that can be empty (the hint says what empty means), not a drag box. |
 | `action` | text | What a click on a `button` makes the application do, as `verb` or `verb:what` (`open:settings`). A button needs one and nothing else has one. |
 | `labels` | list of text | The words a `choice` field's options are shown by, one for each, in the same order (`["Auto", "Card", "Processor", "Off"]`); without them the options are shown as they are. |
+| `longest` | text | For the `lengths` widget: the id of a whole-number field of the engine that holds the longest length the model in use takes (a configuration of the engine's list sets it). The lengths above it are greyed, and the longest it takes is shown as chosen when a longer one was. The command the engine is given is capped by the document itself (`${min(int(field.context), field.longest)}`). |
 
 ## `[models]`
 

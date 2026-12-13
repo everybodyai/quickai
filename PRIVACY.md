@@ -414,8 +414,8 @@ chat. It connects only when you press a button, or press Enter in an input box, 
   everyone. The files are kept in Strata's models folder (`~/.quickai/strata/models` unless you name another,
   such as the models folder of a Strata you installed yourself).
   - **ModelScope, only if you choose it.** **Download from** on the same page offers ModelScope (`www.modelscope.cn`), a
-    site in China that has copies of some of these repositories (Unsloth's GGUF builds of Qwen4 and the original Qwen4
-    checkpoint). Only when you choose it are those files downloaded from ModelScope, which sees your IP address and the
+    site in China that has copies of some of these repositories (the GGUF builds of most of the models, and the original
+    checkpoints of Qwen4 and Qwen3.8 Flash Next). Only when you choose it are those files downloaded from ModelScope, which sees your IP address and the
     names of the files; the others still come from Hugging Face. ModelScope is never contacted, measured or asked about
     otherwise, a configuration file cannot choose it, and your Hugging Face login is never sent to it. ModelScope serves
     its current files rather than the commit recorded in the app, so each file is checked against the same SHA-256
@@ -427,12 +427,18 @@ chat. It connects only when you press a button, or press Enter in an input box, 
     addresses point at a small service of QuickAI's that listens on `127.0.0.1` only and exists only during that
     step: it gives Strata the files QuickAI has, and downloads for Strata, from Hugging Face (or from ModelScope if you
     chose it, for the repositories it has), the few files the model's list does not name, which Strata then checks
-    against the SHA-256 checksums it records: the tokenizer of Strata's own builds (a few megabytes), and, for
-    Unsloth's builds, 31 tensors of the original Qwen4 model (about 1.7 GB, read by ranges), from which Strata
-    builds the draft layer. These files are kept under `~/.quickai/prepared/strata/fetched` and in the model's folder.
+    against the SHA-256 checksums it records: the tokenizer of Strata's own builds (a few megabytes), and the
+    tensors of the original model from which Strata builds the draft layer, read by ranges: about 1.7 GB for
+    Unsloth's builds of Qwen4, and about 5 GB for Qwen3.8 Flash Next. These files are kept under `~/.quickai/prepared/strata/fetched` and in the model's folder.
     The setup may also install the engine for the model's kind from Strata's signed list of releases on GitHub, as the
     engine is installed with Strata itself. What it writes goes to Strata's models folder (the files it makes from the
     model) and under `~/.quickai/strata`; QuickAI keeps a record of each preparation under `~/.quickai/prepared`.
+  - **Conversations with Inkling 2 Mini, only if you choose it.** On its own, Strata writes what Inkling 2 Mini has read
+    of each conversation to the drive, so that a conversation continues quickly after a restart. QuickAI turns this
+    off. If you turn on **Keep conversations on disk** in the panel of a run, Strata keeps up to 8 GB of them under
+    `~/.quickai/strata/state/strata/conversations` (on Windows, `.quickai\strata\data\Strata\conversations`), on the
+    computer where the model runs; nothing is sent anywhere. Turning the switch off does not delete what is already
+    there: delete that folder to remove it.
 - **QuickAI's own Python.** Open WebUI and ComfyUI run in a Python environment that QuickAI creates with its own Python
   installation, so that your computer's Python is neither required nor modified. Unless you selected a Python
   installation in the engine's Python box in Settings, the first installation of each downloads that Python once

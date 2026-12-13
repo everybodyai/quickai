@@ -162,7 +162,7 @@ label = "Download models from"
 type = "choice"
 options = ["huggingface", "modelscope"]
 default = "huggingface"
-help = "huggingface: every file from huggingface.co. modelscope: the files ModelScope (www.modelscope.cn) also has, Unsloth's GGUF builds and the draft layer of Qwen4, from there, and the others from huggingface.co. ModelScope serves its current files and not a pinned commit, so each file is still checked against the SHA-256 Strata pins. ModelScope is contacted only when it is chosen here, and your Hugging Face login is never sent to it."
+help = "huggingface: every file from huggingface.co. modelscope: the files ModelScope (www.modelscope.cn) also has, the GGUF builds of most models, from there, and the others from huggingface.co. ModelScope serves its current files and not a pinned commit, so each file is still checked against the SHA-256 Strata pins. ModelScope is contacted only when it is chosen here, and your Hugging Face login is never sent to it."
 share = "never"
 applies = "live"
 ui = { section = "app", order = 2 }          # on the page of Strata's models, where its files are downloaded
@@ -176,11 +176,11 @@ label = "Context"
 type = "choice"
 options = ["8192", "32768", "65536", "131072", "262144", "524288", "1048576"]
 default = "131072"
-help = "How much of the conversation the model sees at once. A longer context takes more memory. Strata's own builds (Compact, Balanced, Ultra) take up to 512K with the engines released so far, and Unsloth's builds up to 1M; Strata uses the longest a build takes. A change prepares the model again."
+help = "How much of the conversation the model sees at once. A longer context takes more memory. Each model has a longest context of its own, and the lengths above it are greyed. A change prepares the model again."
 share = "yes"
 applies = "spawn_only"
 enabled_when = "not session.running"
-ui = { section = "primary", widget = "lengths", order = 20, labels = ["8K", "32K", "64K", "128K", "256K", "512K", "1M"] }
+ui = { section = "primary", widget = "lengths", longest = "longest", order = 20, labels = ["8K", "32K", "64K", "128K", "256K", "512K", "1M"] }
 
 [[field]]
 id = "pictures"
@@ -216,6 +216,22 @@ applies = "spawn_only"
 enabled_when = "not session.running"
 ui = { section = "extras", order = 3 }
 
+# Strata keeps the conversations of Inkling 2 Mini on the drive by default on NVIDIA (up to 8 GB, in `${data}/strata/state/strata/conversations`,
+# readable by the person alone), so that they go on quickly after a restart. QuickAI does so only when the person turns it
+# on (the mockup of How it runs). Strata reads the choice from its run config (`conversation_cache_gb`, 0: none), which the
+# setup file below writes.
+[[field]]
+id = "keep_conversations"
+label = "Keep conversations on disk"
+type = "bool"
+default = false
+help = "Strata writes what the model has read of each conversation to your drive, up to 8 GB in Strata's own folder, so that a conversation continues quickly after the model is stopped and started again. Off: nothing of a conversation is written there by Strata. Turning it off does not delete what is already kept. NVIDIA cards only. A change prepares the model again."
+share = "review"
+applies = "spawn_only"
+visible_when = "field.family == 'inkling-2-mini'"
+enabled_when = "not session.running"
+ui = { section = "extras", order = 4 }
+
 # Which of Strata's models a configuration is: the family and the pack, in Strata's own words (`--family`, `--model` of
 # its setup, step S3c). A configuration of Strata's list sets them; the person does not see them.
 [[field]]
@@ -231,6 +247,17 @@ id = "pack"
 type = "text"
 optional = true
 pattern = '''^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$'''
+share = "yes"
+visible_when = "false"
+
+# The longest context of the model (Qwen3.6 and Ornith: 256K, Qwen3.8 Flash Next: 512K), which a configuration of
+# Strata's list sets: the lengths above it are greyed, and Strata's setup is never given a longer one, since it caps it
+# for some families and not for others.
+[[field]]
+id = "longest"
+type = "int"
+default = 1048576
+range = [8192, 1048576]
 share = "yes"
 visible_when = "false"
 
@@ -255,21 +282,27 @@ dir = "${field.models_dir}"
 places = ["qwen4-35b-a3b"]
 
 # ModelScope has these repositories of Hugging Face under the same names and paths (Strata's `setup.py`, `ms_url`, and
-# `tools/mtp_fetch.py`); Strata's own `.strata` files and ISTA-DASLab's are on Hugging Face only. Used only while
-# `download_source` is `modelscope`.
+# `tools/mtp_fetch.py`: every repository of its HF_REVISIONS, and Unsloth's builds and the checkpoint of Qwen4). Strata's
+# own `.strata` files, ISTA-DASLab's builds of Qwen4, Inkling-2-Mini and the ready-made NVFP4 packs are on Hugging Face
+# only. Used only while `download_source` is `modelscope`.
 [[models.mirror]]
 id = "modelscope"
 name = "ModelScope"
 url = "https://www.modelscope.cn/models/{repo}/resolve/master/{path}"
-repos = ["unsloth/Qwen4-35B-A3B-GGUF", "Qwen/Qwen4-35B-A3B"]
+repos = [
+  "unsloth/Qwen4-35B-A3B-GGUF", "Qwen/Qwen4-35B-A3B", "Qwen/Qwen3.8-Flash-Next",
+  "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF", "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF",
+  "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF", "unsloth/Qwen3.8-Flash-Next-GGUF",
+  "agentionai/Qwen3.8-Flash-Next-Gyro-GGUF", "AngelSlim/Hy4-flash-GGUF", "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "ornith-ai/Ornith-1.5-35B-A3B-GGUF",
+]
 field = "download_source"
 
 # What Strata's setup makes of a pack once QuickAI has downloaded every file of it (C238 S3c, decision D3): the pack the
 # engine reads, the tokenizer, the view of the model's trunk, the draft layer; then the run config `strata serve` takes,
 # in Strata's install folder (where the models list finds it), named in its last line. Its download addresses (Hugging
-# Face, ModelScope, and the base of Strata's own builds) point at QuickAI's service on this computer while it runs, which
+# Face, ModelScope, and the bases of Strata's own builds) point at QuickAI's service on this computer while it runs, which
 # gives it the files QuickAI has and fetches, through QuickAI's downloader, any other it asks for: the tokenizer of
-# Strata's builds and the 31 tensors the draft layer of Unsloth's builds is made from (D8), each checked by Strata against
+# Strata's builds and the 31 tensors the draft layer of Unsloth's Qwen4 and of Qwen3.8 Flash Next is made from (D8), checked against
 # the SHA-256 it pins. `--source` follows the person's choice of where models come from (D4). The engine for the
 # model's kind may come from Strata's signed feed, as the engine does at the install (S2). The context, the pictures,
 # the draft layer and the room left on the card are How it runs (S4): `--mtp on` and not Strata's `auto`, since Auto
@@ -279,26 +312,44 @@ field = "download_source"
 # configs: the few lines written there run the setup of the Terminal whose Python runs them.
 [models.prepare]
 label = "Strata prepares the files"
-exec = ["${binary}", "install", "--family", "${field.family}", "--model", "${field.pack}", "--yes", "--no-start", "--output", "jsonl", "--models-dir", "${field.models_dir}", "--data-dir", "${data}/strata/data", "--source", "${field.download_source}", "--context", "${field.context}", "--vision", "${field.pictures}", "--mtp", "${choose(field.guess, 'on', 'off')}", "--vram-reserve-mib", "${choose(field.leave_room, 3072, 700)}"]
-env = [ { name = "STRATA_FEED_MODELS", value = "0" } ]
+exec = ["${binary}", "install", "--family", "${field.family}", "--model", "${field.pack}", "--yes", "--no-start", "--output", "jsonl", "--models-dir", "${field.models_dir}", "--data-dir", "${data}/strata/data", "--source", "${field.download_source}", "--context", "${min(int(field.context), field.longest)}", "--vision", "${field.pictures}", "--mtp", "${choose(field.guess, 'on', 'off')}", "--vram-reserve-mib", "${choose(field.leave_room, 3072, 700)}"]
+env = [ { name = "STRATA_FEED_MODELS", value = "0" }, { name = "QUICKAI_CONVERSATIONS_GB", value = "${choose(field.keep_conversations, 8, 0)}" } ]
 unset = ["STRATA_NO_ACQUIRE"]
 hub = [
   { env = "HF_ENDPOINT", site = "huggingface" },
   { env = "MODELSCOPE_ENDPOINT", site = "modelscope" },
   { env = "STRATA_QWEN4_SOURCE", site = "huggingface", path = "/strata-engine/Qwen4-35B-A3B-Strata/resolve/main" },
+  # the commit Strata pins (`inkling_family.STRATA_PACK_COMMIT`): the tokenizer it fetches from there has no pin of its own
+  { env = "STRATA_INKLING_SOURCE", site = "huggingface", path = "/strata-engine/Inkling-2-Mini-Strata/resolve/5623ceb47d7a01db827460ce1c23e7818a75661b" },
+  { env = "STRATA_HY4_SOURCE", site = "huggingface", path = "/strata-engine/Hy4-Flash-Strata/resolve/main" },
 ]
 write = [ { path = "${data}/strata/install/setup.py", text = """
 # Written by QuickAI before Strata prepares a model's files. `strata install` runs the setup.py of the folder
 # STRATA_INSTALL_DIR names, where QuickAI keeps Strata's run configs; this runs the setup of the Terminal whose Python
-# runs it.
-import os, runpy, sys
+# runs it, and then says in the run config of Inkling 2 Mini how much of the drive its conversations may take (none,
+# unless they are to be kept: Keep conversations on disk).
+import json, os, runpy, sys
 here = os.path.dirname(os.path.realpath(sys.executable))
 while not (os.path.isfile(os.path.join(here, "setup.py")) and os.path.isfile(os.path.join(here, "VERSION"))):
     if os.path.dirname(here) == here:
         sys.exit("QuickAI: the setup of Strata's Terminal is not beside " + sys.executable)
     here = os.path.dirname(here)
 sys.argv[0] = os.path.join(here, "setup.py")
-runpy.run_path(sys.argv[0], run_name="__main__")
+words = dict(zip(sys.argv, sys.argv[1:]))
+config = "strata-%s-%s.json" % (words.get("--family", ""), words.get("--model", "").lower())
+config = os.path.join(os.path.dirname(os.path.abspath(__file__)), config)
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+except SystemExit as ended:
+    if ended.code:
+        raise
+if words.get("--family") == "inkling-2-mini":
+    with open(config, encoding="utf-8") as f:
+        kept = json.load(f)
+    kept["conversation_cache_gb"] = int(os.environ["QUICKAI_CONVERSATIONS_GB"])
+    with open(config + ".part", "w", encoding="utf-8") as f:
+        json.dump(kept, f, indent=2)
+    os.replace(config + ".part", config)
 """ } ]
 progress = { message = "/title", done = "/done_bytes", total = "/total_bytes", error = "/message" }
 result = "/run_config"

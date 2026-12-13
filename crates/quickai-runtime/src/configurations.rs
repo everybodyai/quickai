@@ -135,6 +135,30 @@ pub fn listed(registry: &Registry, engine: &str) -> Vec<Entry> {
     all
 }
 
+/// The folders of the models folder `engine` keeps files in: those its document names (`models::folders`), then those the
+/// list of models built in for it puts files in (Strata keeps each size of some families in a folder of its own,
+/// `qwen36-UD-Q4_K_XL`). What a configuration's `into` is held to: a file of a person's own names no other.
+pub fn folders(registry: &Registry, engine: &Engine) -> Vec<String> {
+    with_places(
+        quickai_core::models::folders(engine),
+        &listed(registry, &engine.id),
+    )
+}
+
+/// `folders`, and each folder the files of `entries` go in that is not among them.
+pub fn with_places(mut folders: Vec<String>, entries: &[Entry]) -> Vec<String> {
+    for into in entries
+        .iter()
+        .flat_map(|e| e.configuration.models.iter())
+        .filter_map(|m| m.into.as_ref())
+    {
+        if !folders.contains(into) {
+            folders.push(into.clone());
+        }
+    }
+    folders
+}
+
 /// Every configuration of an engine's list of models, of all the engines.
 pub fn all_listed(registry: &Registry) -> Vec<Entry> {
     registry

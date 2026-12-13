@@ -33,3 +33,4 @@ sha256 = "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160"
 [values.strata]
 family = "qwen36"
 pack = "UD-Q4_K_XL"
+longest = 262144

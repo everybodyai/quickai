@@ -955,7 +955,7 @@ mod tests {
         std::fs::write(
             &record,
             serde_json::to_string(&quickai_runtime::prepare::Record {
-                args: first.args,
+                given: first.given(),
                 result: config.clone(),
                 sha256: None,
             })

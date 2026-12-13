@@ -1120,13 +1120,13 @@ fn read_models(
             None => None,
         };
         let into = match &doc.into {
-            Some(into) if crate::lookup::present::is_place(into) => Some(into.clone()),
+            Some(into) if crate::lookup::present::is_place_path(into) => Some(into.clone()),
             Some(_) => {
                 if is_file {
                     fatal.push(
                         Fatal::at(
                             at.clone().key("into"),
-                            "`into` is the name of one folder of the models folder: letters, digits, `_`, `-` and `.`, not first or last",
+                            "`into` is the name of a folder of the models folder: letters, digits, `_`, `-` and `.`, not first or last; or a folder in one, the names separated by `/`, three at most",
                         )
                         .hint("for example `vae`"),
                     );

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use quickai_core::lookup::present::{is_place, safe_file_name, Download, Piece};
+use quickai_core::lookup::present::{is_place_path, safe_file_name, Download, Piece};
 use sha2::{Digest, Sha256};
 
 use crate::bundles;
@@ -856,7 +856,7 @@ pub fn spawn_files_with(
         let folder_of = |piece: &Piece| -> Result<PathBuf, String> {
             match piece.place.as_deref() {
                 None => Ok(models_dir.clone()),
-                Some(place) if is_place(place) => Ok(models_dir.join(place)),
+                Some(place) if is_place_path(place) => Ok(models_dir.join(place)),
                 Some(place) => Err(format!("`{place}` is not the name of a folder")),
             }
         };

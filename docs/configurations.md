@@ -164,7 +164,8 @@ A configuration identifies a model; it never says where the model is on a disk.
 The third form states where the file can be obtained, because **a configuration never carries a model**, and a computer that lacks the file must be
 able to get it: `from` (a kind of source and a name within it: `huggingface:owner/repo`), `path` (the file within that repository, when it is not at the
 top level), `revision` (a branch, a tag or a commit; a commit always identifies the same file), `into` (the subfolder of the models folder, for an engine
-that organizes its files by folder; it must be one that the engine's document names) or, instead of `from`, `url` (`https://`, with no login and no
+that organizes its files by folder; it must be one that the engine's document names or that the engine's built-in list of models uses, and may be a
+folder within a folder, at most three names joined by `/`) or, instead of `from`, `url` (`https://`, with no login and no
 fragment; `http` only for this computer's own addresses). None of them accepts a path on a computer. The window **displays** this information (the note
 shows the repository and the file within it) and fetches on a click, as it always has; `quickai-headless` fetches from it once a file from outside has been
 reviewed ([headless.md](headless.md), section 6). The recommended list keeps its own mechanism, `catalog`.
@@ -179,8 +180,9 @@ fetched before this was introduced, or placed there by hand, is exported by its 
 
 **An engine's list of models** (C238 S3b). A built-in configuration in `manifests/profiles/<engine>/`, the folder of its engine, is part of that
 engine's list of models rather than one a person keeps: Strata's packs, one configuration per build of a model, generated from Strata's own pins by
-`scripts/strata/packs.py`, each naming every file the build needs (`from`, `path`, a commit as `revision`, `into` the family's folder, `size`,
-`sha256`). Such configurations are not shown in the window of the configurations, its dropdown or `quickai configuration list`, which counts them and
+`scripts/strata/packs.py`, each naming every file the build needs (`from`, `path`, a commit as `revision`, `into` the folder Strata keeps it in, `size`,
+`sha256`). The packs are the builds that Strata's users run most: Qwen4 35B A3B, Hy4 Flash, Inkling 2 Mini, Qwen3.8 Flash Next in the builds of five
+makers, Ornith 1.5, Qwen3.6 and Swift 1.5. Such configurations are not shown in the window of the configurations, its dropdown or `quickai configuration list`, which counts them and
 names the command that lists them (`quickai configuration list strata`); the engine's page of models shows them. They are found by their id
 (`show`, `plan --configuration`, `quickai-headless check|prepare|up`), and the one in use is shown with the others. Once the person saves one under a
 name of their own, it is theirs like any other.

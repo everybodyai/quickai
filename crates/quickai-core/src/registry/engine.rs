@@ -908,6 +908,12 @@ fn compile_fields(c: &mut Checker, doc: &EngineDoc, known: &KnownPrimitives) -> 
     let mut seen_ids: BTreeMap<&str, usize> = BTreeMap::new();
     let mut seen_keys: BTreeMap<&str, &str> = BTreeMap::new();
     let mut public_port: Option<&str> = None;
+    let whole_numbers: Vec<String> = doc
+        .fields
+        .iter()
+        .filter(|f| f.ty == FieldType::Int)
+        .map(|f| f.id.clone())
+        .collect();
 
     for field in &doc.fields {
         let at = DocPath::default().key("field").id(&field.id);
@@ -939,7 +945,7 @@ fn compile_fields(c: &mut Checker, doc: &EngineDoc, known: &KnownPrimitives) -> 
             }
         }
 
-        check_widget(c, &at, field, known);
+        check_widget(c, &at, field, known, &whole_numbers);
         check_share(c, &at, field);
 
         if let Some((lo, hi)) = field.range {
@@ -1248,6 +1254,7 @@ fn check_widget(
     at: &DocPath,
     field: &crate::doc::engine::Field,
     known: &KnownPrimitives,
+    whole_numbers: &[String],
 ) {
     let ui = at.clone().key("ui");
     if let (Some(name), Some(widgets)) = (&field.ui.widget, known.widget_names()) {
@@ -1272,6 +1279,21 @@ fn check_widget(
             format!("`lengths` shows a choice, and `{}` is not one", field.id),
             "type = \"choice\", options = [\"8192\", \"32768\"]",
         );
+    }
+    if let Some(longest) = &field.ui.longest {
+        let path = ui.clone().key("longest");
+        if field.ui.widget.as_deref() != Some("lengths") {
+            c.warn(
+                &path,
+                "`longest` belongs to the `lengths` widget; it has no effect here",
+            );
+        } else if !whole_numbers.contains(longest) {
+            c.error_hint(
+                &path,
+                format!("the engine has no field `{longest}` of type `int`"),
+                "name the field that holds the longest length: longest = \"longest\"",
+            );
+        }
     }
     match (field.ui.widget.as_deref(), field.ui.action.as_deref()) {
         (Some("button"), None) => c.error_hint(

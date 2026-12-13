@@ -33,3 +33,4 @@ sha256 = "1921a36a85aee56cd2abd27f46701802c9d85a33474792e600df6c3b282a135d"
 [values.strata]
 family = "ornith"
 pack = "Q6_K"
+longest = 262144

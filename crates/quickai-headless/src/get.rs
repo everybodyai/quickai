@@ -298,7 +298,9 @@ fn fetch(
 /// The folder of the models folder a file is kept in: the models folder, or the folder of it `place` names.
 fn folder_of(models_dir: &Path, place: Option<&str>) -> PathBuf {
     match place {
-        Some(place) if quickai_core::lookup::present::is_place(place) => models_dir.join(place),
+        Some(place) if quickai_core::lookup::present::is_place_path(place) => {
+            models_dir.join(place)
+        }
         _ => models_dir.to_path_buf(),
     }
 }

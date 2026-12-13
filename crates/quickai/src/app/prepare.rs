@@ -66,7 +66,7 @@ impl App {
             std::path::Path::new(&self.host_facts.data_dir),
             &configuration.engine,
             &configuration.id,
-            &command.args,
+            &command.given(),
         )
     }
 

@@ -1565,6 +1565,8 @@ pub struct FieldUi {
     /// them the options are shown as they are.
     #[serde(default)]
     pub labels: Vec<String>,
+    /// For `lengths`: the id of the whole-number field that holds the longest length the model takes.
+    pub longest: Option<String>,
 }
 
 /// A cross-field check: `check` must hold, or `message` is the field's error.

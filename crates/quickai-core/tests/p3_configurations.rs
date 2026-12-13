@@ -2359,7 +2359,7 @@ companion_missing Warns: {companion} is switched on and is not installed here.
 files_to_get Warns: Also needed and not here: {files} ({size}), from {from}.
 files_unknown Warns: Also needed and not here: {files} ({size}), from a place the file does not say.
 fit_drive Warns: {model} is held whole by a card of {card}, with {need} of memory beside it; this computer has {have}, so part of it is read from the drive while it runs, which is slower.
-fit_short Warns: {model} needs {need} of memory beside a card of {card} that holds it whole; this computer has {have}, so part of it may be read from the drive while it runs, which is slower.
+fit_short Warns: {model} needs {need} of memory beside a card of {card}; this computer has {have}, so part of it may be read from the drive while it runs, which is slower.
 free_text Asks: {field} for {engine}: this text is passed on as it is written.
 left_out_private Says: Settings left out because they belong to this computer (a folder, a program): {count}.
 left_out_secrets Says: Lines left out because they look like secrets (a key, a token, a password): {count}.
@@ -3178,7 +3178,7 @@ fn p3_a76_a_configuration_of_several_files_is_judged_by_all_of_them_and_by_the_m
     assert_eq!(ids(&report), ["fit_short"]);
     assert_eq!(
         text_of(report.of("fit_short")[0]),
-        "Big model needs 16.8 GB of memory beside a card of 26.6 GB that holds it whole; this computer has 16.0 GB of memory, so part of it may be read from the drive while it runs, which is slower."
+        "Big model needs 16.8 GB of memory beside a card of 26.6 GB; this computer has 16.0 GB of memory, so part of it may be read from the drive while it runs, which is slower."
     );
     let unknown = llama(vec![main(), vision(), draft()], 32, None);
     assert_eq!(

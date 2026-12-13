@@ -567,7 +567,7 @@ fn entry_of(kept: &KeptModel) -> ModelEntry {
 }
 
 /// A chevron that points right (a folded group).
-fn paint_right(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+pub(super) fn paint_right(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
     let c = rect.center();
     let h = rect.height() * 0.22;
     painter.add(egui::Shape::line(

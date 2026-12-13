@@ -722,22 +722,83 @@ fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
     let packs = crate::configurations::listed(&registry, "strata");
     assert_eq!(
         packs.len(),
-        19,
-        "Qwen4 35B A3B: 3 of Strata's builds and 9 GGUF builds; Qwen3.6 35B A3B: 3; Ornith 1.5 35B A3B: 4"
+        52,
+        "Qwen4 35B A3B: 3 of Strata's builds and 9 GGUF builds; Inkling 2 Mini: 3 and 2; Hy4 Flash: 3 and 2; \
+         Qwen3.8 Flash Next: 20; Swift 1.5: 3; Qwen3.6 35B A3B: 3; Ornith 1.5 35B A3B: 4"
     );
-    // each family: the start of its ids, the folder of a pack (from its size), its licence
-    let family_of = |family: &str, pack: &str| -> (&'static str, String, &'static str) {
+    // each family: the start of its ids, the folder of a pack (from its size), its licence, the longest context it
+    // takes when that is less than the list of lengths offers
+    const QWEN: &str = "Qwen Community License 1.0";
+    const FLASH: Option<i64> = Some(524288);
+    let family_of = |family: &str, pack: &str| -> (&str, String, &str, Option<i64>) {
         match family {
-            FAMILY => ("strata-qwen4-35b-a3b-", FAMILY.to_string(), "Apache-2.0"),
+            FAMILY => (
+                "strata-qwen4-35b-a3b-",
+                FAMILY.to_string(),
+                "Apache-2.0",
+                None,
+            ),
+            "inkling-2-mini" => (
+                "strata-inkling-2-mini-",
+                family.to_string(),
+                "Apache-2.0",
+                None,
+            ),
+            "hy4-flash" => (
+                "strata-hy4-flash-",
+                family.to_string(),
+                "Tencent Hy License 1.0",
+                Some(131072),
+            ),
             "qwen36" => (
                 "strata-qwen3-6-35b-a3b-",
                 format!("qwen36-{pack}"),
                 "Apache-2.0",
+                Some(262144),
             ),
             "ornith" => (
                 "strata-ornith-1-5-35b-a3b-",
                 format!("ornith-1.5-35b-a3b-{pack}"),
                 "MIT",
+                Some(262144),
+            ),
+            "qwen" => ("strata-qwen3-8-flash-next-", pack.to_string(), QWEN, FLASH),
+            "coder" => (
+                "strata-qwen3-8-flash-next-coder-",
+                format!("coder-{pack}"),
+                QWEN,
+                FLASH,
+            ),
+            "unsloth" => (
+                "strata-qwen3-8-flash-next-unsloth-",
+                format!("unsloth-{pack}"),
+                QWEN,
+                FLASH,
+            ),
+            "gyro" => (
+                "strata-qwen3-8-flash-next-gyro-",
+                format!("gyro-{pack}"),
+                QWEN,
+                FLASH,
+            ),
+            "swift" => (
+                "strata-swift-1-5-",
+                format!("swift-{pack}"),
+                "Swift Open License 1.0",
+                FLASH,
+            ),
+            // a ready-made pack, in a folder named after its repository, as that lays it out
+            "nvfp4" if pack == "NVFP4" => (
+                "strata-qwen3-8-flash-next-nvfp4-",
+                "Maximilian228--Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata".to_string(),
+                QWEN,
+                FLASH,
+            ),
+            "nvfp4" => (
+                "strata-qwen3-8-flash-next-nvfp4-",
+                "Maximilian228--Qwen3.8-Flash-Next-NVIDIA-NVFP4-Strata".to_string(),
+                "NVIDIA Open Model License, Qwen Community License 1.0",
+                FLASH,
             ),
             other => panic!("a family E68 does not know: {other}"),
         }
@@ -779,7 +840,7 @@ fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
             .get("strata.pack")
             .and_then(|v| v.as_str())
             .unwrap_or_default();
-        let (prefix, folder, licence) = family_of(family, pack_word);
+        let (prefix, folder, licence, longest) = family_of(family, pack_word);
         assert!(pack.id.starts_with(prefix), "{}", pack.id);
         let text = text_of(&pack.file);
         assert!(
@@ -803,12 +864,18 @@ fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
         );
         assert!(!note.contains("n't"), "formal wording: {note}");
         assert_eq!(
+            c.values.get("strata.longest").and_then(|v| v.as_i64()),
+            longest,
+            "{}: the longest context",
+            pack.id
+        );
+        assert_eq!(
             c.models.first().map(|m| m.role.as_str()),
             Some("main"),
             "{}",
             pack.id
         );
-        assert!((2..=4).contains(&c.models.len()), "{}", pack.id);
+        assert!((2..=7).contains(&c.models.len()), "{}", pack.id);
         // the memory it takes as Strata counts it, at the context Strata starts with
         let fit = c
             .meta
@@ -816,7 +883,7 @@ fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
             .unwrap_or_else(|| panic!("{}: no [meta] fit", pack.id));
         assert_eq!(fit.context, Some(131072), "{}", pack.id);
         assert!(
-            (8.0..=64.0).contains(&fit.card_gb) && (6.0..=64.0).contains(&fit.memory_gb),
+            (8.0..=128.0).contains(&fit.card_gb) && (6.0..=128.0).contains(&fit.memory_gb),
             "{}: {fit:?}",
             pack.id
         );
@@ -840,8 +907,23 @@ fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
                 "{}: a commit, not a branch",
                 pack.id
             );
-            assert_eq!(m.into.as_deref(), Some(folder.as_str()), "{}", pack.id);
-            assert!(m.size.is_some_and(|s| s > 100 << 20), "{}", pack.id);
+            // in the folder of the pack (a ready-made one has a folder further in), or, for the picture reader that the
+            // sizes of Qwen3.8 Flash Next and of Swift share, in the models folder itself
+            match m.into.as_deref() {
+                Some(into) => assert!(
+                    into == folder || (family == "nvfp4" && into == format!("{folder}/pack")),
+                    "{}: {into}",
+                    pack.id
+                ),
+                None => assert!(longest == FLASH && m.role == "vision", "{}", pack.id),
+            }
+            // (the first part of a build in many parts can hold only its description)
+            assert!(
+                m.size.is_some_and(|s| s > 1 << 20)
+                    && (m.role != "vision" || m.size > Some(100 << 20)),
+                "{}",
+                pack.id
+            );
             assert!(
                 hex(m.sha256.as_deref().unwrap_or_default(), 64),
                 "{}",
@@ -873,6 +955,45 @@ fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
     );
 }
 
+/// Strata's release the document tests, at a stand-in for GitHub's list of releases: its packages by the names and
+/// SHA-256 the document pins. The document of the world at `root` is the built-in one with that address, so a check asks
+/// nothing of GitHub, which answers 60 requests an hour without a login.
+fn stand_in_github(root: &Path) -> crate::testkit::fake_github::FakeGithub {
+    let document = include_str!("../../manifests/engines/strata.toml");
+    let registry = registry();
+    let acquire = strata(&registry).doc.acquire.as_ref().unwrap();
+    let tag = acquire
+        .tested
+        .as_ref()
+        .expect("the tested release")
+        .tag
+        .clone();
+    let assets: Vec<serde_json::Value> = acquire
+        .pins
+        .iter()
+        .map(|(name, digest)| {
+            serde_json::json!({
+                "name": name, "size": 4_000_000, "digest": digest,
+                "browser_download_url": format!("https://github.com/Niko1221/Strata/releases/download/{tag}/{name}"),
+            })
+        })
+        .collect();
+    let github = crate::testkit::fake_github::FakeGithub::with_releases(serde_json::json!([{
+        "tag_name": tag, "name": tag, "draft": false, "prerelease": false,
+        "published_at": "2026-12-12T09:00:00Z", "assets": assets,
+    }]));
+    let feed = "feed = { use = \"github_release\", ";
+    assert_eq!(document.matches(feed).count(), 1);
+    let engines = root.join("config/engines");
+    std::fs::create_dir_all(&engines).unwrap();
+    std::fs::write(
+        engines.join("strata.toml"),
+        document.replace(feed, &format!("{feed}api = \"{}\", ", github.base())),
+    )
+    .unwrap();
+    github
+}
+
 /// A check of the pack `id` on a Linux computer with an NVIDIA card, with Hugging Face at a closed address of this
 /// computer: what it plans, and what it did.
 fn check_pack(
@@ -881,6 +1002,7 @@ fn check_pack(
     sets: &[String],
 ) -> (crate::provision::Outcome, Vec<crate::provision::Event>) {
     use crate::provision::{FetchWord, Options, Request};
+    let _github = stand_in_github(root);
     let request = Request {
         dirs: ConfigDirs {
             user: Some(root.join("config")),
@@ -1024,7 +1146,19 @@ fn p3_e72_modelscope_is_used_only_when_the_person_chooses_it() {
     assert_eq!(mirrors[0].host(), "www.modelscope.cn");
     assert_eq!(
         mirrors[0].repos,
-        ["unsloth/Qwen4-35B-A3B-GGUF", "Qwen/Qwen4-35B-A3B"],
+        [
+            "unsloth/Qwen4-35B-A3B-GGUF",
+            "Qwen/Qwen4-35B-A3B",
+            "Qwen/Qwen3.8-Flash-Next",
+            "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+            "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF",
+            "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+            "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "agentionai/Qwen3.8-Flash-Next-Gyro-GGUF",
+            "AngelSlim/Hy4-flash-GGUF",
+            "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+            "ornith-ai/Ornith-1.5-35B-A3B-GGUF",
+        ],
         "the repositories Strata itself takes from ModelScope"
     );
     let field = engine
@@ -1477,11 +1611,11 @@ fn p3_e74_a_pack_is_prepared_by_strata_s_setup_with_quickai_s_service_of_files()
 
     // kept: the same command finds it, another does not
     assert_eq!(
-        crate::prepare::prepared(&data, "strata", &id, &command.args),
+        crate::prepare::prepared(&data, "strata", &id, &command.given()),
         Some(result.clone())
     );
     assert_eq!(
-        crate::prepare::prepared(&data, "strata", &id, &other.args),
+        crate::prepare::prepared(&data, "strata", &id, &other.given()),
         None
     );
     assert_eq!(
@@ -1511,9 +1645,9 @@ fn p3_e74_a_pack_is_prepared_by_strata_s_setup_with_quickai_s_service_of_files()
         Value::from(plan_data.join("strata/models").display().to_string()),
     );
     facts.data_dir = plan_data.display().to_string();
-    let args = quickai_core::models::prepare_command(engine, &there, &facts)
+    let given = quickai_core::models::prepare_command(engine, &there, &facts)
         .unwrap()
-        .args;
+        .given();
     let config = plan_data.join("strata/install/strata-qwen4-35b-a3b-ud-q4_k_xl.json");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(&config, "{}").unwrap();
@@ -1522,7 +1656,7 @@ fn p3_e74_a_pack_is_prepared_by_strata_s_setup_with_quickai_s_service_of_files()
     std::fs::write(
         &record,
         serde_json::to_string(&crate::prepare::Record {
-            args: args.clone(),
+            given: given.clone(),
             result: config.clone(),
             sha256: Some(format!(
                 "{:x}",
@@ -1544,7 +1678,7 @@ fn p3_e74_a_pack_is_prepared_by_strata_s_setup_with_quickai_s_service_of_files()
     std::fs::write(
         &record,
         serde_json::to_string(&crate::prepare::Record {
-            args: vec!["install".into()],
+            given: vec!["install".into()],
             result: config,
             sha256: None,
         })
@@ -1586,6 +1720,14 @@ fn p3_e76_how_it_runs_for_strata_is_what_its_setup_is_given() {
     chosen.insert("strata.pictures".into(), Value::from("no"));
     chosen.insert("strata.guess".into(), Value::Bool(false));
     chosen.insert("strata.leave_room".into(), Value::Bool(true));
+    // a length above the longest the model takes is the longest it takes (the list of lengths greys the longer ones)
+    let mut short = values.clone();
+    short.insert("strata.context".into(), Value::from("1048576"));
+    let whole = quickai_core::models::prepare_command(engine, &short, &facts).unwrap();
+    assert_eq!(after(&whole, "--context"), "1048576", "Qwen4 takes it all");
+    short.insert("strata.longest".into(), Value::Int(262144));
+    let held = quickai_core::models::prepare_command(engine, &short, &facts).unwrap();
+    assert_eq!(after(&held, "--context"), "262144");
     let changed = quickai_core::models::prepare_command(engine, &chosen, &facts).unwrap();
     assert_eq!(after(&changed, "--context"), "262144");
     assert_eq!(after(&changed, "--vision"), "no");
@@ -1605,6 +1747,7 @@ fn p3_e76_how_it_runs_for_strata_is_what_its_setup_is_given() {
     let context = field("context");
     assert_eq!(context.ui.widget.as_deref(), Some("lengths"));
     assert_eq!(context.ui.section.as_deref(), Some("primary"));
+    assert_eq!(context.ui.longest.as_deref(), Some("longest"));
     assert_eq!(
         context.options,
         ["8192", "32768", "65536", "131072", "262144", "524288", "1048576"]
@@ -1636,6 +1779,107 @@ fn p3_e76_how_it_runs_for_strata_is_what_its_setup_is_given() {
         .is_some_and(|n| n.starts_with("Strata shares the model out by itself")));
 }
 
+/// E81: Strata keeps the conversations of Inkling 2 Mini on the drive unless its run config says not to, so the setup
+/// file QuickAI writes says it there once Strata's setup has written the run config: none by default, up to 8 GB when the
+/// person turns *Keep conversations on disk* on. It is another preparation, it is asked about when a file from elsewhere
+/// turns it on, the run config of another family is left as Strata wrote it, and a setup that fails stays a failure.
+#[cfg(unix)]
+#[test]
+fn p3_e81_the_conversations_of_inkling_are_kept_on_the_drive_only_when_the_person_says_so() {
+    use quickai_core::value::Value;
+    if std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: no python3");
+        return;
+    }
+    let root = crate::testkit::scratch("e81");
+    let registry = registry();
+    let engine = strata(&registry);
+    let field = engine
+        .doc
+        .fields
+        .iter()
+        .find(|f| f.id == "keep_conversations")
+        .expect("the switch");
+    assert_eq!(
+        field.share(),
+        Some(quickai_core::doc::engine::Share::Review)
+    );
+    let mut facts = computer("linux", "x86_64", &["nvidia"], &[], &[]);
+    facts.data_dir = root.join("data").display().to_string();
+
+    // the Terminal whose Python runs the setup, with a setup that writes the run config as Strata's does
+    let terminal = root.join("terminal");
+    std::fs::create_dir_all(terminal.join("python/bin")).unwrap();
+    std::fs::write(terminal.join("VERSION"), "0.1.79").unwrap();
+    std::fs::write(
+        terminal.join("setup.py"),
+        "import json, os, sys\nif __name__ == '__main__':\n    w = dict(zip(sys.argv, sys.argv[1:]))\n    name = 'strata-%s-%s.json' % (w['--family'], w['--model'].lower())\n    json.dump({'model_name': 'x'}, open(os.path.join(os.environ['STRATA_INSTALL_DIR'], name), 'w'))\n    sys.exit(int(os.environ.get('ENDS', '0')))\n",
+    )
+    .unwrap();
+    let install = root.join("data/strata/install");
+    let run = |id: &str,
+               keep: Option<bool>,
+               ends: &str|
+     -> (bool, serde_json::Value, Vec<String>) {
+        let pack = crate::configurations::entry(&registry, id).expect("the pack");
+        let mut values = pack.configuration.values.clone();
+        if let Some(keep) = keep {
+            values.insert("strata.keep_conversations".into(), Value::Bool(keep));
+        }
+        let command = quickai_core::models::prepare_command(engine, &values, &facts).unwrap();
+        for (path, text) in &command.write {
+            let path = Path::new(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        // as the Terminal's own Python runs it: its executable is below the Terminal's folder
+        let driver = format!(
+            "import runpy, sys\nsys.executable = {:?}\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')\n",
+            terminal.join("python/bin/python3").display().to_string()
+        );
+        let done = std::process::Command::new("python3")
+            .args(["-I", "-c", &driver])
+            .arg(install.join("setup.py"))
+            .args(&command.args[1..])
+            .envs(command.env.iter().cloned())
+            .env("STRATA_INSTALL_DIR", &install)
+            .env("ENDS", ends)
+            .output()
+            .unwrap();
+        let name = format!(
+            "strata-{}-{}.json",
+            values["strata.family"].as_str().unwrap(),
+            values["strata.pack"].as_str().unwrap().to_lowercase()
+        );
+        let written = std::fs::read_to_string(install.join(&name))
+            .unwrap_or_else(|e| panic!("{name}: {e}\n{}", String::from_utf8_lossy(&done.stderr)));
+        (
+            done.status.success(),
+            serde_json::from_str(&written).unwrap(),
+            command.given(),
+        )
+    };
+    let inkling = "strata-inkling-2-mini-gsq-rco-iq3-s";
+    let (ended, config, plain) = run(inkling, None, "0");
+    assert!(ended);
+    assert_eq!(config["conversation_cache_gb"], 0, "{config}");
+    assert_eq!(config["model_name"], "x", "what Strata wrote stays");
+    let (_, config, kept) = run(inkling, Some(true), "0");
+    assert_eq!(config["conversation_cache_gb"], 8);
+    assert_ne!(plain, kept, "another preparation");
+    // Strata's setup failed: so does this, and its run config is not touched
+    let (ended, config, _) = run(inkling, None, "3");
+    assert!(!ended);
+    assert!(config.get("conversation_cache_gb").is_none());
+    let (ended, config, _) = run("strata-qwen4-35b-a3b-compact", None, "0");
+    assert!(ended && config.get("conversation_cache_gb").is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A check of `target` (a configuration's id or file) on a computer with these cards, whatever comes of it.
 fn check_on(
     root: &Path,
@@ -1643,6 +1887,7 @@ fn check_on(
     gpus: Vec<crate::gpu::GpuVendor>,
 ) -> (crate::provision::Outcome, Vec<crate::provision::Event>) {
     use crate::provision::{FetchWord, Options, Request};
+    let _github = stand_in_github(root);
     let request = Request {
         dirs: ConfigDirs {
             user: Some(root.join("config")),
@@ -1750,6 +1995,93 @@ fn p3_e79_a_pack_sent_to_another_computer_is_planned_there_as_the_pack() {
     assert!(!events
         .iter()
         .any(|e| matches!(e, crate::provision::Event::Plan { .. })));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// E80: a pack of every family is planned on a computer QuickAI sets up as it is here: each file goes where Strata's
+/// setup looks for it (a folder of its size, the folders of a ready-made pack, or the models folder itself for a picture
+/// reader the sizes share), and Strata then prepares it. The folders are those of the built-in list, so a computer with
+/// no window holds a configuration to the same ones; a folder that is not among them is refused.
+#[test]
+fn p3_e80_a_pack_of_every_family_is_planned_where_strata_keeps_its_files() {
+    let registry = registry();
+    let mut seen: Vec<String> = Vec::new();
+    for pack in crate::configurations::listed(&registry, "strata") {
+        let family = pack.configuration.values["strata.family"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        if seen.contains(&family) {
+            continue;
+        }
+        let root = crate::testkit::scratch(&format!("e80-{family}"));
+        let (_, events) = check_pack(&root, &pack.id, &[]);
+        let files = fetched(&events);
+        let models = root.join("data/strata/models");
+        let wanted: Vec<std::path::PathBuf> = pack
+            .configuration
+            .models
+            .iter()
+            .map(|m| match &m.into {
+                Some(into) => models.join(into).join(file_of(m)),
+                None => models.join(file_of(m)),
+            })
+            .collect();
+        let planned: Vec<std::path::PathBuf> = files.iter().map(|f| (&f.to).into()).collect();
+        assert_eq!(planned, wanted, "{}", pack.id);
+        assert!(
+            plan_steps(&events).iter().any(|s| s.kind == "prepare"),
+            "{}",
+            pack.id
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        seen.push(family);
+    }
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            "coder",
+            "gyro",
+            "hy4-flash",
+            "inkling-2-mini",
+            "nvfp4",
+            "ornith",
+            "qwen",
+            "qwen36",
+            FAMILY,
+            "swift",
+            "unsloth"
+        ]
+    );
+
+    // a folder Strata's list does not use
+    let root = crate::testkit::scratch("e80-elsewhere");
+    let id = "strata-qwen3-6-35b-a3b-ud-q4-k-xl";
+    let text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("manifests/profiles/strata/{id}.toml")),
+    )
+    .unwrap();
+    let sent = root.join("sent.toml");
+    std::fs::write(
+        &sent,
+        text.replace("into = \"qwen36-UD-Q4_K_XL\"", "into = \"somewhere-else\""),
+    )
+    .unwrap();
+    let (outcome, _) = check_on(
+        &root,
+        &sent.display().to_string(),
+        vec![crate::gpu::GpuVendor::Nvidia],
+    );
+    match outcome {
+        crate::provision::Outcome::Failed(f) => assert!(
+            f.message
+                .contains("is to go in the folder `somewhere-else`"),
+            "{}",
+            f.message
+        ),
+        other => panic!("{other:?}"),
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 

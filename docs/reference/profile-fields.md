@@ -85,7 +85,7 @@ One model, by exactly one source: a name the engine takes (the key is one of the
 | `path` | text | Where in the repository `from` names the file is (`split_files/vae/wan2.2_vae.safetensors`): names joined by `/`, none of them `..`, at most eight. Left out, the file is at the top and is called `file`. Needs `from`. |
 | `revision` | text | The branch, tag or commit of the repository: letters, digits, `.`, `_` and `-`. Left out, `main`. A commit is the same file for ever. Needs `from`. |
 | `url` | text | An address the file can be fetched from instead of `from`: `https://host/path`, with no sign-in in it (`http://` only for this computer's own). Not with `from`. |
-| `into` | text | The folder of the models folder the file is kept in (`diffusion_models`, `vae`), for an engine that finds its files by the folder they are in: one name of letters, digits, `_`, `-` and `.`, with no `.` first or last (`qwen36-UD-Q4_K_XL`). Left out, the folder the engine's document gives a file like this. |
+| `into` | text | The folder of the models folder the file is kept in (`diffusion_models`, `vae`), for an engine that finds its files by the folder they are in: a name of letters, digits, `_`, `-` and `.`, with no `.` first or last (`qwen36-UD-Q4_K_XL`), or a folder in one, at most three names joined by `/`. Left out, the folder the engine's document gives a file like this. |
 
 ## `[[needs]]`
 
@@ -139,7 +139,7 @@ Each of these is an error that names the file and the place, and a document with
 - `engine` is an id; `name` has no more than 60 characters;
 - a `[[model]]` has exactly one source, of the kind the engine takes, and no name in it is a path (no `/` or `\\` in a file, no `..`, no drive, no NUL, no control character);
 - `runtime.build` is a label, not a path;
-- a model's `path` is names joined by `/` with no `..`, its `revision` is a branch, tag or commit, its `url` is `https://host/path` with no sign-in, its `into` is one folder name, and `from` and `url` are not both given;
+- a model's `path` is names joined by `/` with no `..`, its `revision` is a branch, tag or commit, its `url` is `https://host/path` with no sign-in, its `into` is one to three folder names joined by `/`, and `from` and `url` are not both given;
 - a need is exactly one of `token`, `setting` and `env`;
 - at most 512 settings, eight models and sixteen needs.
 

@@ -5,7 +5,7 @@
 //! engine keeps them), see how far that has got, and Use it once its files are here. The models folder of the person's
 //! own installation of the engine can be named, and what it has is then used where it is.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use eframe::egui;
@@ -158,14 +158,26 @@ fn memory_words(
 ) -> (Option<bool>, &'static str, String) {
     use quickai_core::profile::Lives;
     let gb = |gb: f64| format_bytes((gb * 1024.0 * 1024.0 * 1024.0) as u64);
-    let held = format!(
-        "A card of {} holds it whole{}, with {} of memory beside it.",
-        gb(fit.card_gb),
-        fit.context
-            .map_or(String::new(), |n| format!(" at a context of {}K", n / 1024)),
-        gb(fit.memory_gb)
-    );
+    let context = fit
+        .context
+        .map_or(String::new(), |n| format!(" at a context of {}K", n / 1024));
+    let held = if mostly_beside(fit) {
+        format!(
+            "It takes a card of {} and {} of memory beside it{context}: most of it is kept in the memory.",
+            gb(fit.card_gb),
+            gb(fit.memory_gb)
+        )
+    } else {
+        format!(
+            "A card of {} holds it whole{context}, with {} of memory beside it.",
+            gb(fit.card_gb),
+            gb(fit.memory_gb)
+        )
+    };
     match fit.lives(ram, card) {
+        Lives::Card if mostly_beside(fit) => {
+            (Some(true), "fits", format!("{held} This computer has both."))
+        }
         Lives::Card => (Some(true), "fits", format!("{held} It fits on this computer's card.")),
         Lives::CardAndMemory => (
             Some(true),
@@ -186,19 +198,66 @@ fn memory_words(
     }
 }
 
+/// Whether most of a model is kept in the computer's memory and not on the card (a Hy4 Flash GGUF build keeps every
+/// expert there): the column then says both, since the card alone would say too little.
+fn mostly_beside(fit: &quickai_core::profile::Fit) -> bool {
+    fit.memory_gb > fit.card_gb
+}
+
+/// What the column of the memory shows of a row: the card that holds the model, and the memory beside it when most of the
+/// model is kept there.
+fn memory_shown(fit: &quickai_core::profile::Fit) -> String {
+    let gb = |gb: f64| format_bytes((gb * 1024.0 * 1024.0 * 1024.0) as u64);
+    if mostly_beside(fit) {
+        format!("{} + {}", gb(fit.card_gb), gb(fit.memory_gb))
+    } else {
+        gb(fit.card_gb)
+    }
+}
+
+/// What a folded model says beside its name: how many builds there are and what their files weigh, from the smallest to
+/// the largest.
+fn builds_words(rows: &[Row]) -> String {
+    let least = rows.iter().map(|r| r.total).min().unwrap_or_default();
+    let most = rows.iter().map(|r| r.total).max().unwrap_or_default();
+    match rows.len() {
+        1 => format!("1 build, {}", format_bytes(least)),
+        n => format!(
+            "{n} builds, {} to {}",
+            format_bytes(least),
+            format_bytes(most)
+        ),
+    }
+}
+
+/// The model that is open when the page is first shown: the one in use, else one with files here, else the first.
+fn open_at_first(families: &[Family], in_use: &str) -> Option<String> {
+    families
+        .iter()
+        .find(|f| f.rows.iter().any(|r| r.id == in_use))
+        .or_else(|| {
+            families
+                .iter()
+                .find(|f| f.rows.iter().any(|r| r.missing < r.total))
+        })
+        .or(families.first())
+        .map(|f| f.title.clone())
+}
+
 /// The folders of the models folder an engine with a list keeps its files in: those its document names, then those its
 /// list puts files in (Strata's families with an engine path of their own keep each size in a folder of its own,
 /// `qwen36-UD-Q4_K_XL`).
 pub(super) fn places_of(engine: &quickai_core::registry::Engine, entries: &[Entry]) -> Vec<String> {
-    let mut places = quickai_core::models::folders(engine);
-    for into in entries
+    let mut places =
+        crate::configurations::with_places(quickai_core::models::folders(engine), entries);
+    // a file of the list that names no folder is in the models folder itself (the picture reader Strata shares among the
+    // sizes of Qwen3.8 Flash Next)
+    if entries
         .iter()
         .flat_map(|e| e.configuration.models.iter())
-        .filter_map(|m| m.into.clone())
+        .any(|m| m.into.is_none())
     {
-        if !places.contains(&into) {
-            places.push(into);
-        }
+        places.push(String::new());
     }
     places
 }
@@ -214,6 +273,10 @@ pub(super) fn files_in_places(models_dir: &Path, places: &[String]) -> (usize, u
         };
         for entry in read.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
+            // Strata's mark beside a file it checked (`<file>.done`) is not a model's file
+            if name.ends_with(".done") {
+                continue;
+            }
             if let Ok(meta) = entry.metadata() {
                 if meta.is_file() && !name.contains(".part") {
                     count += 1;
@@ -225,9 +288,10 @@ pub(super) fn files_in_places(models_dir: &Path, places: &[String]) -> (usize, u
     (count, bytes)
 }
 
-/// The configurations of `engine`'s list in families: by the engine's `family` value; the families with builds of the
-/// engine's own first (a name with no maker in brackets: Strata's Qwen4 35B A3B), then the others, in the order of their
-/// files.
+/// The configurations of `engine`'s list in families: by the engine's `family` value, the families whose names start with
+/// the same two words or more as one (Strata's setup has a family for each maker's builds of Qwen3.8 Flash Next, which
+/// is one model to a person). The families with builds of the engine's own first (a name with no maker in brackets:
+/// Strata's Qwen4 35B A3B), and in each kind the one with the most builds first.
 pub(super) fn families(
     engine: &quickai_core::registry::Engine,
     entries: &[Entry],
@@ -235,52 +299,65 @@ pub(super) fn families(
     values: &BTreeMap<String, Value>,
 ) -> Vec<Family> {
     let key = format!("{}.family", engine.id);
-    let mut by_family: BTreeMap<String, Vec<&Entry>> = BTreeMap::new();
-    let mut order: Vec<String> = Vec::new();
+    // each family's word and its members, in the order of their files
+    let mut kinds: Vec<(String, Vec<&Entry>)> = Vec::new();
     for entry in entries {
         let family = entry
             .configuration
             .values
             .get(&key)
             .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string();
-        if !order.contains(&family) {
-            order.push(family.clone());
+            .unwrap_or_default();
+        match kinds.iter_mut().find(|(word, _)| word == family) {
+            Some((_, members)) => members.push(entry),
+            None => kinds.push((family.to_string(), vec![entry])),
         }
-        by_family.entry(family).or_default().push(entry);
     }
-    let mut out: Vec<Family> = order
+    // the families of one model are shown as one
+    let mut models: Vec<(String, Vec<&Entry>)> = Vec::new();
+    for (word, members) in kinds {
+        let same = models.iter_mut().find(|(_, others)| {
+            let names: Vec<&str> = others
+                .iter()
+                .chain(&members)
+                .map(|e| e.name.as_str())
+                .collect();
+            shared_words(&names).split_whitespace().count() >= 2
+        });
+        match same {
+            Some((_, others)) => others.extend(members),
+            None => models.push((word, members)),
+        }
+    }
+    let mut out: Vec<Family> = models
         .into_iter()
-        .map(|family| {
-            let members = &by_family[&family];
+        .map(|(family, members)| {
             let names: Vec<&str> = members.iter().map(|e| e.name.as_str()).collect();
             let words = shared_words(&names);
+            let mut rows: Vec<Row> = members
+                .iter()
+                .map(|e| row_of(engine, e, &words, models_dir, values))
+                .collect();
+            in_order(&mut rows);
             Family {
-                title: if words.is_empty() {
-                    family.clone()
-                } else {
-                    words.clone()
-                },
-                rows: {
-                    let mut rows: Vec<Row> = members
-                        .iter()
-                        .map(|e| row_of(engine, e, &words, models_dir, values))
-                        .collect();
-                    in_order(&mut rows);
-                    rows
-                },
+                title: if words.is_empty() { family } else { words },
+                rows,
             }
         })
         .collect();
-    // a stable sort: the order of the files stays within each kind
-    out.sort_by_key(|f| !f.rows.iter().any(|r| !r.label.ends_with(')')));
+    // a stable sort: the order of the files stays among equals
+    out.sort_by_key(|f| {
+        (
+            !f.rows.iter().any(|r| !r.label.ends_with(')')),
+            std::cmp::Reverse(f.rows.len()),
+        )
+    });
     out
 }
 
 /// The share of the width of the pack's name, its files, the memory it needs and its licence; what can be done takes the
 /// rest.
-const COLUMNS: [f32; 4] = [0.33, 0.11, 0.20, 0.13];
+const COLUMNS: [f32; 4] = [0.31, 0.11, 0.22, 0.15];
 
 /// A cell of a row, `width` wide, its content at the left.
 fn cell(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
@@ -292,6 +369,39 @@ fn cell(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
             add(ui);
         },
     );
+}
+
+/// The name of a model over its builds, with a chevron that points down when they are shown and right when they are
+/// folded; a click anywhere on the line turns it over.
+fn model_heading(ui: &mut egui::Ui, family: &Family, open: bool) -> egui::Response {
+    let p = theme::palette();
+    let line = ui
+        .horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+            if open {
+                super::icons::paint(ui.painter(), rect, super::icons::Icon::Chevron, p.faint);
+            } else {
+                super::remote_models::paint_right(ui.painter(), rect.shrink(1.0), p.faint);
+            }
+            ui.label(egui::RichText::new(&family.title).strong());
+            ui.label(theme::muted(builds_words(&family.rows)).small());
+            ui.allocate_space(egui::vec2(ui.available_width(), 1.0));
+        })
+        .response;
+    let line = ui.interact(line.rect, line.id.with("fold"), egui::Sense::click());
+    line.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::CollapsingHeader,
+            true,
+            open,
+            &family.title,
+        )
+    });
+    line.on_hover_text(if open {
+        "Fold the builds of this model."
+    } else {
+        "Show the builds of this model."
+    })
 }
 
 /// The order of the rows of a family: the engine's own builds first (a name with no maker in brackets), then each maker's,
@@ -484,10 +594,29 @@ impl App {
                                 });
                             }
                         });
+                        // the models are folded to their names, but the one in use: the list is long
+                        let key = ui.id().with(("engine_list_open", &engine.id));
+                        let mut open: BTreeSet<String> = ui.data_mut(|d| {
+                            d.get_temp_mut_or_insert_with(key, || -> BTreeSet<String> {
+                                open_at_first(&families, &in_use).into_iter().collect()
+                            })
+                            .clone()
+                        });
                         for family in &families {
                             ui.add_space(6.0);
-                            ui.label(egui::RichText::new(&family.title).strong());
+                            let is_open = open.contains(&family.title);
+                            if model_heading(ui, family, is_open).clicked() {
+                                if is_open {
+                                    open.remove(&family.title);
+                                } else {
+                                    open.insert(family.title.clone());
+                                }
+                                ui.data_mut(|d| d.insert_temp(key, open.clone()));
+                            }
                             ui.add_space(2.0);
+                            if !is_open {
+                                continue;
+                            }
                             for row in &family.rows {
                                 let line = |ui: &mut egui::Ui| {
                                     ui.set_min_width(width);
@@ -506,8 +635,7 @@ impl App {
                                             return;
                                         };
                                         let (dot, word, hover) = memory_words(fit, ram, card, &name);
-                                        let shown = format_bytes((fit.card_gb * 1024.0 * 1024.0 * 1024.0) as u64);
-                                        let mut said = ui.label(shown).on_hover_text(&hover);
+                                        let mut said = ui.label(memory_shown(fit)).on_hover_text(&hover);
                                         if let Some(good) = dot {
                                             ui.add_space(6.0);
                                             theme::dot(ui, 8.0, 3.5, if good { p.ok } else { p.warn });
@@ -834,23 +962,53 @@ mod tests {
         let entries = app.engine_list();
         let engine = app.engine_doc().unwrap().clone();
         let families = families(&engine, &entries, &app.models_dir, app.values.map());
-        // the family of Strata's own builds first, then the families with an engine path of their own (S6)
+        // the models with builds of Strata's own first, then the others, in each kind the one with the most builds first; the
+        // builds of every maker of Qwen3.8 Flash Next are one model
         let titles: Vec<&str> = families.iter().map(|f| f.title.as_str()).collect();
         assert_eq!(
             titles,
-            ["Qwen4 35B A3B", "Ornith 1.5 35B A3B", "Qwen3.6 35B A3B"]
+            [
+                "Qwen4 35B A3B",
+                "Hy4 Flash",
+                "Inkling 2 Mini",
+                "Qwen3.8 Flash Next",
+                "Ornith 1.5 35B A3B",
+                "Qwen3.6 35B A3B",
+                "Swift 1.5"
+            ]
         );
         let labels_of =
             |i: usize| -> Vec<&str> { families[i].rows.iter().map(|r| r.label.as_str()).collect() };
         assert_eq!(
-            labels_of(2),
+            labels_of(5),
             [
                 "UD-Q4_K_XL (Unsloth)",
                 "UD-Q6_K_XL (Unsloth)",
                 "Q8_0 (Unsloth)"
             ]
         );
-        assert_eq!(labels_of(1)[0], "Q4_K_M (Ornith AI)");
+        assert_eq!(labels_of(4)[0], "Q4_K_M (Ornith AI)");
+        assert_eq!(
+            labels_of(2),
+            [
+                "SQ-10",
+                "SQ-15",
+                "SQ-20",
+                "GSQ-RCO-IQ3_S (ISTA-DASLab)",
+                "UD-Q4_K_XL (Unsloth)"
+            ]
+        );
+        let flash = labels_of(3);
+        assert_eq!(flash.len(), 20, "{flash:?}");
+        for label in [
+            "Q2_0 (ISTA-DASLab)",
+            "Coder IQ1_M (ISTA-DASLab)",
+            "UD-Q4_K_XL (Unsloth)",
+            "Gyro-S (agentionai)",
+            "NVFP4 (Maximilian228)",
+        ] {
+            assert!(flash.contains(&label), "{label}: {flash:?}");
+        }
         let rows = &families[0].rows;
         assert_eq!(rows.len(), 12);
         // Strata's own builds first, then each maker's, each smallest first
@@ -933,6 +1091,34 @@ mod tests {
         assert!(texts
             .iter()
             .any(|t| t.text == "Use the models of your own Strata app…"));
+        // the other models are folded to their names, and open with a click on the line
+        let on_page = |texts: &[Painted], words: &str| texts.iter().any(|t| t.text == words);
+        for title in [
+            "Hy4 Flash",
+            "Inkling 2 Mini",
+            "Qwen3.8 Flash Next",
+            "Swift 1.5",
+        ] {
+            assert!(on_page(&texts, title), "{title}");
+        }
+        assert!(on_row(&texts, "Qwen3.8 Flash Next")
+            .iter()
+            .any(|t| t.starts_with("20 builds, ")));
+        assert!(!on_page(&texts, "SQ-64"));
+        let hy4 = texts.iter().find(|t| t.text == "Hy4 Flash").unwrap().at;
+        page(&mut app, &ctx, click_at(hy4));
+        let opened = page(&mut app, &ctx, Vec::new());
+        assert!(on_row(&opened, "SQ-64").contains(&"Get"));
+        // most of this build is kept in the memory, so the column says both
+        assert!(
+            on_row(&opened, "Q4_K_M_MTP_Q8_0 (AngelSlim)").contains(&"16.0 GB + 119.3 GB"),
+            "{:?}",
+            on_row(&opened, "Q4_K_M_MTP_Q8_0 (AngelSlim)")
+        );
+        let hy4 = opened.iter().find(|t| t.text == "Hy4 Flash").unwrap().at;
+        page(&mut app, &ctx, click_at(hy4));
+        let texts = page(&mut app, &ctx, Vec::new());
+        assert!(!on_page(&texts, "SQ-64") && on_page(&texts, "Compact"));
         let row = on_row(&texts, "UD-IQ4_XS (Unsloth)");
         assert!(
             row.contains(&"Get") && row.contains(&"Apache-2.0"),
@@ -948,7 +1134,10 @@ mod tests {
         assert!(!on_row(&texts, "Compact").contains(&"Use"));
         // prepared with what it would be given now: Use, and the model is the run config Strata wrote
         let entry = quickai_runtime::configurations::entry(&app.registry, compact).unwrap();
-        let args = app.prepare_command_for(&entry.configuration).unwrap().args;
+        let given = app
+            .prepare_command_for(&entry.configuration)
+            .unwrap()
+            .given();
         let data = std::path::PathBuf::from(&app.host_facts.data_dir);
         let config = data.join("strata/install/strata-qwen4-35b-a3b-compact.json");
         std::fs::create_dir_all(config.parent().unwrap()).unwrap();
@@ -958,7 +1147,7 @@ mod tests {
         std::fs::write(
             &record,
             serde_json::to_string(&quickai_runtime::prepare::Record {
-                args,
+                given,
                 result: config.clone(),
                 sha256: None,
             })
@@ -1248,7 +1437,17 @@ mod tests {
         ] {
             assert!(places.iter().any(|p| p == folder), "{folder}: {places:?}");
         }
-        assert_eq!(places.len(), 1 + 3 + 4, "each folder once: {places:?}");
+        // the folders of a ready-made pack, one in the other, and the models folder itself, where the picture reader that
+        // the sizes of Qwen3.8 Flash Next share is
+        for folder in [
+            "Maximilian228--Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata",
+            "Maximilian228--Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata/pack",
+            "",
+        ] {
+            assert!(places.iter().any(|p| p == folder), "{folder}: {places:?}");
+        }
+        let once: BTreeSet<&String> = places.iter().collect();
+        assert_eq!(places.len(), once.len(), "each folder once: {places:?}");
     }
 
     #[test]

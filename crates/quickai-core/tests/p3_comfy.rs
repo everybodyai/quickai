@@ -311,7 +311,7 @@ fn p3_f12_a_kind_of_file_reaches_the_program_by_an_argument_or_by_its_folder() {
             .any(|e| e.contains("does not say how it reaches the program")),
         "{neither:#?}"
     );
-    for folder in ["../vae", "Vae", "a/b", ""] {
+    for folder in ["../vae", "va e", "a/b", ""] {
         let found = with(&format!("[components.vae]\nplace = \"{folder}\"\n"));
         assert!(
             found

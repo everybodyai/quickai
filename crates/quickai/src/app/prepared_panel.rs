@@ -90,22 +90,37 @@ impl App {
                 theme::muted(format!("{name} offers {} lengths", field.options.len())).small(),
             );
         });
-        let now = field.value.as_str().map(str::to_string);
+        // the longest the model in use takes: the lengths above it are greyed, and a longer one chosen before is run at it
+        let beyond = |option: &str| {
+            field
+                .longest
+                .is_some_and(|most| option.parse::<u64>().is_ok_and(|n| n > most))
+        };
+        let now = field.value.as_str().map(|chosen| {
+            let within = field.options.iter().rfind(|o| !beyond(o));
+            match within {
+                Some(longest) if beyond(chosen) => longest.clone(),
+                _ => chosen.to_string(),
+            }
+        });
         let cells: Vec<super::run_settings::Cell> = field
             .options
             .iter()
             .map(|option| {
                 let words = field.option_label(option).to_string();
                 let marked = default.as_deref() == Some(option.as_str());
+                let off = beyond(option);
                 super::run_settings::Cell {
-                    hover: if marked {
+                    hover: if off {
+                        format!("{words} tokens: more than this model takes.")
+                    } else if marked {
                         format!("{words} tokens: {name}'s own length.")
                     } else {
                         format!("{words} tokens.")
                     },
                     text: words,
                     fit: None,
-                    off: false,
+                    off,
                     marked,
                 }
             })
@@ -546,7 +561,7 @@ mod tests {
         std::fs::write(
             &record,
             serde_json::to_string(&quickai_runtime::prepare::Record {
-                args: first.args.clone(),
+                given: first.given(),
                 result: config.clone(),
                 sha256: None,
             })
@@ -636,6 +651,58 @@ mod tests {
             now.args
         );
         assert!(now.args.windows(2).any(|w| w == ["--mtp", "on"]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// E82 (C238): what is of one model only. A length above the longest a model takes is greyed (Ornith takes 256K), so a
+    /// click on it changes nothing, and one chosen before for another model is given to Strata's setup as the longest this
+    /// one takes; *Keep conversations on disk* is there for Inkling 2 Mini, whose conversations Strata keeps, off until it
+    /// is turned on, and for no other.
+    #[test]
+    fn p3_e82_what_one_model_of_strata_takes_is_offered_for_it_alone() {
+        const SWITCH: &str = "Keep conversations on disk";
+        let dir = crate::testkit::scratch("p3_e82");
+        let mut app = strata_app(&dir);
+        let ctx = egui::Context::default();
+        let given = |app: &App, id: &str, flag: &str| -> String {
+            let entry = quickai_runtime::configurations::entry(&app.registry, id).unwrap();
+            let args = app.prepare_command_for(&entry.configuration).unwrap().args;
+            let at = args.iter().position(|a| a == flag).expect("the word");
+            args[at + 1].clone()
+        };
+
+        const ORNITH: &str = "strata-ornith-1-5-35b-a3b-q4-k-m";
+        app.choose_configuration(ORNITH);
+        assert_eq!(app.configs.error, None);
+        let texts = settled(&mut app, &ctx, Vec::new());
+        let texts = settled(&mut app, &ctx, click_at(at(&texts, "512K")));
+        assert_eq!(given(&app, ORNITH, "--context"), "131072", "greyed");
+        let texts = settled(&mut app, &ctx, click_at(at(&texts, "256K")));
+        assert_eq!(given(&app, ORNITH, "--context"), "262144");
+        let texts = settled(&mut app, &ctx, click_at(at(&texts, "Pictures Auto · 1 on")));
+        assert!(!said(&texts, SWITCH));
+        app.values.set("context", "1048576".to_string());
+        assert_eq!(given(&app, ORNITH, "--context"), "262144");
+
+        const INKLING: &str = "strata-inkling-2-mini-sq-15";
+        app.choose_configuration(INKLING);
+        assert_eq!(app.configs.error, None);
+        let texts = settled(&mut app, &ctx, Vec::new());
+        let row = at(&texts, SWITCH);
+        let entry = quickai_runtime::configurations::entry(&app.registry, INKLING).unwrap();
+        let kept = |app: &App| {
+            let command = app.prepare_command_for(&entry.configuration).unwrap();
+            let (_, gb) = command
+                .env
+                .iter()
+                .find(|(name, _)| name == "QUICKAI_CONVERSATIONS_GB")
+                .unwrap()
+                .clone();
+            gb
+        };
+        assert_eq!(kept(&app), "0");
+        settled(&mut app, &ctx, click_at(egui::pos2(300.0, row.y)));
+        assert_eq!(kept(&app), "8");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -147,6 +147,12 @@ pub static FUNCS: &[Func] = &[
         call: semver_ge,
     },
     Func {
+        name: "int",
+        params: &[Param::Str],
+        ret: Ret::Int,
+        call: int,
+    },
+    Func {
         name: "min",
         params: &[Param::Num, Param::Num],
         ret: Ret::Num,
@@ -379,6 +385,16 @@ fn semver_ge(_: &Value, args: &[Value]) -> Result<Value, String> {
     Ok(Value::Bool(a >= b))
 }
 
+/// `int(text)`: the whole number a text is, for arithmetic on a `choice` of numbers (`min(int(field.context),
+/// field.longest)`), whose value is one of its options and so a text.
+fn int(_: &Value, args: &[Value]) -> Result<Value, String> {
+    let said = text(&args[0])?;
+    said.trim()
+        .parse::<i64>()
+        .map(Value::Int)
+        .map_err(|_| format!("`{said}` is not a whole number"))
+}
+
 fn min(_: &Value, args: &[Value]) -> Result<Value, String> {
     let (a, b) = (number(&args[0])?, number(&args[1])?);
     let pick_a = order(&a, &b) != Some(Ordering::Greater);
@@ -462,6 +478,14 @@ mod tests {
 
     fn call(name: &str, args: &[Value]) -> Result<Value, String> {
         (find(name).unwrap().call)(&Value::Null, args)
+    }
+
+    #[test]
+    fn int_reads_the_whole_number_of_a_text_and_refuses_anything_else() {
+        assert_eq!(call("int", &["131072".into()]), Ok(Value::Int(131072)));
+        for bad in ["", "128K", "1.5"] {
+            assert!(call("int", &[bad.into()]).is_err(), "{bad}");
+        }
     }
 
     #[test]

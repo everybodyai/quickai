@@ -2027,7 +2027,7 @@ mod files {
         let path = folder.join(format!("w.gguf{RECORD_SUFFIX}"));
         std::fs::write(&path, record("vae", "v.safetensors")).unwrap();
         assert_eq!(bundles::companions(&folder.join("w.gguf")).len(), 1);
-        for evil in ["../..", "../vae", "vae/..", "/etc", "VAE", "a/b", ""] {
+        for evil in ["../..", "../vae", "vae/..", "/etc", "va e", "a/b", ""] {
             std::fs::write(&path, record(evil, "v.safetensors")).unwrap();
             assert!(
                 bundles::companions(&folder.join("w.gguf")).is_empty(),

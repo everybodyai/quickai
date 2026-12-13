@@ -27,12 +27,12 @@ use crate::runtime::process::{without_package_loader_env, Daemon};
 /// How many of the last lines a failure quotes.
 const TAIL: usize = 12;
 
-/// What a preparation that finished left: the command it was given (after the executable), what it named, and the
+/// What a preparation that finished left: what it was given (`PrepareCommand::given`), what it named, and the
 /// SHA-256 of what it named then. Two configurations of one pack (a context of 64K and one of 256K) are prepared into
 /// the same run config: the one prepared last changed it, so the other is prepared again before it runs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Record {
-    pub args: Vec<String>,
+    pub given: Vec<String>,
     pub result: PathBuf,
     #[serde(default)]
     pub sha256: Option<String>,
@@ -69,16 +69,16 @@ pub fn record_path(data_dir: &Path, engine: &str, configuration: &str) -> PathBu
         .join(format!("{configuration}.json"))
 }
 
-/// The model the engine runs for `configuration`, when it was prepared with `args` and what it named is still there.
+/// The model the engine runs for `configuration`, when it was prepared with `given` (`PrepareCommand::given`) and what it named is still there.
 pub fn prepared(
     data_dir: &Path,
     engine: &str,
     configuration: &str,
-    args: &[String],
+    given: &[String],
 ) -> Option<PathBuf> {
     let text = std::fs::read_to_string(record_path(data_dir, engine, configuration)).ok()?;
     let record: Record = serde_json::from_str(&text).ok()?;
-    (record.args == args && record.still_there()).then_some(record.result)
+    (record.given == given && record.still_there()).then_some(record.result)
 }
 
 /// What the engine runs for `configuration` from an earlier preparation, whatever it was given then and whatever was
@@ -281,7 +281,7 @@ pub fn run(
         run.engine,
         run.configuration,
         &Record {
-            args: step.args.clone(),
+            given: step.given(),
             sha256: sha256_of(&result),
             result: result.clone(),
         },

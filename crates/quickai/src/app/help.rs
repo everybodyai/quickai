@@ -557,7 +557,7 @@ const PAGES: &[Page] = &[
         group: Group::Further,
         icon: Icon::Bolt,
         title: "Run very large models",
-        lead: "Strata runs a few models that are larger than the graphics card, such as Qwen4 35B A3B: it keeps the \
+        lead: "Strata runs models that are larger than the graphics card, such as Qwen4 35B A3B and Inkling 2 Mini: it keeps the \
                parts it uses most on the card, the rest in the computer's memory, and reads what does not fit from \
                the drive while it answers.",
         picture: None,
@@ -572,8 +572,8 @@ const PAGES: &[Page] = &[
                  graphics card.",
             ),
             step(
-                "**Recommended** in the sidebar opens **Models for Strata**: each model with the memory it needs and \
-                 whether it fits here. **Get** downloads one, and Strata's own setup then prepares it, which takes a \
+                "**Recommended** in the sidebar opens **Models for Strata**: click a model to see its builds, each with the \
+                 memory it needs and whether it fits here. **Get** downloads one, and Strata's own setup then prepares it, which takes a \
                  few minutes and downloads nothing more than the model needs.",
             ),
             step(
@@ -647,7 +647,7 @@ const PAGES: &[Page] = &[
             step("**llama.cpp** runs .gguf files from a folder. It is QuickAI's default engine."),
             step("**Ollama** downloads models by name and manages them itself."),
             step("**ComfyUI** creates images and video."),
-            step("**Strata** runs a few very large models on one graphics card."),
+            step("**Strata** runs very large models on one graphics card."),
             step("Each engine keeps its own models and settings. An engine that is not installed shows an **Install** button."),
         ],
         numbered: true,

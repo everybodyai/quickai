@@ -267,11 +267,12 @@ fn p3_y02_what_a_place_may_not_be_is_refused_with_the_key_it_is_in() {
             "url = \"javascript:alert(1)\"\n",
             "is not an address a configuration may name",
         ),
-        // a folder is one name
-        ("into = \"../x\"\n", "`into` is the name of one folder"),
-        ("into = \"a/b\"\n", "`into` is the name of one folder"),
-        ("into = \"Vae\"\n", "`into` is the name of one folder"),
-        ("into = \"\"\n", "`into` is the name of one folder"),
+        // a folder is plain names, three deep at most
+        ("into = \"../x\"\n", "`into` is the name of a folder"),
+        ("into = \"a/../b\"\n", "`into` is the name of a folder"),
+        ("into = \"a/b/c/d\"\n", "`into` is the name of a folder"),
+        ("into = \"v ae\"\n", "`into` is the name of a folder"),
+        ("into = \"\"\n", "`into` is the name of a folder"),
     ];
     for (lines, why) in cases {
         let found = refused(&model(lines));

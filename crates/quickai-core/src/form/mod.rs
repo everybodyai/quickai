@@ -82,6 +82,9 @@ pub struct FormField {
     pub options: Vec<String>,
     /// The words the options are shown by, one for each (`ui.labels`); empty: the options as they are.
     pub labels: Vec<String>,
+    /// For a choice of lengths: the longest the model in use takes (`ui.longest`), when it is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub longest: Option<u64>,
     pub applies: Applies,
     pub persist: Persist,
     pub legacy_key: Option<String>,
@@ -226,6 +229,14 @@ impl FormModel {
                     step: doc.step,
                     options: doc.options.clone(),
                     labels: doc.ui.labels.clone(),
+                    longest: doc
+                        .ui
+                        .longest
+                        .as_ref()
+                        .and_then(|id| engine.doc.fields.iter().position(|f| f.id == *id))
+                        .and_then(|i| resolved[i].value.as_i64())
+                        .and_then(|n| u64::try_from(n).ok())
+                        .filter(|n| *n > 0),
                     applies: doc.applies,
                     persist: doc.persist,
                     legacy_key: doc.legacy_key.clone(),

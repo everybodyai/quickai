@@ -287,6 +287,7 @@ pub const GROUPS: &[Group] = &[
             a("hint", "text", "Greyed text shown in an empty text box. A number with a hint is a box that can be empty (the hint says what empty means), not a drag box."),
             a("action", "text", "What a click on a `button` makes the application do, as `verb` or `verb:what` (`open:settings`). A button needs one and nothing else has one."),
             a("labels", "list of text", "The words a `choice` field's options are shown by, one for each, in the same order (`[\"Auto\", \"Card\", \"Processor\", \"Off\"]`); without them the options are shown as they are."),
+            a("longest", "text", "For the `lengths` widget: the id of a whole-number field of the engine that holds the longest length the model in use takes (a configuration of the engine's list sets it). The lengths above it are greyed, and the longest it takes is shown as chosen when a longer one was. The command the engine is given is capped by the document itself (`${min(int(field.context), field.longest)}`)."),
         ],
     },
     Group {
@@ -1386,7 +1387,7 @@ pub const PROFILE_GROUPS: &[Group] = &[
             a("path", "text", "Where in the repository `from` names the file is (`split_files/vae/wan2.2_vae.safetensors`): names joined by `/`, none of them `..`, at most eight. Left out, the file is at the top and is called `file`. Needs `from`."),
             a("revision", "text", "The branch, tag or commit of the repository: letters, digits, `.`, `_` and `-`. Left out, `main`. A commit is the same file for ever. Needs `from`."),
             a("url", "text", "An address the file can be fetched from instead of `from`: `https://host/path`, with no sign-in in it (`http://` only for this computer's own). Not with `from`."),
-            a("into", "text", "The folder of the models folder the file is kept in (`diffusion_models`, `vae`), for an engine that finds its files by the folder they are in: one name of letters, digits, `_`, `-` and `.`, with no `.` first or last (`qwen36-UD-Q4_K_XL`). Left out, the folder the engine's document gives a file like this."),
+            a("into", "text", "The folder of the models folder the file is kept in (`diffusion_models`, `vae`), for an engine that finds its files by the folder they are in: a name of letters, digits, `_`, `-` and `.`, with no `.` first or last (`qwen36-UD-Q4_K_XL`), or a folder in one, at most three names joined by `/`. Left out, the folder the engine's document gives a file like this."),
         ],
     },
     Group {
@@ -1468,7 +1469,7 @@ pub fn render_profile() -> String {
          `\\\\` in a file, no `..`, no drive, no NUL, no control character);\n\
          - `runtime.build` is a label, not a path;\n\
          - a model's `path` is names joined by `/` with no `..`, its `revision` is a branch, tag or commit, its \
-         `url` is `https://host/path` with no sign-in, its `into` is one folder name, and `from` and `url` are \
+         `url` is `https://host/path` with no sign-in, its `into` is one to three folder names joined by `/`, and `from` and `url` are \
          not both given;\n\
          - a need is exactly one of `token`, `setting` and `env`;\n\
          - at most 512 settings, eight models and sixteen needs.\n\n\

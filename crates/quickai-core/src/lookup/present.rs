@@ -298,6 +298,15 @@ pub fn is_place(text: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
 }
 
+/// Whether `text` can name where a file of a configuration goes in the models folder: a folder of it (`is_place`), or one
+/// at most two folders further in, the names separated by `/`. Strata keeps the packs of some makers as their repository
+/// lays them out (`Maximilian228--Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata/pack`, C238). Each name is a plain one, so nothing
+/// climbs out of the models folder.
+pub fn is_place_path(text: &str) -> bool {
+    let names: Vec<&str> = text.split('/').collect();
+    names.len() <= 3 && names.iter().all(|name| is_place(name))
+}
+
 /// A name safe to keep a file under in a folder: letters, digits, `.`, `-` and `_`, no leading dot.
 pub fn safe_file_name(raw: &str) -> String {
     let last = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
@@ -751,7 +760,7 @@ fn with_size(label: &str, bytes: Option<u64>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::is_place;
+    use super::{is_place, is_place_path};
 
     #[test]
     fn a_place_is_one_plain_folder_name_with_strata_s_capitals_and_dots() {
@@ -776,6 +785,23 @@ mod tests {
             &"x".repeat(65),
         ] {
             assert!(!is_place(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_place_further_in_is_plain_names_and_never_climbs_out() {
+        for ok in [
+            "vae",
+            "Maximilian228--Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata/pack",
+            "a/b/c",
+        ] {
+            assert!(is_place_path(ok), "{ok}");
+        }
+        for bad in [
+            "", "/", "/a", "a/", "a//b", "a/..", "../a", "a/../b", "a/.b", "a/b/c/d", r"a\b",
+            "a/C:",
+        ] {
+            assert!(!is_place_path(bad), "{bad}");
         }
     }
 }

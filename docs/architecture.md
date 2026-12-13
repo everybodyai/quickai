@@ -374,7 +374,7 @@ the context table, so a typo is a diagnostic with a file and line, not a runtime
 | Values | boolean, integer, float, string, list, null |
 | Operators | `==  !=  <  <=  >  >=  and  or  not  in` and parentheses |
 | Paths | dotted names resolved against the context |
-| Functions (pure) | `has(list, x)`, `len`, `lower`, `matches(s, re)`, `starts_with`, `is_url`, `semver_ge`, `min`, `max`, `clamp`, `choose(cond, a, b)`, `recommend_ctx_size(size, ram)`, `speed_tier(…)` |
+| Functions (pure) | `has(list, x)`, `len`, `lower`, `matches(s, re)`, `starts_with`, `is_url`, `semver_ge`, `int(text)`, `min`, `max`, `clamp`, `choose(cond, a, b)`, `recommend_ctx_size(size, ram)`, `speed_tier(…)` |
 | Functions (the machine, asked through the caller) | `is_file(path)`: whether the typed string names a file on this machine, answered by the caller for the one string the rules are about (the context carries the answer as `input_is_file`); any other text is not a file. `path_after_host(url)`: what follows the host, without the slashes around it |
 | Interpolation | `${path}` inside strings. A string that is exactly one `${…}` keeps the value's type (a number stays a number in a JSON body); otherwise the result is a string |
 
