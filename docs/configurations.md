@@ -191,8 +191,9 @@ beside such a card (gigabytes of 1024³ bytes; what a smaller card does not hold
 the check then says nothing of the size of a file, and says only when part of the model would be read from the drive while it runs, which is slower
 (`fit_drive`, or `fit_short` when the card is not known and the computer's memory is less than the model needs beside it); the page of models shows the
 same figure and *fits* or *slower* beside it. A figure that is not a positive number up to 65536 is not read. The check of a configuration of several
-files looks for every one of them, in the engine's own models folder (`models_dir`) and the folders of its families, and says how many are not here,
-what they weigh and where they come from (`files_to_get`).
+files looks for every one of them, in the engine's own models folder (`models_dir`) and the folders of its families: the model the engine loads has
+the note it always had (`model_to_get`), and the other files that are not here are named with what they weigh and where they come from
+(`files_to_get`, or `files_unknown` when the file does not say).
 
 **Builds.** `runtime.build` is the label of a build in the manager's list (the engine's label rule derives it from the release and the file). Choosing
 the configuration sets the engine's program to the installed build with that label (the only way a configuration ever sets `bin_override`, and never to

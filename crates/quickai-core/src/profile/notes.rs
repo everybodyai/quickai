@@ -70,11 +70,8 @@ pub const NOTES: &[NoteSpec] = &[
     spec("other_gpu", Level::Warns, &["text"]),
     spec("memory", Level::Warns, &["model", "need", "have"]),
     spec("model_to_get", Level::Warns, &["model", "from"]),
-    spec(
-        "files_to_get",
-        Level::Warns,
-        &["count", "all", "size", "from"],
-    ),
+    spec("files_to_get", Level::Warns, &["files", "size", "from"]),
+    spec("files_unknown", Level::Warns, &["files", "size"]),
     spec(
         "fit_drive",
         Level::Warns,

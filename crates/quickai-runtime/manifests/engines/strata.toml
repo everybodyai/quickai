@@ -150,6 +150,20 @@ applies = "spawn_only"
 enabled_when = "not session.running"
 ui = { section = "app", order = 1 }          # the General page's models folder row, as ComfyUI's
 
+# Where the files of Strata's models are downloaded from (decision D4): Hugging Face, or ModelScope for the repositories it
+# also has (`[[models.mirror]]`). ModelScope is used, and contacted, only when the person chooses it: never by default,
+# never by a configuration (`share = "never"`), never measured.
+[[field]]
+id = "download_source"
+label = "Download models from"
+type = "choice"
+options = ["huggingface", "modelscope"]
+default = "huggingface"
+help = "huggingface: every file from huggingface.co. modelscope: the files ModelScope (www.modelscope.cn) also has, Unsloth's GGUF builds and the draft layer of Qwen4, from there, and the others from huggingface.co. ModelScope serves its current files and not a pinned commit, so each file is still checked against the SHA-256 Strata pins. ModelScope is contacted only when it is chosen here, and your Hugging Face login is never sent to it."
+share = "never"
+applies = "live"
+ui = { section = "app", order = 2 }          # on the page of Strata's models, where its files are downloaded
+
 # Which of Strata's models a configuration is: the family and the pack, in Strata's own words (`--family`, `--model` of
 # its setup, step S3c). A configuration of Strata's list sets them; the person does not see them.
 [[field]]
@@ -187,6 +201,16 @@ writable = false                # written by Strata's setup once a model's files
 use = "file"
 dir = "${field.models_dir}"
 places = ["qwen4-35b-a3b"]
+
+# ModelScope has these repositories of Hugging Face under the same names and paths (Strata's `setup.py`, `ms_url`, and
+# `tools/mtp_fetch.py`); Strata's own `.strata` files and ISTA-DASLab's are on Hugging Face only. Used only while
+# `download_source` is `modelscope`.
+[[models.mirror]]
+id = "modelscope"
+name = "ModelScope"
+url = "https://www.modelscope.cn/models/{repo}/resolve/master/{path}"
+repos = ["unsloth/Qwen4-35B-A3B-GGUF", "Qwen/Qwen4-35B-A3B"]
+field = "download_source"
 
 [traffic]
 apis = ["openai.chat", "anthropic.messages"]

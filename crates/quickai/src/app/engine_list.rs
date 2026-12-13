@@ -11,6 +11,7 @@ use std::path::Path;
 use eframe::egui;
 use quickai_core::lookup::present::{Download, Fetch};
 use quickai_core::profile::{Configuration, ModelSource};
+use quickai_core::value::Value;
 
 use super::{theme, App};
 use crate::configurations::{listed, Entry};
@@ -100,6 +101,7 @@ fn row_of(
     entry: &Entry,
     family_words: &str,
     models_dir: &Path,
+    values: &BTreeMap<String, Value>,
 ) -> Row {
     let configuration: &Configuration = &entry.configuration;
     let mut total = 0;
@@ -116,10 +118,11 @@ fn row_of(
             absent.push(name.clone());
         }
     }
-    let download = crate::provision::configuration_download(engine, configuration).map(|mut d| {
-        d.files.retain(|piece| absent.contains(&piece.store_as));
-        d
-    });
+    let download =
+        crate::provision::configuration_download(engine, configuration, values).map(|mut d| {
+            d.files.retain(|piece| absent.contains(&piece.store_as));
+            d
+        });
     let label = entry
         .name
         .strip_prefix(family_words)
@@ -204,6 +207,7 @@ pub(super) fn families(
     engine: &quickai_core::registry::Engine,
     entries: &[Entry],
     models_dir: &Path,
+    values: &BTreeMap<String, Value>,
 ) -> Vec<Family> {
     let key = format!("{}.family", engine.id);
     let mut by_family: BTreeMap<String, Vec<&Entry>> = BTreeMap::new();
@@ -236,7 +240,7 @@ pub(super) fn families(
                 rows: {
                     let mut rows: Vec<Row> = members
                         .iter()
-                        .map(|e| row_of(engine, e, &words, models_dir))
+                        .map(|e| row_of(engine, e, &words, models_dir, values))
                         .collect();
                     in_order(&mut rows);
                     rows
@@ -280,7 +284,55 @@ enum Asked {
     Use(String),
     Cancel,
     OwnFolder,
+    /// The value of the field that chooses where files come from (`download_source`).
+    Source(String, String),
     Close,
+}
+
+/// The choice of where an engine's files come from (`[[models.mirror]]`, C238 D4): the field, its options with their
+/// names, the one chosen now, and the mirror it is when it is one.
+pub(super) struct Sources {
+    pub field: String,
+    pub options: Vec<(String, String)>,
+    pub chosen: String,
+    pub mirror: Option<quickai_core::registry::engine::Mirror>,
+}
+
+/// The choice of where `engine`'s files come from, by `values`; `None` for an engine with no mirror.
+pub(super) fn sources_of(
+    engine: &quickai_core::registry::Engine,
+    values: &BTreeMap<String, Value>,
+) -> Option<Sources> {
+    let mirrors = quickai_core::models::mirrors(engine);
+    let field_id = &mirrors.first()?.field;
+    let field = engine.doc.fields.iter().find(|f| &f.id == field_id)?;
+    let named = |option: &str| match mirrors.iter().find(|m| m.id == option) {
+        Some(m) => format!("{}, for the files it has", m.name),
+        None if option == "huggingface" => "Hugging Face".to_string(),
+        None => option.to_string(),
+    };
+    let chosen = values
+        .get(&format!("{}.{field_id}", engine.id))
+        .and_then(Value::as_str)
+        .filter(|v| field.options.iter().any(|o| o == v))
+        .map(str::to_string)
+        .or_else(|| match &field.default {
+            Some(quickai_core::doc::engine::FieldDefault::Literal(d)) => {
+                d.as_str().map(str::to_string)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| "huggingface".to_string());
+    Some(Sources {
+        field: field_id.clone(),
+        options: field
+            .options
+            .iter()
+            .map(|o| (o.clone(), named(o)))
+            .collect(),
+        mirror: mirrors.iter().find(|m| m.id == chosen).cloned(),
+        chosen,
+    })
 }
 
 impl App {
@@ -343,7 +395,14 @@ impl App {
             return;
         };
         let p = theme::palette();
-        let families = families(&engine, &self.engine_list(), &self.models_dir);
+        let families = families(
+            &engine,
+            &self.engine_list(),
+            &self.models_dir,
+            self.values.map(),
+        );
+        // where the files come from: Hugging Face, or a mirror the person chose for the repositories it has
+        let sources = sources_of(&engine, self.values.map());
         let there = self.setup_in_use().map(|s| s.name.clone());
         let busy = self.download.is_some();
         let getting = self.list_getting.clone().filter(|_| busy);
@@ -474,10 +533,44 @@ impl App {
                             ui.colored_label(p.bad, error);
                         }
                         ui.add_space(10.0);
+                        if let Some(sources) = &sources {
+                            ui.horizontal(|ui| {
+                                let hover = "Where QuickAI downloads the files from. A mirror is contacted only when it is chosen here, and your Hugging Face login is never sent to it.";
+                                ui.label("Download from").on_hover_text(hover);
+                                let shown = sources
+                                    .options
+                                    .iter()
+                                    .find(|(id, _)| *id == sources.chosen)
+                                    .map_or(sources.chosen.clone(), |(_, words)| words.clone());
+                                ui.add_enabled_ui(there.is_none() && !busy, |ui| {
+                                    egui::ComboBox::from_id_salt("engine_list_source")
+                                        .selected_text(shown)
+                                        .show_ui(ui, |ui| {
+                                            for (id, words) in &sources.options {
+                                                if ui.selectable_label(*id == sources.chosen, words).clicked() && *id != sources.chosen {
+                                                    asked = Some(Asked::Source(sources.field.clone(), id.clone()));
+                                                }
+                                            }
+                                        })
+                                        .response
+                                        .on_hover_text(hover);
+                                });
+                            });
+                            ui.add_space(6.0);
+                        }
+                        let from = match sources.as_ref().and_then(|s| s.mirror.as_ref()) {
+                            Some(mirror) => format!(
+                                "QuickAI downloads the files {} has from {}, and the others from huggingface.co, and checks each against the SHA-256 that {name} pins: {} serves its current files and not a pinned commit, so a file that has changed there is not kept.",
+                                mirror.name,
+                                mirror.host(),
+                                mirror.name
+                            ),
+                            None => format!("QuickAI downloads each file from huggingface.co and checks it against the SHA-256 that {name} pins."),
+                        };
                         super::chat::info_note(
                             ui,
                             &format!(
-                                "QuickAI downloads each file from huggingface.co and checks it against the SHA-256 that {name} pins. The licence of each model is in the list before its download. The files are kept in {}, a folder for each family, as {name} keeps them.",
+                                "{from} The licence of each model is in the list before its download. The files are kept in {}, a folder for each family, as {name} keeps them.",
                                 self.models_dir.display()
                             ),
                         );
@@ -508,6 +601,10 @@ impl App {
                 {
                     self.use_models_dir(dir, true);
                 }
+            }
+            Some(Asked::Source(field, value)) => {
+                self.values.set(&field, value);
+                self.save_settings();
             }
             Some(Asked::Close) => {
                 self.catalog.open = false;
@@ -639,7 +736,7 @@ mod tests {
         // the rows, from the configurations themselves
         let entries = app.engine_list();
         let engine = app.engine_doc().unwrap().clone();
-        let families = families(&engine, &entries, &app.models_dir);
+        let families = families(&engine, &entries, &app.models_dir, app.values.map());
         assert_eq!(families.len(), 1);
         assert_eq!(families[0].title, "Qwen4 35B A3B");
         let rows = &families[0].rows;
@@ -746,6 +843,109 @@ mod tests {
         assert_eq!(app.configs.active, compact);
         let texts = page(&mut app, &ctx, Vec::new());
         assert!(on_row(&texts, "Compact").contains(&"In use"));
+    }
+
+    /// E73: *Download from* on Strata's page is Hugging Face until the person chooses ModelScope there; the
+    /// choice is kept in the settings, the note under the rows says where the files come from, and Get then fetches
+    /// Unsloth's files from ModelScope and the others from Hugging Face.
+    #[test]
+    fn p3_e73_the_page_of_strata_s_models_chooses_where_the_files_come_from() {
+        let dir = crate::testkit::scratch("e72-page");
+        let mut app = strata_app(&dir);
+        app.list_card = CardProbe::Known(None);
+        app.open_catalog();
+        let ctx = egui::Context::default();
+        page(&mut app, &ctx, Vec::new());
+        let texts = page(&mut app, &ctx, Vec::new());
+        let at = |texts: &[Painted], words: &str| {
+            texts
+                .iter()
+                .find(|t| t.text == words)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "no {words}: {:?}",
+                        texts.iter().map(|t| &t.text).collect::<Vec<_>>()
+                    )
+                })
+                .at
+        };
+        assert!(on_row(&texts, "Download from").contains(&"Hugging Face"));
+        assert!(texts.iter().any(|t| t
+            .text
+            .starts_with("QuickAI downloads each file from huggingface.co")));
+        let gets = |app: &App| {
+            let engine = app.engine_doc().unwrap().clone();
+            let families = families(
+                &engine,
+                &app.engine_list(),
+                &app.models_dir,
+                app.values.map(),
+            );
+            families[0]
+                .rows
+                .iter()
+                .find(|r| r.label == "UD-IQ4_XS (Unsloth)")
+                .and_then(|r| r.download.clone())
+                .expect("its files to get")
+        };
+        assert!(gets(&app)
+            .files
+            .iter()
+            .all(|p| p.url.starts_with("https://huggingface.co/")));
+
+        // the person opens the choice and takes ModelScope
+        page(&mut app, &ctx, click_at(at(&texts, "Hugging Face")));
+        let open = page(&mut app, &ctx, Vec::new());
+        page(
+            &mut app,
+            &ctx,
+            click_at(at(&open, "ModelScope, for the files it has")),
+        );
+        let texts = page(&mut app, &ctx, Vec::new());
+        assert_eq!(
+            app.values.text("download_source"),
+            Some("modelscope"),
+            "the choice is the person's setting"
+        );
+        let saved = std::fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert!(
+            saved.contains("\"strata.download_source\": \"modelscope\""),
+            "{saved}"
+        );
+        assert!(on_row(&texts, "Download from").contains(&"ModelScope, for the files it has"));
+        assert!(
+            texts.iter().any(|t| t.text.starts_with(
+                "QuickAI downloads the files ModelScope has from www.modelscope.cn, and the others from huggingface.co"
+            )),
+            "{:?}",
+            texts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+        let mirrored = gets(&app);
+        assert!(
+            mirrored.files.iter().all(|p| p.url.starts_with(
+                "https://www.modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF/resolve/master/"
+            )),
+            "{:?}",
+            mirrored.files.iter().map(|p| &p.url).collect::<Vec<_>>()
+        );
+        // and back
+        page(
+            &mut app,
+            &ctx,
+            click_at(at(&texts, "ModelScope, for the files it has")),
+        );
+        let open = page(&mut app, &ctx, Vec::new());
+        let choices: Vec<&Painted> = open.iter().filter(|t| t.text == "Hugging Face").collect();
+        page(
+            &mut app,
+            &ctx,
+            click_at(choices.last().expect("the choice in the list").at),
+        );
+        assert_eq!(app.values.text("download_source"), Some("huggingface"));
+        assert!(gets(&app)
+            .files
+            .iter()
+            .all(|p| p.url.starts_with("https://huggingface.co/")));
     }
 
     #[test]

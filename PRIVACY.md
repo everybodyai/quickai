@@ -407,6 +407,20 @@ chat. It connects only when you press a button, or press Enter in an input box, 
   signs, on GitHub (`github.com` and `*.githubusercontent.com`), and checks the signature and each file's checksum. GitHub
   sees your IP address and the names of the files, which are the same for everyone. Selecting Strata does not in itself
   download anything.
+- **Strata's models.** With Strata selected, **Get** on the page **Models for Strata** downloads the files of the model
+  you chose, by the names, commits, sizes and SHA-256 checksums recorded in the app from Strata's own list, from Hugging
+  Face (`huggingface.co`, which redirects each file to a download server, `*.cdn.hf.co`), and a file that does not match
+  its checksum is not kept. Hugging Face sees your IP address and the names of the files, which are the same for
+  everyone. The files are kept in Strata's models folder (`~/.quickai/strata/models` unless you name another,
+  such as the models folder of a Strata you installed yourself).
+  - **ModelScope, only if you choose it.** **Download from** on the same page offers ModelScope (`www.modelscope.cn`), a
+    site in China that has copies of some of these repositories (Unsloth's GGUF builds of Qwen4 and the original Qwen4
+    checkpoint). Only when you choose it are those files downloaded from ModelScope, which sees your IP address and the
+    names of the files; the others still come from Hugging Face. ModelScope is never contacted, measured or asked about
+    otherwise, a configuration file cannot choose it, and your Hugging Face login is never sent to it. ModelScope serves
+    its current files rather than the commit recorded in the app, so each file is checked against the same SHA-256
+    checksum, and a file that has changed there is not kept. The choice is kept in your settings
+    (`strata.download_source`); `quickai-headless` takes it as `--set strata.download_source=modelscope`.
 - **QuickAI's own Python.** Open WebUI and ComfyUI run in a Python environment that QuickAI creates with its own Python
   installation, so that your computer's Python is neither required nor modified. Unless you selected a Python
   installation in the engine's Python box in Settings, the first installation of each downloads that Python once

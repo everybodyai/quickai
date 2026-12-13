@@ -66,6 +66,32 @@ pub fn lookups(engine: &Engine) -> &[CompiledLookup] {
         .unwrap_or(&[])
 }
 
+/// The other sites the engine's document names for some of its repositories (`[[models.mirror]]`), in its order.
+pub fn mirrors(engine: &Engine) -> &[crate::registry::engine::Mirror] {
+    engine
+        .models
+        .as_ref()
+        .map(|m| m.mirrors.as_slice())
+        .unwrap_or(&[])
+}
+
+/// The mirror the person chose for the repository `repo` of Hugging Face, by the values of the engine's fields
+/// (`<engine>.<field>`): the one whose field's value is its id and that has the repository. `None` when the person chose
+/// none, or the one chosen does not have it: its files then come from Hugging Face.
+pub fn chosen_mirror<'a>(
+    engine: &'a Engine,
+    values: &std::collections::BTreeMap<String, Value>,
+    repo: &str,
+) -> Option<&'a crate::registry::engine::Mirror> {
+    mirrors(engine).iter().find(|m| {
+        values
+            .get(&format!("{}.{}", engine.id, m.field))
+            .and_then(Value::as_str)
+            == Some(m.id.as_str())
+            && m.repos.iter().any(|r| r == repo)
+    })
+}
+
 /// What the engine's document says is fetched together with a model's weights, in its order. None
 /// for an engine whose document says nothing about it.
 pub fn bundles(engine: &Engine) -> &[crate::lookup::bundle::Bundle] {

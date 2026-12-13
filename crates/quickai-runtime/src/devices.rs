@@ -303,22 +303,32 @@ pub fn largest_card_bytes() -> Option<u64> {
     let mut command = Command::new("nvidia-smi");
     command.args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"]);
     no_console(&mut command);
-    let mut best = command
+    let said = command
         .output()
         .ok()
         .filter(|out| out.status.success())
         .and_then(|out| largest_mib(&String::from_utf8_lossy(&out.stdout)))
         .map(|mib| mib * MIB);
-    #[cfg(target_os = "linux")]
-    if let Ok(cards) = std::fs::read_dir("/sys/class/drm") {
-        for card in cards.flatten() {
-            let said = std::fs::read_to_string(card.path().join("device/mem_info_vram_total"));
-            if let Some(bytes) = said.ok().and_then(|t| t.trim().parse::<u64>().ok()) {
-                best = best.max(Some(bytes));
-            }
-        }
-    }
-    best
+    said.max(kernel_card_bytes())
+}
+
+/// The memory of the largest card the kernel says (`mem_info_vram_total`, AMD's driver on Linux).
+#[cfg(target_os = "linux")]
+fn kernel_card_bytes() -> Option<u64> {
+    std::fs::read_dir("/sys/class/drm")
+        .ok()?
+        .flatten()
+        .filter_map(|card| {
+            std::fs::read_to_string(card.path().join("device/mem_info_vram_total"))
+                .ok()
+                .and_then(|t| t.trim().parse::<u64>().ok())
+        })
+        .max()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn kernel_card_bytes() -> Option<u64> {
+    None
 }
 
 /// The largest of the numbers `nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits` printed, a line a card.

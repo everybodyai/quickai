@@ -523,7 +523,11 @@ text = "Not here: {model}. It can be got from {from}."
 
 [[finding]]
 id = "files_to_get"
-text = "Not here: {count} of its {all} files ({size}). They can be got from {from}."
+text = "Also needed and not here: {files} ({size}), from {from}."
+
+[[finding]]
+id = "files_unknown"
+text = "Also needed and not here: {files} ({size}), from a place the file does not say."
 
 [[finding]]
 id = "fit_drive"

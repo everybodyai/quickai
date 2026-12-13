@@ -746,6 +746,29 @@ pub struct Models {
     /// and a record beside the weights remembers.
     #[serde(default)]
     pub mode: Vec<ModelMode>,
+    /// Other sites that have some of the repositories of Hugging Face the engine's files come from, each used only when
+    /// the person chooses it (C238, decision D4).
+    #[serde(default)]
+    pub mirror: Vec<ModelMirror>,
+}
+
+/// Another site that has some repositories of Hugging Face (`[[models.mirror]]`): their files are fetched from it, and
+/// not from huggingface.co, only while the person's value of `field` is this mirror's `id`. Nothing is ever fetched from
+/// it, measured or asked of it otherwise, and the login to Hugging Face is never sent to it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ModelMirror {
+    /// The value of `field` that chooses it: a word.
+    pub id: String,
+    /// What the window calls it: `ModelScope`.
+    pub name: String,
+    /// The address of a file there: `{repo}` is the repository's name and `{path}` the file's path in it, as Hugging
+    /// Face has them. An `https` address, or `http` on this computer's own address.
+    pub url: String,
+    /// The repositories of Hugging Face it has (`owner/name`), and the only ones fetched from it.
+    pub repos: Vec<String>,
+    /// The engine's `choice` field whose value chooses it; one of its `options` is `id`, and it is never in a
+    /// configuration (`share = "never"`).
+    pub field: String,
 }
 
 /// A way the engine is started for a model (`[[models.mode]]`): the arguments that make it serve

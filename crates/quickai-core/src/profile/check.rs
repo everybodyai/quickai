@@ -327,54 +327,6 @@ fn model_notes(registry: &Registry, configuration: &Configuration, here: &Invent
     let Some(on_hand) = here.engines.get(engine) else {
         return out;
     };
-    // a configuration of several files (Strata's packs): every one is looked for, and its memory is the engine's makers'
-    let files: Vec<&ModelPick> = configuration
-        .models
-        .iter()
-        .filter(|p| matches!(p.source, ModelSource::File { .. }))
-        .collect();
-    if files.len() > 1 {
-        if let ModelsHere::Files(have) = &on_hand.models {
-            let missing: Vec<&&ModelPick> =
-                files.iter().filter(|p| !file_is_here(p, have)).collect();
-            if !missing.is_empty() {
-                let size: u64 = missing.iter().filter_map(|p| p.size).sum();
-                let words = [
-                    ("count", missing.len().to_string()),
-                    ("all", files.len().to_string()),
-                    ("size", human_bytes(size)),
-                ];
-                // the places they come from (a repository, an address), each once
-                let mut places: Vec<String> = Vec::new();
-                for p in &missing {
-                    let place = match (&p.from, &p.url) {
-                        (Some(from), _) => Some(super::from_label(from)),
-                        (None, Some(_)) => source_of(registry, engine, p),
-                        (None, None) => None,
-                    };
-                    if let Some(place) = place.filter(|place| !places.contains(place)) {
-                        places.push(place);
-                    }
-                }
-                match (!places.is_empty()).then(|| places.join(" and ")) {
-                    Some(from) => {
-                        let mut holes = words.to_vec();
-                        holes.push(("from", from));
-                        out.push(
-                            Note::new("files_to_get", &holes)
-                                .about(pick.source.label().to_string()),
-                        );
-                    }
-                    None => out.push(
-                        Note::new("model_unknown", &[("model", pick.display().to_string())])
-                            .about(pick.source.label().to_string()),
-                    ),
-                }
-            }
-        }
-        out.extend(fit_note(configuration, pick, here));
-        return out;
-    }
     let size = size_of(registry, engine, pick);
     let named = pick.display().to_string();
     let label = with_size(&named, size);
@@ -428,6 +380,7 @@ fn model_notes(registry: &Registry, configuration: &Configuration, here: &Invent
             }
         }
     }
+    out.extend(other_files_note(registry, configuration, on_hand));
     if configuration.meta.fit.is_some() {
         out.extend(fit_note(configuration, pick, here));
     } else if let Some(size) = size {
@@ -446,6 +399,56 @@ fn model_notes(registry: &Registry, configuration: &Configuration, here: &Invent
         }
     }
     out
+}
+
+/// The other files of a configuration of several (Strata's packs, a ComfyUI set) that are not here, after the note of the
+/// model the engine loads: their names, what they weigh and the places they come from, each place once.
+fn other_files_note(
+    registry: &Registry,
+    configuration: &Configuration,
+    on_hand: &EngineHere,
+) -> Option<Note> {
+    let ModelsHere::Files(have) = &on_hand.models else {
+        return None;
+    };
+    let missing: Vec<&ModelPick> = configuration
+        .models
+        .iter()
+        .skip(1)
+        .filter(|p| matches!(p.source, ModelSource::File { .. }) && !file_is_here(p, have))
+        .collect();
+    let names: Vec<&str> = missing.iter().map(|p| p.source.label()).collect();
+    let files = match names.as_slice() {
+        [] => return None,
+        [one] => (*one).to_string(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    };
+    let size = human_bytes(missing.iter().filter_map(|p| p.size).sum());
+    let mut places: Vec<String> = Vec::new();
+    for p in &missing {
+        let place = match (&p.from, &p.url) {
+            (Some(from), _) => Some(super::from_label(from)),
+            (None, Some(_)) => source_of(registry, &configuration.engine, p),
+            (None, None) => None,
+        };
+        if let Some(place) = place.filter(|place| !places.contains(place)) {
+            places.push(place);
+        }
+    }
+    let subject = missing[0].source.label().to_string();
+    Some(if places.is_empty() {
+        Note::new("files_unknown", &[("files", files), ("size", size)]).about(subject)
+    } else {
+        Note::new(
+            "files_to_get",
+            &[
+                ("files", files),
+                ("size", size),
+                ("from", places.join(" and ")),
+            ],
+        )
+        .about(subject)
+    })
 }
 
 /// Whether a file of the configuration is among the files on hand: by its name, at its size when it says one.

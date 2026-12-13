@@ -2337,18 +2337,18 @@ for = "openwebui"
             );
             review(&registry, &pack.configuration, &[], &inv, false)
         };
-        let report = review_with(&own);
-        let missing = report.of("files_to_get");
-        assert_eq!(missing.len(), 1, "{:?}", report.notes);
-        assert_eq!(
-            missing[0]
-                .holes
+        let ids = |report: &quickai_core::profile::check::Report| -> Vec<&'static str> {
+            report
+                .notes
                 .iter()
-                .find(|(k, _)| *k == "count")
-                .map(|(_, v)| v.as_str()),
-            Some("1")
-        );
-        // the last one comes, and nothing is missing; in QuickAI's own folder, everything is
+                .map(|n| n.id)
+                .filter(|id| id.starts_with("model_") || id.starts_with("files_"))
+                .collect()
+        };
+        // its main file is still being got: that one is not here, and its others are
+        let report = review_with(&own);
+        assert_eq!(ids(&report), ["model_to_get"], "{:?}", report.notes);
+        // the last one comes, and nothing is missing
         std::fs::rename(
             family.join(format!("{first_name}.part")),
             family.join(first_name),
@@ -2358,17 +2358,19 @@ for = "openwebui"
             .unwrap()
             .set_len(first.size.unwrap())
             .unwrap();
-        assert!(review_with(&own).of("files_to_get").is_empty());
+        assert_eq!(ids(&review_with(&own)), Vec::<&str>::new());
+        // in QuickAI's own folder, none of them is: the main file, then the others by name
         let elsewhere = review_with(&none);
-        let missing = elsewhere.of("files_to_get");
-        assert_eq!(
-            missing[0]
-                .holes
-                .iter()
-                .find(|(k, _)| *k == "count")
-                .map(|(_, v)| v.as_str()),
-            Some(pack.configuration.models.len().to_string().as_str())
-        );
+        assert_eq!(ids(&elsewhere), ["model_to_get", "files_to_get"]);
+        let others = &elsewhere.of("files_to_get")[0].holes;
+        let files = others
+            .iter()
+            .find(|(k, _)| *k == "files")
+            .map(|(_, v)| v.as_str())
+            .unwrap();
+        for pick in pack.configuration.models.iter().skip(1) {
+            assert!(files.contains(pick.source.label()), "{files}");
+        }
     }
 
     #[test]

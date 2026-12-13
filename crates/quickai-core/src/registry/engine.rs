@@ -168,10 +168,38 @@ pub struct CompiledModels {
     pub bundles: Vec<Bundle>,
     /// The ways the engine is started for a kind of model, in the order the document gives them.
     pub modes: Vec<Mode>,
+    /// Other sites that have some of its repositories, each used only when the person chooses it (`[[models.mirror]]`).
+    pub mirrors: Vec<Mirror>,
     /// Where an engine whose models are files finds them, in the order the document gives them.
     pub sources: Vec<CompiledSource>,
     /// Where a file fetched for the engine is put, for an engine that says (`[models.acquire]`).
     pub files: Option<CompiledFiles>,
+}
+
+/// Another site that has some repositories of Hugging Face (`[[models.mirror]]`), checked: used for them only while the
+/// value of `field` is `id`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mirror {
+    pub id: String,
+    pub name: String,
+    /// `https://…{repo}…{path}`.
+    pub url: String,
+    pub repos: Vec<String>,
+    pub field: String,
+}
+
+impl Mirror {
+    /// The address of the file `path` of the repository `repo` there.
+    pub fn url_of(&self, repo: &str, path: &str) -> String {
+        self.url.replace("{repo}", repo).replace("{path}", path)
+    }
+
+    /// The site, as a sentence names it: `www.modelscope.cn`.
+    pub fn host(&self) -> String {
+        let filled = self.url_of("o/r", "f");
+        crate::profile::split_url_with(&filled, true)
+            .map_or_else(String::new, |(_, host, _)| host.to_string())
+    }
 }
 
 /// One place models are found (`[[models.sources]]`), checked.
@@ -3341,9 +3369,132 @@ fn compile_models(
         lookups: compile_lookups(c, &at, &models.lookup, &bundles),
         bundles,
         modes: compile_modes(c, &at, &models.mode),
+        mirrors: compile_mirrors(c, doc, &at, &models.mirror),
         sources,
         files,
     }
+}
+
+/// `[[models.mirror]]`: a word for its id, unique; an `https` address with `{repo}` and `{path}`; repositories named as
+/// Hugging Face names them; and a `choice` field of the engine, never in a configuration, that offers the id.
+fn compile_mirrors(
+    c: &mut Checker,
+    doc: &EngineDoc,
+    at: &DocPath,
+    mirrors: &[crate::doc::engine::ModelMirror],
+) -> Vec<Mirror> {
+    let mut compiled: Vec<Mirror> = Vec::new();
+    for (i, mirror) in mirrors.iter().enumerate() {
+        let at = at.clone().key("mirror").index(i);
+        let word = !mirror.id.is_empty()
+            && mirror
+                .id
+                .chars()
+                .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || "_-".contains(ch));
+        if !word {
+            c.error_hint(
+                &at.clone().key("id"),
+                format!("`{}` is not a name for a mirror", mirror.id),
+                "lower case letters, digits, _ and -, such as `modelscope`",
+            );
+            continue;
+        }
+        if compiled.iter().any(|m| m.id == mirror.id) {
+            c.error(
+                &at.clone().key("id"),
+                format!("two mirrors are called `{}`", mirror.id),
+            );
+            continue;
+        }
+        if mirror.name.trim().is_empty() {
+            c.error(&at.clone().key("name"), "a mirror needs a name".to_string());
+            continue;
+        }
+        // https, or http on this computer's own address (a mirror of one's own, and the tests')
+        let filled = mirror.url.replace("{repo}", "o/r").replace("{path}", "f");
+        let fit = match crate::profile::split_url_with(&filled, true) {
+            Some((true, _, _)) => true,
+            Some((false, host, _)) => matches!(host, "127.0.0.1" | "localhost" | "[::1]"),
+            None => false,
+        };
+        if !fit || !mirror.url.contains("{repo}") || !mirror.url.contains("{path}") {
+            c.error_hint(
+                &at.clone().key("url"),
+                format!("`{}` is not the address of a file of a mirror", mirror.url),
+                "an https address with {repo} and {path}: https://example.org/{repo}/resolve/main/{path}",
+            );
+            continue;
+        }
+        if mirror.repos.is_empty() {
+            c.error(
+                &at.clone().key("repos"),
+                "a mirror of no repository is not one".to_string(),
+            );
+            continue;
+        }
+        if let Some(n) = mirror
+            .repos
+            .iter()
+            .position(|r| !crate::profile::valid_from(&format!("huggingface:{r}")))
+        {
+            c.error_hint(
+                &at.clone().key("repos").index(n),
+                format!("`{}` is not the name of a repository", mirror.repos[n]),
+                "owner/name, as Hugging Face names it",
+            );
+            continue;
+        }
+        let field = doc.fields.iter().find(|f| f.id == mirror.field);
+        match field {
+            None => {
+                c.error(
+                    &at.clone().key("field"),
+                    format!("`{}` is not a field of this document", mirror.field),
+                );
+                continue;
+            }
+            Some(f) if f.ty != FieldType::Choice || !f.options.contains(&mirror.id) => {
+                c.error_hint(
+                    &at.clone().key("field"),
+                    format!(
+                        "`{}` is not a choice that offers `{}`",
+                        mirror.field, mirror.id
+                    ),
+                    "a field of type choice, with the mirror's id among its options",
+                );
+                continue;
+            }
+            Some(f) if f.share() != Some(crate::doc::engine::Share::Never) => {
+                c.error_hint(
+                    &at.clone().key("field"),
+                    format!("`{}` travels in a configuration", mirror.field),
+                    "share = \"never\": where files come from is the person's to choose, never a file's",
+                );
+                continue;
+            }
+            Some(f) if matches!(&f.default, Some(crate::doc::engine::FieldDefault::Literal(toml::Value::String(d))) if *d == mirror.id) =>
+            {
+                c.error_hint(
+                    &at.clone().key("field"),
+                    format!(
+                        "`{}` chooses the mirror `{}` by default",
+                        mirror.field, mirror.id
+                    ),
+                    "a mirror is used only when the person chooses it",
+                );
+                continue;
+            }
+            Some(_) => {}
+        }
+        compiled.push(Mirror {
+            id: mirror.id.clone(),
+            name: mirror.name.trim().to_string(),
+            url: mirror.url.clone(),
+            repos: mirror.repos.clone(),
+            field: mirror.field.clone(),
+        });
+    }
+    compiled
 }
 
 /// `[components.<kind>]`: each kind is a name, and says which arguments it adds, with templates that

@@ -277,6 +277,15 @@ percent-encoded; the hub is the site that the engine's document specifies for Hu
 as can `--hf-endpoint`). An incoming file is verified as it is written (the hash is computed on its way to disk) and is discarded if it does not
 match the configuration; nothing partial is left behind.
 
+**Another site for some repositories (C238, decision D4).** An engine document may name a site that has some repositories of Hugging Face
+under the same names (`[[models.mirror]]`: Strata's names ModelScope, `www.modelscope.cn`, for Unsloth's GGUF builds of Qwen4 and the original
+Qwen4 checkpoint). It is used only when the operator chooses it with the setting it names, `--set strata.download_source=modelscope` or
+`download_source = "modelscope"` under `[values.strata]` of an environment file: never by default, never by a configuration (the setting is
+one that never travels in a file, and a file that has it is told so), never measured. Then the files of those repositories come from it, at
+`https://www.modelscope.cn/models/{repo}/resolve/master/{path}`, and the others still from Hugging Face; the mirror serves its current files
+rather than the configuration's commit, so the size and SHA-256 the configuration pins decide whether a file is kept, and the login to Hugging
+Face is not sent to it.
+
 **Downloads in pieces (C238).** A file of 256 MiB or more whose size is known, from a server that answers byte ranges, is fetched in pieces of
 32 MiB over several connections, after Strata's downloader (MIT; see `THIRD_PARTY_LICENSES.md`). The download starts with one connection and
 adds one every 3 seconds while the speed still grows by at least 10%; it removes one when the server reports that it is busy (429 or 503, waiting
@@ -294,6 +303,7 @@ file is then verified against its checksum, as a file in one stream is.
 | "all my files are in this folder (a mounted disk, a copy of the repository's layout)" | `--models-from DIR`: searched by name, in the folder for its type, and by its path within its repository |
 | "get it from here instead" | `--model-source FILE=https://...` or `FILE=huggingface:me/my-copy` |
 | "my hub is a mirror" | `--hf-endpoint https://mirror.example` or `HF_ENDPOINT` |
+| "Strata's files from ModelScope, where it has them" | `--set strata.download_source=modelscope` |
 | "the repository requires a login" | `--hf-token`, `HF_TOKEN`, or `[fetch] huggingface_token` of an environment file |
 | "fewer connections on this line" (or one stream) | `--connections N` (1 is one stream), or `[fetch] connections = N` of an environment file |
 | "do not use the network" | `--offline`: the plan is reported, then what is missing, with where to put it and where it would come from |

@@ -2356,6 +2356,10 @@ build_missing Warns: Made with {build}, which is not installed here. The builds 
 build_none Warns: Made with {build}, which is not installed here, and no build of this program is.
 companion_address Warns: {companion} keeps the address of {engine} it was first started with ({first}); it would be given {now} now. Change it in {companion}'s own settings.
 companion_missing Warns: {companion} is switched on and is not installed here.
+files_to_get Warns: Also needed and not here: {files} ({size}), from {from}.
+files_unknown Warns: Also needed and not here: {files} ({size}), from a place the file does not say.
+fit_drive Warns: {model} is held whole by a card of {card}, with {need} of memory beside it; this computer has {have}, so part of it is read from the drive while it runs, which is slower.
+fit_short Warns: {model} needs {need} of memory beside a card of {card} that holds it whole; this computer has {have}, so part of it may be read from the drive while it runs, which is slower.
 free_text Asks: {field} for {engine}: this text is passed on as it is written.
 left_out_private Says: Settings left out because they belong to this computer (a folder, a program): {count}.
 left_out_secrets Says: Lines left out because they look like secrets (a key, a token, a password): {count}.
@@ -3121,22 +3125,38 @@ fn p3_a76_a_configuration_of_several_files_is_judged_by_all_of_them_and_by_the_m
     // all here, a card that holds it and the memory beside it: nothing to say
     let all = llama(vec![main(), vision(), draft()], 32, Some(32));
     assert_eq!(ids(&review_of(&opened, &all, false)), Vec::<&str>::new());
-    // one file not here: said with its count, its size and its place
+    // another file not here: said after the model the engine loads, with its size and its place
     let report = review_of(&opened, &llama(vec![main(), vision()], 32, Some(32)), false);
     assert_eq!(ids(&report), ["files_to_get"]);
     assert_eq!(
         text_of(report.of("files_to_get")[0]),
-        "Not here: 1 of its 3 files (512.0 MB). They can be got from huggingface.co/other/Draft."
+        "Also needed and not here: Big-draft.gguf (512.0 MB), from huggingface.co/other/Draft."
     );
-    // a file of another size is not the file; two places are named once each
+    // the model the engine loads at another size is not it, and has the note it always had; two other files from
+    // two places name each place once
     let report = review_of(
         &opened,
-        &llama(vec![file("Big.gguf", 5), vision()], 32, Some(32)),
+        &llama(vec![file("Big.gguf", 5)], 32, Some(32)),
         false,
+    );
+    assert_eq!(ids(&report), ["model_to_get", "files_to_get"]);
+    assert_eq!(
+        text_of(report.of("model_to_get")[0]),
+        "Not here: Big model (12.0 GB). It can be got from huggingface.co/maker/Big."
     );
     assert_eq!(
         text_of(report.of("files_to_get")[0]),
-        "Not here: 2 of its 3 files (12.5 GB). They can be got from huggingface.co/maker/Big and huggingface.co/other/Draft."
+        "Also needed and not here: Big-vision.gguf and Big-draft.gguf (1.5 GB), from huggingface.co/maker/Big and huggingface.co/other/Draft."
+    );
+    // other files that say no place
+    let nowhere = open(&file_text(
+        "llamacpp",
+        "[[model]]\nfile = \"Big.gguf\"\nsize = 12884901888\n[[model]]\nrole = \"draft\"\nfile = \"Big-draft.gguf\"\nsize = 536870912\n",
+    ));
+    let report = review_of(&nowhere, &llama(vec![main()], 32, Some(32)), false);
+    assert_eq!(
+        text_of(report.of("files_unknown")[0]),
+        "Also needed and not here: Big-draft.gguf (512.0 MB), from a place the file does not say."
     );
     // a card of 24 GB and 16 GB of memory: part of it is read from the drive
     let report = review_of(
@@ -3189,4 +3209,118 @@ fn p3_a76_a_configuration_of_several_files_is_judged_by_all_of_them_and_by_the_m
         ids(&review_of(&plain, &llama(vec![main()], 8, Some(16)), false)),
         ["memory"]
     );
+}
+
+/// Another site for some repositories of Hugging Face (`[[models.mirror]]`, C238 D4): a document that says one wrongly is
+/// told what is wrong, and one that says it rightly has its files fetched from it only while the person's own value of
+/// its field chooses it, and only for the repositories it has.
+#[test]
+fn p3_a77_a_mirror_is_used_only_when_the_person_chooses_it_and_only_for_its_repositories() {
+    let engine = |mirror: &str, field: &str| {
+        format!("schema = 1\nkind = \"engine\"\nid = \"llamacpp\"\n{field}\n[models]\n{mirror}\n")
+    };
+    let field = "[[field]]\nid = \"source\"\ntype = \"choice\"\noptions = [\"huggingface\", \"far\"]\ndefault = \"huggingface\"\nshare = \"never\"\n";
+    let good = "[[models.mirror]]\nid = \"far\"\nname = \"Far away\"\nurl = \"https://far.example/m/{repo}/resolve/master/{path}\"\nrepos = [\"owner/big\"]\nfield = \"source\"\n";
+    let patched = |text: &str| {
+        common::shipped_registry(&[("/home/u/.config/quickai/engines/llamacpp.toml", text)])
+    };
+    let said = |r: &Registry| -> Vec<String> { errors(r).iter().map(|d| d.to_string()).collect() };
+
+    let r = patched(&engine(good, field));
+    assert!(said(&r).is_empty(), "{:?}", said(&r));
+    let llama = r.engine("llamacpp").unwrap();
+    let mirrors = quickai_core::models::mirrors(llama);
+    assert_eq!(mirrors.len(), 1);
+    assert_eq!(
+        mirrors[0].url_of("owner/big", "sub/x.gguf"),
+        "https://far.example/m/owner/big/resolve/master/sub/x.gguf"
+    );
+    assert_eq!(mirrors[0].host(), "far.example");
+    let values = |v: Option<&str>| -> BTreeMap<String, Value> {
+        v.map(|v| ("llamacpp.source".to_string(), s(v)))
+            .into_iter()
+            .collect()
+    };
+    let chosen = |v: Option<&str>, repo: &str| {
+        quickai_core::models::chosen_mirror(llama, &values(v), repo).map(|m| m.id.clone())
+    };
+    // nothing chosen, Hugging Face chosen, another repository: not the mirror
+    assert_eq!(chosen(None, "owner/big"), None);
+    assert_eq!(chosen(Some("huggingface"), "owner/big"), None);
+    assert_eq!(chosen(Some("far"), "owner/other"), None);
+    assert_eq!(chosen(Some("far"), "owner/big").as_deref(), Some("far"));
+    // the shipped documents name no mirror but Strata's
+    let shipped = common::shipped_registry(&[]);
+    for id in ["llamacpp", "ollama", "comfyui"] {
+        assert!(
+            quickai_core::models::mirrors(shipped.engine(id).unwrap()).is_empty(),
+            "{id}"
+        );
+    }
+
+    // each thing that is wrong, and what is said of it
+    let local = good.replace("https://far.example", "http://127.0.0.1:8123");
+    assert!(
+        said(&patched(&engine(&local, field))).is_empty(),
+        "this computer's own address may be http"
+    );
+    let cases: Vec<(String, String, &str)> = vec![
+        (
+            good.replace("id = \"far\"", "id = \"Far Away\""),
+            field.into(),
+            "is not a name for a mirror",
+        ),
+        (
+            good.replace("https://far.example", "http://far.example"),
+            field.into(),
+            "is not the address of a file of a mirror",
+        ),
+        (
+            good.replace("{path}", "x"),
+            field.into(),
+            "is not the address of a file of a mirror",
+        ),
+        (
+            good.replace("[\"owner/big\"]", "[\"big\"]"),
+            field.into(),
+            "is not the name of a repository",
+        ),
+        (
+            good.replace("[\"owner/big\"]", "[]"),
+            field.into(),
+            "a mirror of no repository is not one",
+        ),
+        (
+            good.replace("field = \"source\"", "field = \"nonesuch\""),
+            field.into(),
+            "`nonesuch` is not a field of this document",
+        ),
+        (
+            good.into(),
+            field.replace("\"far\"]", "\"near\"]"),
+            "is not a choice that offers `far`",
+        ),
+        (
+            good.into(),
+            field.replace("share = \"never\"\n", ""),
+            "travels in a configuration",
+        ),
+        (
+            good.into(),
+            field.replace("default = \"huggingface\"", "default = \"far\""),
+            "chooses the mirror `far` by default",
+        ),
+    ];
+    for (mirror, field, words) in cases {
+        let r = patched(&engine(&mirror, &field));
+        assert!(
+            said(&r).iter().any(|e| e.contains(words)),
+            "{words}: {:?}",
+            said(&r)
+        );
+        assert!(
+            quickai_core::models::mirrors(r.engine("llamacpp").unwrap()).is_empty(),
+            "{words}: a mirror that is wrong is not used"
+        );
+    }
 }

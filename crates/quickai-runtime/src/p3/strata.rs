@@ -984,3 +984,227 @@ fn p3_e70_the_models_of_your_own_strata_are_used_where_they_are() {
         "and it is left as it was"
     );
 }
+
+/// E72: ModelScope is a choice of the person's and nothing else (decision D4): by default every file of a pack comes from
+/// Hugging Face; chosen (`--set strata.download_source=modelscope`, or the page's *Download from*), the files of the
+/// repositories ModelScope has come from it and the others still from Hugging Face; a configuration cannot choose it; and
+/// a file from it is fetched without the login to Hugging Face and kept only when it is the pinned one.
+#[test]
+fn p3_e72_modelscope_is_used_only_when_the_person_chooses_it() {
+    use quickai_core::value::Value;
+    let registry = registry();
+    let engine = strata(&registry);
+    let mirrors = quickai_core::models::mirrors(engine);
+    assert_eq!(mirrors.len(), 1);
+    assert_eq!(mirrors[0].host(), "www.modelscope.cn");
+    assert_eq!(
+        mirrors[0].repos,
+        ["unsloth/Qwen4-35B-A3B-GGUF", "Qwen/Qwen4-35B-A3B"],
+        "the repositories Strata itself takes from ModelScope"
+    );
+    let field = engine
+        .doc
+        .fields
+        .iter()
+        .find(|f| f.id == "download_source")
+        .expect("the choice");
+    assert_eq!(field.share(), Some(quickai_core::doc::engine::Share::Never));
+
+    // planned: by default, all of a GSQ-RCO pack from Hugging Face (here at the closed address the check names)
+    let root = crate::testkit::scratch("e72");
+    let id = format!("strata-{FAMILY}-gsq-rco-iq2-s");
+    let pack = crate::configurations::entry(&registry, &id).expect("the pack");
+    let (_, events) = check_pack(&root, &id, &[]);
+    let files = fetched(&events);
+    assert_eq!(files.len(), 3);
+    assert!(
+        files
+            .iter()
+            .all(|f| f.from.starts_with("http://127.0.0.1:9/")),
+        "{files:#?}"
+    );
+    // chosen: ISTA-DASLab's first part still from Hugging Face, Unsloth's second part and projector from ModelScope's
+    // current files, each still held to its pinned size and SHA-256
+    let (_, events) = check_pack(&root, &id, &["strata.download_source=modelscope".into()]);
+    let files = fetched(&events);
+    for (file, m) in files.iter().zip(&pack.configuration.models) {
+        let repo = m
+            .from
+            .as_deref()
+            .unwrap()
+            .trim_start_matches("huggingface:");
+        let path = m.path.as_deref().unwrap_or(file_of(m));
+        if repo.starts_with("unsloth/") {
+            assert_eq!(
+                file.from,
+                format!("https://www.modelscope.cn/models/{repo}/resolve/master/{path}")
+            );
+        } else {
+            assert_eq!(
+                file.from,
+                format!(
+                    "http://127.0.0.1:9/{repo}/resolve/{}/{path}",
+                    m.revision.as_deref().unwrap()
+                )
+            );
+        }
+        assert_eq!(
+            (file.bytes, file.sha256.as_deref()),
+            (m.size, m.sha256.as_deref())
+        );
+    }
+    // Strata's own builds are on Hugging Face only, whatever is chosen
+    let (_, events) = check_pack(
+        &root,
+        &format!("strata-{FAMILY}-compact"),
+        &["strata.download_source=modelscope".into()],
+    );
+    assert!(fetched(&events)
+        .iter()
+        .all(|f| f.from.starts_with("http://127.0.0.1:9/")));
+    // the window's Get: the same addresses, and the places they come from each said once
+    let chose = |v: &str| -> BTreeMap<String, Value> {
+        [("strata.download_source".to_string(), Value::from(v))].into()
+    };
+    let by_default =
+        crate::provision::configuration_download(engine, &pack.configuration, &BTreeMap::new())
+            .unwrap();
+    assert!(by_default
+        .files
+        .iter()
+        .all(|p| p.url.starts_with("https://huggingface.co/")));
+    assert_eq!(
+        by_default,
+        crate::provision::configuration_download(
+            engine,
+            &pack.configuration,
+            &chose("huggingface")
+        )
+        .unwrap()
+    );
+    let mirrored =
+        crate::provision::configuration_download(engine, &pack.configuration, &chose("modelscope"))
+            .unwrap();
+    assert_eq!(
+        mirrored
+            .files
+            .iter()
+            .filter(|p| p.url.starts_with("https://www.modelscope.cn/"))
+            .count(),
+        2
+    );
+    assert_eq!(
+        mirrored.source,
+        "huggingface:ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF and ModelScope (unsloth/Qwen4-35B-A3B-GGUF)"
+    );
+
+    // a configuration that says it is left without it, and is told so
+    let text = "schema = 1\nkind = \"profile\"\nid = \"given\"\nname = \"Given\"\nengine = \"strata\"\n[values.strata]\ndownload_source = \"modelscope\"\n";
+    let opened =
+        quickai_core::profile::check::open_text(&registry, text, env!("CARGO_PKG_VERSION"))
+            .unwrap();
+    assert!(
+        opened.notes.iter().any(|n| n.id == "private_setting"),
+        "{:?}",
+        opened.notes
+    );
+    assert!(!opened
+        .configuration
+        .values
+        .contains_key("strata.download_source"));
+
+    // fetched from a mirror on this computer, which has the same repository under the same name
+    use crate::testkit::range_server::{RangeServer, Served};
+    use sha2::{Digest, Sha256};
+    let hub = RangeServer::start();
+    let config = root.join("config");
+    std::fs::create_dir_all(config.join("engines")).unwrap();
+    std::fs::write(
+        config.join("engines/strata.toml"),
+        format!(
+            "schema = 1\nkind = \"engine\"\nid = \"strata\"\n[[models.mirror]]\nid = \"modelscope\"\nurl = \"{}models/{{repo}}/resolve/master/{{path}}\"\n",
+            hub.url("")
+        ),
+    )
+    .unwrap();
+    let local = build_registry(&ConfigDirs {
+        user: Some(config.clone()),
+        ..ConfigDirs::default()
+    });
+    let engine = strata(&local);
+    let data: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    let sha = |bytes: &[u8]| -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    let text = format!(
+        "schema = 1\nkind = \"profile\"\nid = \"tiny\"\nname = \"Tiny\"\nengine = \"strata\"\n\
+         [[model]]\nrole = \"main\"\nfile = \"tiny.gguf\"\nfrom = \"huggingface:unsloth/Qwen4-35B-A3B-GGUF\"\npath = \"UD-X/tiny.gguf\"\nrevision = \"{rev}\"\ninto = \"{FAMILY}\"\nsize = {}\nsha256 = \"{}\"\n\
+         [[model]]\nrole = \"vision\"\nfile = \"tiny.strata\"\nfrom = \"huggingface:strata-engine/Qwen4-35B-A3B-Strata\"\nrevision = \"{rev}\"\ninto = \"{FAMILY}\"\nsize = 10\n",
+        data.len(),
+        sha(&data),
+        rev = "a".repeat(40),
+    );
+    let tiny = quickai_core::profile::check::open_text(&local, &text, env!("CARGO_PKG_VERSION"))
+        .unwrap()
+        .configuration;
+    let mut download =
+        crate::provision::configuration_download(engine, &tiny, &chose("modelscope")).unwrap();
+    assert_eq!(
+        download.files[0].url,
+        hub.url("models/unsloth/Qwen4-35B-A3B-GGUF/resolve/master/UD-X/tiny.gguf")
+    );
+    assert!(download.files[1]
+        .url
+        .starts_with("https://huggingface.co/strata-engine/"));
+    download.files.truncate(1);
+    let fetch = |download: quickai_core::lookup::present::Download, dir: &Path| {
+        let with = crate::downloader::FetchWith {
+            logins: vec![(
+                "huggingface.co".into(),
+                quickai_core::profile::environment::Secret::new("hf_secret"),
+            )],
+            ..crate::downloader::FetchWith::default()
+        };
+        let mut job = crate::downloader::spawn_files_with(download, dir.to_path_buf(), with, || {});
+        let began = std::time::Instant::now();
+        loop {
+            if let Some(outcome) = job.poll() {
+                return outcome;
+            }
+            assert!(
+                began.elapsed() < Duration::from_secs(30),
+                "the download did not end"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    hub.add(
+        "models/unsloth/Qwen4-35B-A3B-GGUF/resolve/master/UD-X/tiny.gguf",
+        Served::new(data.clone()),
+    );
+    let models = root.join("models");
+    assert_eq!(fetch(download.clone(), &models).as_deref(), Ok("tiny.gguf"));
+    assert_eq!(
+        std::fs::read(models.join(FAMILY).join("tiny.gguf")).unwrap(),
+        data
+    );
+    let seen = hub.seen();
+    assert!(!seen.is_empty());
+    assert!(
+        seen.iter().all(|s| !s.login),
+        "the login to Hugging Face went to the mirror: {seen:?}"
+    );
+    // a file that has changed on the mirror is not the pinned one, and is not kept
+    let mut changed = data.clone();
+    changed[1000] ^= 1;
+    hub.add(
+        "models/unsloth/Qwen4-35B-A3B-GGUF/resolve/master/UD-X/tiny.gguf",
+        Served::new(changed),
+    );
+    let elsewhere = root.join("models-2");
+    assert!(fetch(download, &elsewhere).is_err());
+    assert!(!elsewhere.join(FAMILY).join("tiny.gguf").exists());
+}

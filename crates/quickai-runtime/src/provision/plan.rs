@@ -335,11 +335,14 @@ fn said_source(pick: &ModelPick) -> String {
 
 /// A download of one file of the place its configuration says it can be had from: a repository (at a
 /// revision, in a folder of it) or an address. A file that says nothing has no address yet, and may be
-/// given one by the person.
+/// given one by the person. A repository of Hugging Face that a mirror the person chose has (`values`, the settings
+/// by `<engine>.<field>`) is fetched from the mirror, which serves its current files: the size and the SHA-256 the
+/// configuration pins still decide.
 fn download_from_source(
     engine: &Engine,
     pick: &ModelPick,
     name: &str,
+    values: &BTreeMap<String, Value>,
 ) -> Result<Download, Failure> {
     let place = pick
         .into
@@ -355,11 +358,18 @@ fn download_from_source(
         })?;
         let path = pick.path.clone().unwrap_or_else(|| name.to_string());
         let revision = pick.revision.as_deref().unwrap_or("main");
-        (
-            file_url(&hub_site(engine), repo, revision, &path),
-            from.clone(),
-            path,
-        )
+        match quickai_core::models::chosen_mirror(engine, values, repo) {
+            Some(mirror) => (
+                mirror.url_of(repo, &path),
+                format!("{} ({repo})", mirror.name),
+                path,
+            ),
+            None => (
+                file_url(&hub_site(engine), repo, revision, &path),
+                from.clone(),
+                path,
+            ),
+        }
     } else {
         (String::new(), "your own copy".to_string(), name.to_string())
     };
@@ -381,9 +391,14 @@ fn download_from_source(
 }
 
 /// The files of a configuration as the window gets them (Get on the page of an engine's list, C238 S3b): every file it
-/// names with a place to get it from, as one download, at the addresses a run here would fetch them from. A file with no
-/// such place is left out; `None` when there is none.
-pub fn configuration_download(engine: &Engine, configuration: &Configuration) -> Option<Download> {
+/// names with a place to get it from, as one download, at the addresses a run here would fetch them from (on the mirror
+/// the person chose in `values`, for the repositories it has). A file with no such place is left out; `None` when there
+/// is none.
+pub fn configuration_download(
+    engine: &Engine,
+    configuration: &Configuration,
+    values: &BTreeMap<String, Value>,
+) -> Option<Download> {
     let mut whole: Option<Download> = None;
     for pick in &configuration.models {
         let ModelSource::File { name } = &pick.source else {
@@ -392,11 +407,17 @@ pub fn configuration_download(engine: &Engine, configuration: &Configuration) ->
         if pick.from.is_none() && pick.url.is_none() {
             continue;
         }
-        let Ok(one) = download_from_source(engine, pick, name) else {
+        let Ok(one) = download_from_source(engine, pick, name, values) else {
             continue;
         };
         match &mut whole {
-            Some(all) => all.files.extend(one.files),
+            Some(all) => {
+                // each place it comes from is said once (a mirror the person chose has some of them)
+                if !all.source.split(" and ").any(|s| s == one.source) {
+                    all.source = format!("{} and {}", all.source, one.source);
+                }
+                all.files.extend(one.files);
+            }
             None => whole = Some(one),
         }
     }
@@ -761,11 +782,29 @@ fn wanted_downloads(
                 } else if pick.from.is_some() || pick.url.is_some() || said {
                     // a file from outside that names a place: whether it is fetched from there is decided when
                     // it is known what the person said about the file (`make` asks then)
+                    let download = download_from_source(engine, pick, name, &ctx.applied.set)?;
+                    // on a mirror the person chose, the address it is fetched from is what is said
+                    let on_mirror = pick.url.is_none()
+                        && pick
+                            .from
+                            .as_deref()
+                            .and_then(|from| from.strip_prefix("huggingface:"))
+                            .is_some_and(|repo| {
+                                quickai_core::models::chosen_mirror(engine, &ctx.applied.set, repo)
+                                    .is_some()
+                            });
+                    let named = (pick.from.is_some() || pick.url.is_some()).then(|| {
+                        if on_mirror {
+                            download.files[0].url.clone()
+                        } else {
+                            said_source(pick)
+                        }
+                    });
                     Wanted {
                         weights: name.clone(),
-                        download: Some(download_from_source(engine, pick, name)?),
+                        download: Some(download),
                         strict: true,
-                        named: (pick.from.is_some() || pick.url.is_some()).then(|| said_source(pick)),
+                        named,
                     }
                 } else if needs_model {
                     return Err(needs(format!(

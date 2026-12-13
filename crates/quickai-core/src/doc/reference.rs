@@ -304,6 +304,7 @@ pub const GROUPS: &[Group] = &[
             a("lookup", "list of tables, below", "The ways the window can look models up online: a button of the model box for each. Without one the window has none."),
             a("bundle", "list of tables, below", "What is fetched together with a model's weights: a vision model's projector. A result that has a file for every part of a bundle is offered in it, as one download."),
             a("mode", "list of tables, below", "The ways the engine is started for a kind of model (`embedding`). A catalog names one by its `id`, and the record beside a fetched model remembers it."),
+            a("mirror", "list of tables, below", "Other sites that have some of the repositories of Hugging Face the engine's files come from, each used only when the person chooses it."),
         ],
     },
     Group {
@@ -397,6 +398,18 @@ pub const GROUPS: &[Group] = &[
             a("label", "text", "What the model picker says of a model that runs so (`embedding server`); default the id."),
             a("help", "text", "A sentence for the person who wonders why."),
             a("arg", "list of text", "The words added, as they are (no templates); none is an error. Required."),
+        ],
+    },
+    Group {
+        heading: "`[[models.mirror]]`",
+        intro: "Another site that has some repositories of Hugging Face under the same names and paths (ModelScope, for Strata's Qwen4 GGUF builds). The files of those repositories are fetched from it, and not from Hugging Face, only while the person's value of `field` is the mirror's `id`: it is never chosen by default or by a configuration, never measured or asked about otherwise, and the login to Hugging Face is never sent to it. A mirror serves its current files rather than the commit a configuration names, so the size and SHA-256 the configuration pins decide whether a file is kept. The list merges by `id`.",
+        source: Some("ModelMirror"),
+        attributes: &[
+            a("id", "text", "The value of `field` that chooses it: lower case letters, digits, `_` and `-` (`modelscope`), unique in the document. Required."),
+            a("name", "text", "What the window calls it (`ModelScope`). Required."),
+            a("url", "text", "The address of a file there, `https` (or `http` on this computer's own address, `127.0.0.1` or `localhost`), with `{repo}` for the repository's name and `{path}` for the file's path in it, as Hugging Face has them: `https://www.modelscope.cn/models/{repo}/resolve/master/{path}`. Required."),
+            a("repos", "list of text", "The repositories it has (`owner/name`), and the only ones fetched from it. Required."),
+            a("field", "text", "The engine's `choice` field that chooses it: one of its `options` is the mirror's `id`, it is not its default, and it has `share = \"never\"`. Required."),
         ],
     },
     Group {
