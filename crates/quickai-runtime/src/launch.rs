@@ -199,7 +199,7 @@ pub fn plan_run(
 /// has no document for.
 pub fn default_parent(registry: &Registry, engine: &str) -> Option<Parent> {
     let of = registry.engine(engine)?.doc.engine.companion_of.clone()?;
-    let port = registry.engine(&of)?.doc.provides.default_port?;
+    let port = registry.engine(&of)?.default_port()?;
     Some(Parent { id: of, port })
 }
 

@@ -234,7 +234,7 @@ impl App {
             .values
             .int("port")
             .and_then(|n| u16::try_from(n).ok())
-            .or(engine.doc.provides.default_port)
+            .or(engine.default_port())
     }
 
     /// The address of its page while it runs.

@@ -519,6 +519,36 @@ fn p3_g22_the_port_is_on_the_settings_page_of_how_it_starts() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// G22b: with no port chosen, the window looks for the engine on the port its run is planned with: the default of the
+/// person's own document where that gives another than the engine's.
+#[test]
+fn p3_g22b_the_port_nobody_chose_is_the_default_of_the_persons_own_document() {
+    let dir = scratch("g22b");
+    let user = dir.join("the-persons-own");
+    std::fs::create_dir_all(user.join("engines")).unwrap();
+    for id in ["llamacpp", "strata"] {
+        std::fs::write(
+            user.join(format!("engines/{id}.toml")),
+            format!("schema = 1\nkind = \"engine\"\nid = \"{id}\"\n[[field]]\nid = \"port\"\ndefault = 18095\n"),
+        )
+        .unwrap();
+    }
+    for id in ["llamacpp", "strata"] {
+        let mut app = app_in(&dir, id, 16 * GIB);
+        app.values.clear("port");
+        let own = app.engine_doc().and_then(|e| e.doc.provides.default_port);
+        assert_eq!(Some(app.port()), own, "{id} as it comes");
+        app.registry = build_registry(&ConfigDirs {
+            user: Some(user.clone()),
+            ..ConfigDirs::default()
+        });
+        assert_eq!(app.port(), 18095, "{id} with the person's document");
+        app.values.set("port", 18100i64);
+        assert_eq!(app.port(), 18100, "{id}: the port chosen comes first");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// G23: part of the model on the card: the meters say that part on the card and the rest in the memory.
 #[test]
 fn p3_g23_part_on_the_card_is_shared_between_the_cards_meter_and_the_memorys() {

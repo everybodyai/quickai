@@ -1250,11 +1250,10 @@ pub(super) fn make(ctx: &Ctx<'_>) -> Result<Plan, Failure> {
 
     // what is done once they run
     let server = &engine.doc.engine.name;
-    let port = values.get(&key("port")).and_then(Value::as_i64).or(engine
-        .doc
-        .provides
-        .default_port
-        .map(i64::from));
+    let port = values
+        .get(&key("port"))
+        .and_then(Value::as_i64)
+        .or(engine.default_port().map(i64::from));
     later.push(info(
         "start",
         format!(
@@ -1278,7 +1277,7 @@ pub(super) fn make(ctx: &Ctx<'_>) -> Result<Plan, Failure> {
             let cport = values
                 .get(&format!("{}.port", member.id))
                 .and_then(Value::as_i64)
-                .or(member.doc.provides.default_port.map(i64::from));
+                .or(member.default_port().map(i64::from));
             later.push(info(
                 "companion",
                 format!(

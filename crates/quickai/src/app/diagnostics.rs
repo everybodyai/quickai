@@ -13,10 +13,18 @@ impl App {
     /// Whether the engine's program cannot be found and there is no use in starting: the page that installs it
     /// is shown instead. A bundled engine that is not beside the application (a build of QuickAI that came
     /// without it, a program of the person's own that was moved) is installed the same way when its document
-    /// has builds to download; one with none is tried and says what it could not find.
+    /// has builds to download; one with none is tried and says what it could not find. An engine that cannot run on this
+    /// computer is as good as missing, whatever is on its disk: a Strata installed while there was a card it supports
+    /// does not run once that card is gone, and the page says so (C238, decision D2).
     pub(super) fn engine_missing(&self) -> bool {
         // one that runs on another computer is that computer's to have
-        if self.remote_in_use().is_some() || self.binary.is_file() {
+        if self.remote_in_use().is_some() {
+            return false;
+        }
+        if self.engine_cannot_run(&self.engine).is_some() {
+            return true;
+        }
+        if self.binary.is_file() {
             return false;
         }
         self.engine_doc()

@@ -357,7 +357,7 @@ pub(super) fn families(
 
 /// The share of the width of the pack's name, its files, the memory it needs and its licence; what can be done takes the
 /// rest.
-const COLUMNS: [f32; 4] = [0.31, 0.11, 0.22, 0.15];
+const COLUMNS: [f32; 4] = [0.31, 0.11, 0.25, 0.12];
 
 /// A cell of a row, `width` wide, its content at the left.
 fn cell(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
@@ -569,6 +569,10 @@ impl App {
         let in_use = self.configs.active.clone();
         let locked = self.engine_locked();
         let name = self.engine_name();
+        // on a computer the engine cannot run on, the list is there to read: nothing is got, prepared or used for it
+        let cannot = self
+            .engine_cannot_run(&self.engine)
+            .map(|why| format!("{name} cannot run on this computer. {why}."));
         // why the last Use was refused, under the rows
         let error = self.configs.error.clone();
         let mut asked: Option<Asked> = None;
@@ -587,6 +591,10 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_max_width(ui.available_width() - 10.0);
                         let width = ui.available_width();
+                        if let Some(cannot) = &cannot {
+                            super::chat::info_note(ui, cannot);
+                            ui.add_space(8.0);
+                        }
                         ui.horizontal(|ui| {
                             for (words, share) in ["Pack", "Its files", "Memory it needs", "Licence"].iter().zip(COLUMNS) {
                                 cell(ui, width * share, |ui| {
@@ -662,7 +670,9 @@ impl App {
                                                 ui.label(theme::muted(line).small());
                                             }
                                         } else if row.missing == 0 && row.prepares && !row.prepared {
-                                            let why_not = if there.is_some() {
+                                            let why_not = if cannot.is_some() {
+                                                cannot.as_deref()
+                                            } else if there.is_some() {
                                                 Some("On another computer, the run there prepares the files.")
                                             } else if preparing.is_some() {
                                                 Some("Wait for the preparation that is going to finish.")
@@ -683,10 +693,10 @@ impl App {
                                             if row.id == in_use {
                                                 ui.label(theme::muted("In use"));
                                             } else if ui
-                                                .add_enabled(!locked, egui::Button::new("Use"))
+                                                .add_enabled(!locked && cannot.is_none(), egui::Button::new("Use"))
                                                 .on_hover_text(format!("Use this model with {name}."))
                                                 .on_disabled_hover_text(
-                                                    "Stop the server to use another model.",
+                                                    cannot.as_deref().unwrap_or("Stop the server to use another model."),
                                                 )
                                                 .clicked()
                                             {
@@ -698,7 +708,9 @@ impl App {
                                             } else {
                                                 "Get the rest"
                                             };
-                                            let why_not = if there.is_some() {
+                                            let why_not = if cannot.is_some() {
+                                                cannot.as_deref()
+                                            } else if there.is_some() {
                                                 Some("On another computer, the run there gets the files it needs.")
                                             } else if busy {
                                                 Some("Wait for the download that is going to finish.")
@@ -1171,6 +1183,31 @@ mod tests {
         assert_eq!(app.configs.active, compact);
         let texts = page(&mut app, &ctx, Vec::new());
         assert!(on_row(&texts, "Compact").contains(&"In use"));
+
+        // with no card Strata supports, the list says so and is there to read: Get does nothing
+        app.host_facts.os = "linux".into();
+        app.host_facts.arch = "x86_64".into();
+        app.host_facts.gpu_vendors.clear();
+        app.host_facts.gpu_targets.clear();
+        app.host_facts.gpu_names.clear();
+        let texts = page(&mut app, &ctx, Vec::new());
+        assert!(texts
+            .iter()
+            .any(|t| t.text.starts_with("Strata cannot run on this computer.")));
+        let row = texts
+            .iter()
+            .find(|t| t.text == "UD-IQ4_XS (Unsloth)")
+            .unwrap()
+            .at
+            .y;
+        let get = texts
+            .iter()
+            .find(|t| t.text == "Get" && (t.at.y - row).abs() < 6.0)
+            .unwrap()
+            .at;
+        page(&mut app, &ctx, click_at(get));
+        page(&mut app, &ctx, Vec::new());
+        assert!(app.download.is_none() && app.list_getting.is_none());
         assert_eq!(
             app.models.get(app.selected).map(|m| m.path.clone()),
             Some(config),

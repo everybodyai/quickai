@@ -88,6 +88,23 @@ impl Engine {
             _ => None,
         }
     }
+
+    /// The port it is on when nobody chose one: the default of its public port's field, which a person's own document
+    /// can change, else the one the document gives for the engine.
+    pub fn default_port(&self) -> Option<u16> {
+        let field = self.doc.fields.iter().find(|f| {
+            f.bind.port == Some(crate::doc::engine::PortRole::Public)
+                && f.ty == crate::doc::engine::FieldType::Port
+        });
+        field
+            .and_then(|f| match &f.default {
+                Some(crate::doc::engine::FieldDefault::Literal(toml::Value::Integer(n))) => {
+                    u16::try_from(*n).ok()
+                }
+                _ => None,
+            })
+            .or(self.doc.provides.default_port)
+    }
 }
 
 /// A `[[prerequisite]]`'s condition and time limit, parsed and checked at load.

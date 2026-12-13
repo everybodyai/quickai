@@ -6,6 +6,7 @@
 //! a program that runs with its own grace.
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -345,6 +346,16 @@ fn asks_about(foreign: &quickai_core::guard::Foreign, name: &str) -> Failure {
     )
 }
 
+/// The model of an intent, as a path or as a name: what a preparation made (the run config Strata's setup wrote) is a file
+/// where the engine keeps it and not one of the models folder, so it is named by its path; any other model is a name,
+/// looked for in the models folder or given to an engine that lists its own.
+fn path_or_name(model: Option<&str>) -> (Option<String>, Option<String>) {
+    match model {
+        Some(model) if Path::new(model).is_absolute() => (Some(model.to_string()), None),
+        other => (None, other.map(str::to_string)),
+    }
+}
+
 /// What `run` needs besides the intent.
 pub(super) struct World<'a> {
     pub registry: &'a Registry,
@@ -398,14 +409,17 @@ fn serve_inner(
     let confirmed = world.options.confirmed.clone();
 
     // the plan of the engine: an engine that pulls its models starts empty, and is given its model after
-    let wanted = |model: Option<&str>| Wanted {
-        engine: intent.engine.clone(),
-        model_path: None,
-        model_name: model.map(str::to_string),
-        values: own(&intent.engine),
-        binary: Some(binary.display().to_string()),
-        proxy: false,
-        models_dir: Some(intent.models_dir.clone()),
+    let wanted = |model: Option<&str>| {
+        let (model_path, model_name) = path_or_name(model);
+        Wanted {
+            engine: intent.engine.clone(),
+            model_path,
+            model_name,
+            values: own(&intent.engine),
+            binary: Some(binary.display().to_string()),
+            proxy: false,
+            models_dir: Some(intent.models_dir.clone()),
+        }
     };
     // the plan of a run, and the sentences that were said on the way to it
     let run_plan = |model: Option<&str>| -> Result<(resolve::Resolved, Vec<String>), Halt> {
@@ -462,7 +476,13 @@ fn serve_inner(
             return Err(Halt::Failed(asks_about(&found, &name)));
         }
     }
-    let display = first.unwrap_or_default().to_string();
+    // a prepared model by the name of its file, not where it is
+    let display = first
+        .map(|model| match Path::new(model).file_name() {
+            Some(file) if Path::new(model).is_absolute() => file.to_string_lossy().into_owned(),
+            _ => model.to_string(),
+        })
+        .unwrap_or_default();
 
     let mut main = Running::new(&name);
     main.session.start(&resolved.plan, &display, || {});
@@ -781,5 +801,23 @@ fn start_companion(
     } else {
         running.session.stop_blocking();
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_or_name;
+
+    /// A pack of Strata's is prepared into a run config in Strata's own folder, which no models folder holds: `up` ended
+    /// with "is not in the models folder" when it was taken for a name (found by TC-RUN-136).
+    #[test]
+    fn a_prepared_model_is_named_by_its_path_and_any_other_by_its_name() {
+        let made = std::env::temp_dir().join("strata/install/strata-qwen4-35b-a3b-compact.json");
+        let made = made.display().to_string();
+        assert_eq!(path_or_name(Some(&made)), (Some(made.clone()), None));
+        for name in ["c-Q4_K_M.gguf", "qwen3-vl:8b", "hf.co/owner/repo:Q4_K_M"] {
+            assert_eq!(path_or_name(Some(name)), (None, Some(name.to_string())));
+        }
+        assert_eq!(path_or_name(None), (None, None));
     }
 }

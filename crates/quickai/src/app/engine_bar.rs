@@ -477,6 +477,22 @@ mod tests {
         click(&mut app, &ctx, 980.0, back.center());
         assert_eq!(app.engine, "llamacpp");
 
+        // a build of it on the disk changes nothing: the card it was installed for is gone, so its page still says why,
+        // and Start cannot be pressed
+        app.switch_engine("strata");
+        app.binary = dir.join("llama-server");
+        no_card(&mut app);
+        assert!(app.binary.is_file() && app.needs_install());
+        assert!(!app.start_possible(false));
+        let found = settled(&mut app, &ctx, 980.0);
+        assert!(
+            found
+                .iter()
+                .any(|(t, _)| t == "Strata cannot run on this computer"),
+            "{found:?}"
+        );
+        app.switch_engine("llamacpp");
+
         // with an NVIDIA card, Strata is an engine like the others: its page installs it
         app.switch_engine("strata");
         // switching reads the computer again: it is this one, with a card

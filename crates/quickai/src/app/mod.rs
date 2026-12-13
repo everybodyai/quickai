@@ -715,8 +715,8 @@ impl App {
         };
     }
 
-    /// The port the engine is on: the field the document marks as the public one, else the engine's
-    /// own default.
+    /// The port the engine is on: the one chosen, else the default of the field the document marks as the public one
+    /// (the one the run is planned with), else the engine's own.
     fn port(&self) -> u16 {
         // through a tunnel, the engine is on the tunnel's port here
         if let Some(port) = self.tunnel_port() {
@@ -725,7 +725,7 @@ impl App {
         self.values
             .int("port")
             .and_then(|n| u16::try_from(n).ok())
-            .or_else(|| self.engine_doc().and_then(|e| e.doc.provides.default_port))
+            .or_else(|| self.engine_doc().and_then(|e| e.default_port()))
             .unwrap_or(8080)
     }
 
