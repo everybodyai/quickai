@@ -214,9 +214,9 @@ mod tests {
     #[test]
     fn the_recordings_load_and_are_what_the_index_says() {
         let rec = load();
-        assert_eq!(rec.ollama_version, "0.35.1");
+        assert_eq!(rec.ollama_version, "0.40.22");
         assert!(rec.responses.len() >= 30);
-        assert_eq!(rec.get("version").json(), json!({"version": "0.35.1"}));
+        assert_eq!(rec.get("version").json(), json!({"version": "0.40.22"}));
         assert_eq!(rec.get("root").text(), "Ollama is running");
         assert_eq!(rec.get("route_unknown").status, 404);
         assert_eq!(rec.get("pull_real").media_type(), "application/x-ndjson");
@@ -224,7 +224,13 @@ mod tests {
             rec.get("v1_chat_stream").sse_data().last().unwrap(),
             "[DONE]"
         );
-        assert_eq!(rec.egress, ["registry.ollama.ai:443"]);
+        assert_eq!(
+            rec.egress,
+            [
+                "dd20bb891979d25aebc8bec07b2b3bbc.r2.cloudflarestorage.com:443",
+                "registry.ollama.ai:443"
+            ]
+        );
         // every request body was recorded as JSON where there was one
         assert!(rec.get("generate_load").request.is_some());
         assert!(rec.get("version").request.is_none());

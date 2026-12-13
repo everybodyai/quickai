@@ -41,6 +41,15 @@ pub fn recorded_releases() -> Value {
     serde_json::from_slice(&std::fs::read(&path).expect("the recorded release list")).unwrap()
 }
 
+/// The release of `ollama/ollama` the shipped document offers first, as GitHub described it when it was chosen: what the
+/// document's pins are compared with. The recorded list above stays what the tests of the feed are about.
+pub fn recorded_tested_release() -> Value {
+    let path = super::fixtures_dir()
+        .join("ollama")
+        .join("github_release_tested.json");
+    serde_json::from_slice(&std::fs::read(&path).expect("the recorded release")).unwrap()
+}
+
 /// Points every `browser_download_url` of `releases` at `base` instead of github.com, keeping the
 /// rest of the path, so a test can serve the files the feed names.
 pub fn with_download_base(releases: &Value, base: &str) -> Value {

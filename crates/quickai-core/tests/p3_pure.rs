@@ -86,7 +86,7 @@ fn p3_h01_the_json_pointers_of_the_documents_resolve_as_rfc_6901_says() {
 fn p3_h05a_lines_come_out_whole_and_in_order_however_the_bytes_arrive() {
     let bytes = recorded("pull_real.body");
     let whole = all_lines(&bytes, bytes.len());
-    assert_eq!(whole.len(), 139, "the recorded pull has 139 lines");
+    assert_eq!(whole.len(), 55, "the recorded pull has 55 lines");
     assert!(whole.iter().all(Result::is_ok));
     for chunk in [1, 2, 3, 7, 64, 1000, 4096] {
         assert_eq!(

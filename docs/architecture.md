@@ -293,7 +293,7 @@ of their own, as they add a field.
 
 **What is built of the catalog kind (WP4.10, [catalog.md](catalog.md)).** The kind is read now: `[[model]]` with `[model.run.<engine>]` (files for an engine whose models are files,
 a name for one that pulls), checked against the vocabulary and the engines, offered per engine as the entries the look-up draws, and shipped as eight pages
-(81 models) that a tool makes from the real sites ([catalog.md](catalog.md), section 5). It is the first piece of 4.1 and of `catalog.curated` (done as documents, not as a primitive: nothing is
+(81 models then, 86 in nine pages on 2026-12-13) that a tool makes from the real sites ([catalog.md](catalog.md), section 5). It is the first piece of 4.1 and of `catalog.curated` (done as documents, not as a primitive: nothing is
 asked of a network to list the models); components other than a file beside the weights, `sources` other than a repository, and verification modes other than a SHA-256 are Phase 4's.
 `[[models.mode]]` of an engine document (how the engine is started for a kind of model) is new with it, so that a document that is data never carries a command-line word.
 

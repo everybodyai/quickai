@@ -1,6 +1,6 @@
 {
-  "ollama_version": "0.35.1",
-  "recorded": "2026-10-06",
+  "ollama_version": "0.40.22",
+  "recorded": "2026-12-13",
   "model_file": "Bonsai-1.7B-Q1_0.gguf",
   "responses": [
     {
@@ -91,7 +91,7 @@
         "destination": "bonsai-copy"
       },
       "status": 200,
-      "content_type": "",
+      "content_type": "application/json; charset=utf-8",
       "file": "copy.body"
     },
     {

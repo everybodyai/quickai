@@ -126,7 +126,12 @@ fn p3_e01_the_embedded_set_has_an_ollama_engine_that_loads_clean() {
     assert_eq!(engine.doc.provides.default_port, Some(11434));
     assert_eq!(
         engine.doc.engine.egress,
-        ["registry.ollama.ai", "hf.co", "*.cdn.hf.co"],
+        [
+            "registry.ollama.ai",
+            "*.r2.cloudflarestorage.com",
+            "hf.co",
+            "*.cdn.hf.co"
+        ],
         "the hosts a real pull was seen to contact (X05)"
     );
 }
@@ -145,14 +150,17 @@ fn p3_e01b_the_engines_are_listed_with_llamacpp_first_for_the_selector() {
     );
 }
 
-/// The sha256 of each Ollama v0.35.1 asset as `docs/engine-facts.md` records them.
+/// The release of Ollama the document offers first.
+const TESTED: &str = "v0.40.22";
+
+/// The sha256 of each asset of that release as `docs/engine-facts.md` records them.
 fn digests_in_the_facts() -> BTreeMap<String, String> {
     let text = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/engine-facts.md"),
     )
     .expect("engine-facts.md");
     let after = text
-        .split("Release assets of v0.35.1:")
+        .split(&format!("Release assets of {TESTED}, "))
         .nth(1)
         .expect("the asset table");
     let table = after.split("Ignored:").next().unwrap();
@@ -174,13 +182,8 @@ fn digests_in_the_facts() -> BTreeMap<String, String> {
 fn p3_e02a_the_digests_in_the_facts_are_the_ones_of_the_recorded_release() {
     let facts = digests_in_the_facts();
     assert_eq!(facts.len(), 7, "{facts:#?}");
-    let releases = crate::testkit::fake_github::recorded_releases();
-    let release = releases
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["tag_name"] == "v0.35.1")
-        .unwrap();
+    let release = crate::testkit::fake_github::recorded_tested_release();
+    assert_eq!(release["tag_name"], TESTED);
     for (name, digest) in &facts {
         let asset = release["assets"]
             .as_array()
@@ -206,7 +209,7 @@ fn p3_e02_the_pins_of_the_embedded_document_are_those_digests() {
         .get("tested")
         .and_then(|t| t.get("tag"))
         .and_then(|t| t.as_str());
-    assert_eq!(tested, Some("v0.35.1"));
+    assert_eq!(tested, Some(TESTED));
     let pins = acquire
         .get("pins")
         .and_then(|p| p.as_table())

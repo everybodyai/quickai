@@ -41,7 +41,7 @@ and each failed on its own assertion.
 
 | What | Where | For |
 |---|---|---|
-| **Recordings of a real Ollama v0.35.1** | `crates/quickai-runtime/tests/fixtures/ollama/recorded/` (33 answers), made by `record.sh` | What the real thing answers to every request QuickAI makes and to the mistakes a client can make; a real 46 MB pull, transcript and the hosts it contacted (`egress.txt`) |
+| **Recordings of a real Ollama** (v0.40.22 since 2026-12-13, v0.35.1 before) | `crates/quickai-runtime/tests/fixtures/ollama/recorded/` (33 answers), made by `record.sh` | What the real thing answers to every request QuickAI makes and to the mistakes a client can make; a real 46 MB pull, transcript and the hosts it contacted (`egress.txt`) |
 | **The real release list** of `ollama/ollama` | `tests/fixtures/ollama/github_releases.json` | Four releases of seventeen files, with digests: the feed tests and the digests of the pins |
 | **Archives made by the real `zstd`** | `tests/fixtures/archives/*.tar.zst`, made by `make_archives.sh` | The layout of the real archive; one frame with a checksum, none, and two frames; what the installer must read |
 | **The test kit** | `crates/quickai-runtime/src/testkit/` (compiled for tests only; 24 tests of its own) | `mini_http` (a server that streams, cuts off and hangs up), `fake_ollama`, `fake_github`, `files`, `archives` (zip, tar.gz and tar.zst written by hand so an entry may be hostile), `procs`, `recorded` (shape comparison), `http` |
@@ -109,7 +109,7 @@ Formats, damaged and hostile archives, and a build that is either there complete
 | Z36 | 3.1 | ready | Overlays: the ROCm archive is unpacked over the same staging directory and the directory renamed once; a failing overlay leaves nothing; an overlay is not downloaded unless chosen. | `p3/install.rs` |
 | Z37 | 3.1 | ready | Progress is monotonic, ends at the total the server announced, and unpacking is reported as its own step. | `p3/install.rs` |
 | Z38 | 3.1 | ready | llama.cpp installs go through the same pipeline: every existing installer test passes unchanged, and an install killed mid-way leaves nothing listed (Z16 with the llama.cpp spec). | `p3/install.rs` |
-| Z39 | 3.1 | manual | The real v0.35.1 archive (1.44 GB) installs through the pipeline: its digest is the pin, the CUDA libraries are left out (102 MB), the real binary passes the smoke test, and all 2.2 GB unpack in a reasonable time. | `p3/install.rs` |
+| Z39 | 3.1 | manual | The real archive of the pinned release (v0.40.22, 1.68 GB) installs through the pipeline: its digest is the pin, the CUDA libraries are left out (127 MB), the real binary passes the smoke test, and all 2.7 GB unpack in a reasonable time. | `p3/install.rs` |
 | Z40 | 4.30 | ready | **QuickAI's own Python is downloaded once, checked and kept in the engine's folder** (C181): its file for this computer comes from the address of the document, is checked against the document's sha256 (the log says so), and is unpacked into `python/<file>` of the engine's folder with nothing of the download left beside it; its `bin/python3` (a link inside it) makes the environment, and the next install finds it there and downloads nothing. | `prims/install/python_app.rs` |
 | Z41 | 4.30 | ready | An own Python that is not the file the document pins (its sha256 differs) is not kept: the install says it does not match its checksum, and `python/` is empty. | `prims/install/python_app.rs` |
 | Z42 | 4.30 | ready | A computer the document has no Python for is told that QuickAI has none of its own for it and to choose one in the Python box of Settings, and nothing is written; QuickAI's own kinds of computer (x86-64 and ARM64) all have one. | `prims/install/python_app.rs` |
@@ -453,7 +453,7 @@ The privacy text, the licences and the declared hosts against what the applicati
 
 ### C. The fakes against the real thing
 
-A fake of a program is only as good as its likeness to the program. `crates/quickai-runtime/tests/fixtures/ollama/record.sh` records what a real Ollama v0.35.1 answers; C01 replays every recorded request against the Rust fake and compares the answer by shape; the Python fake of the GUI tests does the same; C02 re-records with a real binary to renew the recordings; C03 and C04 pin the facts about a real pull and the real error sentences that the code is written around. C01 found one difference on its first run: asking again for a model that is there answers with every layer complete at once, not with the layers announced again.
+A fake of a program is only as good as its likeness to the program. `crates/quickai-runtime/tests/fixtures/ollama/record.sh` records what a real Ollama answers (v0.40.22); C01 replays every recorded request against the Rust fake and compares the answer by shape; the Python fake of the GUI tests does the same; C02 re-records with a real binary to renew the recordings; C03 and C04 pin the facts about a real pull and the real error sentences that the code is written around. C01 found one difference on its first run: asking again for a model that is there answers with every layer complete at once, not with the layers announced again.
 
 | ID | WP | State | Case | Where |
 |---|---|---|---|---|
@@ -1158,7 +1158,7 @@ Phase 3 touches the supervisor, the installer, the feed and the proxy that llama
 | N04 | - | spec | Every `cfg` branch compiles for Windows and macOS: `quickai-core` is checked here for `x86_64-pc-windows-gnu`; the application crate by CI. | — |
 | N05 | - | spec | `cargo test --workspace` uses the network only in the tests that say so, and those pass when GitHub's anonymous allowance is used up (R08, the llama.cpp feed test). | — |
 
-**Counts** (`ready` / `red` / `manual` / `spec`): 830 / 0 / 20 / 5 (total 855). The test kit has 29 tests of its own and the Python fake
+**Counts** (`ready` / `red` / `manual` / `spec`): 831 / 0 / 20 / 5 (total 856). The test kit has 29 tests of its own and the Python fake
 22, none of them in the table (they are tests of the tests); the ready tests of the table are the ones that
 describe the application.
 

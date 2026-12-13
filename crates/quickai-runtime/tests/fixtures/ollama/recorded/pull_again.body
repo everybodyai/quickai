@@ -5,4 +5,5 @@
 {"status":"pulling 548455b72658","digest":"sha256:548455b7265836afeea130cfc8919fa3311af2a55b9fec3cbd04e811bb600ee8","total":407,"completed":407}
 {"status":"verifying sha256 digest"}
 {"status":"writing manifest"}
+{"status":"removing unused layers"}
 {"status":"success"}

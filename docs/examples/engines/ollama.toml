@@ -23,7 +23,7 @@ license = "MIT"
 bundled = false                 # downloaded on request, never shipped in a package
 homepage = "https://ollama.com"
 order = 20
-egress = ["registry.ollama.ai", "hf.co", "*.cdn.hf.co"]    # contacted by the daemon itself when a model is pulled; measured (O21): registry.ollama.ai for a 46 MB and a 271 MB model, hf.co and us.aws.cdn.hf.co for an hf.co/ reference. A name that begins `*.` stands for every host under it
+egress = ["registry.ollama.ai", "*.r2.cloudflarestorage.com", "hf.co", "*.cdn.hf.co"]    # contacted by the daemon itself when a model is pulled; measured (O21, O30): registry.ollama.ai and the storage it redirects the files to for a model of its library, hf.co and us.aws.cdn.hf.co for an hf.co/ reference. A name that begins `*.` stands for every host under it
 
 [provides]
 apis = ["openai.chat", "openai.completions", "openai.embeddings", "ollama.chat", "ollama.generate"]
@@ -46,7 +46,7 @@ strategies = [
 [acquire]
 root = "${data}/ollama"
 feed = { use = "github_release", repo = "ollama/ollama", per_page = 10, show = 5, prereleases = false, digest = true }
-tested = { tag = "v0.35.1" }    # offered first; the digests below are the pins
+tested = { tag = "v0.40.22" }   # offered first; the digests below are the pins. Qwen 4 runs from v0.40.21
 assets = { by = "names", rules = [
   { when = "os == 'linux' and arch == 'x86_64'", name = "ollama-linux-amd64.tar.zst" },
   { when = "os == 'linux' and arch == 'aarch64'", name = "ollama-linux-arm64.tar.zst" },
@@ -66,14 +66,14 @@ overlays = [                    # off until chosen, never a build of their own; 
 # not to be NVIDIA (measured with the real archive: 106 MB installed against 2.255 GB).
 install = { use = "archive", binary = { name = "ollama" }, verify = "digest", smoke = ["${binary}", "--version"], skip = [ { when = "gpu.known and not has(gpu.vendors, 'nvidia')", glob = "lib/ollama/cuda_*" } ] }
 
-[acquire.pins]                  # recorded 2026-10-06 from the GitHub API (v0.35.1)
-"ollama-linux-amd64.tar.zst" = "sha256:9fcd79ac4575b2bd31b992eee18b1000c8ad126b451627c8f8cd091714cfbb10"
-"ollama-linux-arm64.tar.zst" = "sha256:b1b1c85d25136b256d3740f6ecd2f7c0105e8ca71642fd6ff2fc199f3cefd69d"
-"ollama-linux-amd64-rocm.tar.zst" = "sha256:786e1ba2ed7877b48aa948315ab704da2ea54a4b636e0ca18c3d328c84ff22cf"
-"ollama-windows-amd64.zip" = "sha256:dc50b9ca7f9023c86525012632cd1615b093d0407987444a7f62ecab617e8e93"
-"ollama-windows-arm64.zip" = "sha256:1aced40f0654eae8ef1ba07fa101be4b48225308288b0f54c5681ccf1e4199db"
-"ollama-windows-amd64-rocm.zip" = "sha256:00e1d52a38479aa88954e01c969228fa98a07f433e639a6ba9fcd80b8d0993ca"
-"ollama-darwin.tgz" = "sha256:3137dbf28948ee844e0fb3e584d9b5de6879d73d9f0cb7eff3ad64930601d307"
+[acquire.pins]                  # recorded 2026-12-13 from the GitHub API (v0.40.22)
+"ollama-linux-amd64.tar.zst" = "sha256:6145ff43ff5238ad5ff4ddec271f45ab87e6f068dd6be8c288b95417e78c4bc2"
+"ollama-linux-arm64.tar.zst" = "sha256:4bb660af9bfc4314f88ee6645860b95c261be56a1c8eaf1614cc97330dbaad1a"
+"ollama-linux-amd64-rocm.tar.zst" = "sha256:4d05626988f4cb62d0e5076f67c8760f4ac6e77ffcda538cae16bcf1219a605f"
+"ollama-windows-amd64.zip" = "sha256:8c07d3b7cdc20d8d5a5e129b44f2001e1bd55a06623c448ddcfa91673103f0a8"
+"ollama-windows-arm64.zip" = "sha256:5365065ba4c90299453726ad209fbe018afca1f135e120ba0b2a3461e11797b7"
+"ollama-windows-amd64-rocm.zip" = "sha256:6c605f1e61416c4e6dc105926459708962980bdead5a7d0fb09779f5bfce64dd"
+"ollama-darwin.tgz" = "sha256:52d17a0e4611b998c30aab437361a93503e0a9d0c9dc89e8f7eec21794aaa042"
 
 [launch]
 strategies = ["attach_if_running", "spawn"]

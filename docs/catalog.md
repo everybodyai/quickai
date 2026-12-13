@@ -24,9 +24,9 @@ Best for this computer (30.6 GB of memory)
  | [Download · 6.1 GB] Other sizes | [3.2 GB] Other sizes  |  | v Installed               |
  +--------------------------+  +--------------------------+  +---------------------------+
  Also good:  Gemma 4 E4B  Reads text, pictures and audio.                 (eye)(ear)(globe) [5.7 GB] Other sizes
- All 53 models that do this
-[ Or search all 77 models                                              ] [Browse all 77]
-Nothing is downloaded until you click. The list was checked on 2026-10-30.
+ All 59 models that do this
+[ Or search all 86 models                                              ] [Browse all 86]
+Nothing is downloaded until you click. The list was checked on 2026-12-13.
 ```
 
 - **The tasks come from the vocabulary** (`[[task]]` in `vocab/core.toml`: Chat, Write code, Solve problems, Read pictures, Read scans,
@@ -58,7 +58,7 @@ Nothing is downloaded until you click. The list was checked on 2026-10-30.
 ```
 Recommended models                                                                        x
 < What do you want to do?
-73 models that run with llama.cpp. The list was checked on 2026-10-30. Nothing is downloaded until you click a size.
+82 models that run with llama.cpp. The list was checked on 2026-12-13. Nothing is downloaded until you click a size.
 This computer has 31.0 GB of memory: sizes that would not fit are greyed.
 Search: [ a name, a maker, or what you need: image, code, thinking...        ] Size: Any  Small (< 4 GB)  Medium (4-15 GB)  Large (15 GB+)
  * Start here (14)  | Qwen3.5 4B   Alibaba (Qwen) · 4.2B · Apache-2.0 · 262.1K context    (v Installed)
@@ -112,19 +112,30 @@ than typed by hand.
 
 | Page | Models | Contents |
 |---|---|---|
-| Chat | 22 | Assistants from 230 MB to 13 GB: LFM2.5 (350M, 1.2B, 8B-A1B), Qwen3.5 (0.8B to 9B), Gemma 4 (E2B, E4B, 12B, 26B A4B), Granite 4.2, Ministral 3, MiniCPM5, SmolLM3, Olmo 3, Nemotron 3.5 Bolt E4B, and Bonsai 2 4B, the ternary model that ships with QuickAI and starts with thinking turned off |
-| Reasoning | 12 | Models that think before they answer: LFM2.5 (1.2B Thinking, 2.6B, 24B-A2B), Nanbeige4.2 3B, K2 Horizon (3.7B, 7B), Ling 3.0 Tiny, Ministral 3 Reasoning, Ornith 1.5 9B, gpt-oss 20B, Qwen3.8 27B (the one large model, for 32 GB) |
-| Code | 7 | Qwen2.5-Coder (0.5B, 1.5B, 7B: completion as you type), MiMo-V2.6 Distill 9B, Mellum2.1 Thinking, Devstral Small 2, Qwen3.6 35B-A3B (large, for 32 GB) |
-| Vision | 6 | LFM2.5-VL (450M, 1.6B, 3B), MiniCPM-V 4.7 (1B, and 35B-A3B, large), Qwen3-VL 8B. Qwen3.5 and Gemma 4 on the Chat page also read images, and the *Read pictures* task finds them |
+| Chat | 26 | Assistants from 230 MB to 37 GB: LFM2.5 (350M, 1.2B, 8B-A1B), LFM3 1.7B, Qwen3.5 (0.8B to 9B), Gemma 4 (E2B, E4B, 12B, 26B A4B), Granite 4.2, Ministral 3, MiniCPM5 (1B, 2B, 15B-A2.5B), SmolLM3, Olmo 3, Nemotron 3.5 Bolt E4B, Inkling 2 Mini (for 24 GB), Qwen4 35B-A3B (large, for 32 to 48 GB), and Bonsai 2 4B, the ternary model that ships with QuickAI and starts with thinking turned off |
+| Reasoning | 13 | Models that think before they answer: LFM2.5 (1.2B Thinking, 2.6B, 24B-A2B), Nanbeige4.3 3B, K2 Horizon (3.7B, 7B), Ling 3.0 Tiny, Ministral 3 Reasoning, Ornith 1.5 9B, Bonsai 2.5 27B (ternary, 7.7 GB), gpt-oss 20B, Qwen3.8 27B (the one large model, for 32 GB) |
+| Code | 8 | Qwen2.5-Coder (0.5B, 1.5B, 7B: completion as you type), MiMo-V2.6 Distill 9B, Mellum2.1 Thinking, Devstral Small 2, Qwen3.6 35B-A3B and Flint 1.1 (both large, for 32 GB) |
+| Vision | 7 | LFM2.5-VL (450M, 1.6B, 3B), LFM3-VL 2B, MiniCPM-V 4.7 (1B, and 35B-A3B, large), Qwen3-VL 8B. Qwen3.5 and Gemma 4 on the Chat page also read images, and the *Read pictures* task finds them |
 | Documents | 7 | OCR and document models: Granite Docling, MiniCPM-OCR, OvisOCR2, LightOnOCR-2, PaddleOCR-VL, GLM-OCR, Granite Vision |
-| Audio | 5 | Models that listen: Qwen3-ASR (0.6B, 1.7B), Granite Speech 5.0, Voxtral Mini, Ultravox (Gemma 4 E2B and E4B on the Chat page also accept audio) |
-| Translation | 6 | Hy-MT2 (1.8B, 7B), Index-Translate (2B, 9B) and TranslateGemma (4B, 12B; Ollama only) |
+| Audio | 6 | Models that listen: Qwen3-ASR (0.6B, 1.7B), Granite Speech 5.0, LFM3-Audio 2B, Voxtral Mini, Ultravox (Gemma 4 E2B and E4B on the Chat page also accept audio) |
+| Translation | 7 | Hy-MT3 (1.8B, 7B, and 30B-A3B, large), Index-Translate (2B, 9B) and TranslateGemma (4B, 12B; Ollama only) |
 | Embedding | 11 | EmbeddingGemma (300M, 2), BGE small, Nomic Embed v1.5, LFM2.5 Embedding, Qwen3 Embedding (0.6B, 4B, 8B), Harrier OSS v1 0.6B, all-MiniLM, and a reranker (Qwen3 Reranker 0.6B) |
 
-Including Video's (section 3 of [comfyui.md](comfyui.md)), there are nine documents with 77 models. 73 are offered for llama.cpp (as files
-from Hugging Face) and 37 for Ollama (as a name to pull), 34 for both. By the size of their smallest button, 49 are small, 25 medium and 3
-large: the list focuses on small and medium models, with one large model on the pages where large models are clearly better (Reasoning, Code,
-Vision). The 17 models shown under "Start here" cover each need with one or two models.
+Including Video's (section 3 of [comfyui.md](comfyui.md)), there are nine documents with 86 models. 82 are offered for llama.cpp (as files
+from Hugging Face) and 43 for Ollama (as a name to pull), 40 for both. By the size of their smallest button, 52 are small, 28 medium and 6
+large: the list focuses on small and medium models, with one or two large models on the pages where large models are clearly better (Chat,
+Reasoning, Code, Vision, Translation). The 18 models shown under "Start here" cover each need with one or two models, and Qwen4 35B-A3B, which
+the first page picks on a computer that has the memory for it.
+
+**How the list was refreshed on 2026-12-13.** The user asked for Qwen 4. It needs a newer llama.cpp than the one that was pinned, and with
+the new pin (b12977, llama.cpp's stable release v1.1.1) the models released since October that the old one could not read can be listed too.
+The candidates were the GGUF repositories created since 2026-10-20 in the order of their downloads, less those whose safety training was
+removed, those that need a login, and those whose architecture the pinned release does not read (SenseNova-Loop 9B, GigaChat 4, Cohere
+Transcribe 2.0). A model was replaced by its own successor (Nanbeige4.2 3B by 4.3, Hy-MT2 by Hy-MT3) and the others were added alongside.
+Every other model was read again from the sites, and two that could no longer be downloaded at the commit the list named (LFM2.5 24B-A2B,
+Nemotron 3.5 Bolt E4B) can be again. Qwen 4 comes from the repository of bartowski, since those of Unsloth and ggml-org keep the weights in
+pieces, which this list does not offer. Left out: MedGemma 2 (a model for medicine, under terms of its own), and the models that make pictures
+or speech, which llama-server does not serve here.
 
 **How the list was refreshed on 2026-10-30.** Each page's models were compared with releases since the previous list, using independent
 results where available (Artificial Analysis's evaluation of small models run with llama.cpp, 2026-08-24, for Reasoning; the Open ASR
@@ -133,8 +144,8 @@ a newer model of its size performed clearly better (Llama 3.2 and 3.1, Phi-4-min
 Thinking, Phi-4-mini Reasoning, Nemotron 3 Nano, DeepSeek-R1-0528 (Qwen3 8B), Olmo 3 Think, Magistral Small, Seed-Coder, Qwen2.5-Coder 14B,
 Qwen3-Coder 30B-A3B, Devstral Small 2507, SmolVLM2, MiniCPM-V 4.6, Qwen3-VL 2B and 4B, HunyuanOCR, DeepSeek-OCR, LightOnOCR 1B, BGE-M3,
 mxbai-embed-large, Nomic Embed v2 MoE, Granite Speech 4.1). A model whose results are reported only by its maker was added alongside the
-model it may replace rather than in its place (Index-Translate alongside Hy-MT2). Left out for now: LFM3 and NVIDIA's Dory (architectures
-that llama.cpp b11889 does not support), Jina v5 embeddings (CC BY-NC 4.0), and models whose only GGUF files come from little-known uploaders.
+model it may replace rather than in its place (Index-Translate alongside Hy-MT2). Left out then: LFM3 (listed since December) and NVIDIA's Dory
+(architectures that llama.cpp b11889 does not support), Jina v5 embeddings (CC BY-NC 4.0), and models whose only GGUF files come from little-known uploaders.
 
 **Requirements for inclusion** (enforced by tests, J08): a maker, a license and a note; a commit and a SHA-256 for every file; for every
 model that reads images or listens, a projector in the list and the bundle that downloads it; a mode for embedding models; an architecture
@@ -217,8 +228,9 @@ size = 3320000000                 # what the pull downloads, from the registry
 ## 5. How the list is produced and kept accurate
 
 The documents are written by a tool the maintainers run, not by hand. From a short selection for each model (which model, which
-quantizations, and what to say about it), it reads the sites and writes the documents; it can also report what has changed since, without
-writing anything.
+quantizations, what to say about it, and the sampling its maker recommends, with the page that says so), it reads the sites and writes the
+documents; it can also report what has changed since, without writing anything. Nothing is added to a generated document by hand: the next
+build would drop it.
 
 Sources: **huggingface.co** (the repository's commit, its files with size and SHA-256, its license and architecture, and the first bytes of a
 file when the API reports it as a projector), **registry.ollama.ai** (the manifest of a tag: a pull's size is the sum of its layers,
@@ -244,7 +256,7 @@ repository, at a pinned commit, with the stated hashes, and of an architecture t
 
 ## 7. Verification
 
-All checks were run on 2026-10-07 (Linux, CPU only, the pinned llama.cpp b11007).
+The checks below were run on 2026-10-07 (Linux, CPU only, the llama.cpp pinned then, b11007), unless another date is given.
 
 - **Every model, by the tool** (section 5): the repository exists at its commit and requires no login; each file has the size and SHA-256
   that the hub reports (the hash of the file in LFS); the license appears on the model card (or on the card of the model it was derived
@@ -256,8 +268,8 @@ All checks were run on 2026-10-07 (Linux, CPU only, the pinned llama.cpp b11007)
   started with them.
 - **The list as a document** (`p3_j08` and the rest of group J, `cargo test -p quickai-core --test p3_catalog` and the application's
   `app/engine.rs`): it loads without warnings; every category has at least three models; every pin is a commit; every model that reads
-  images or listens has its projector and the bundle that downloads it; 8 to 16 models are marked "Start here", with one for each need; no
-  more than a twentieth of the models are large; and exactly one model is marked as the one the packages ship.
+  images or listens has its projector and the bundle that downloads it; 8 to 18 models are marked "Start here", with one for each need; no
+  more than a tenth of the models are large; and exactly one model is marked as the one the packages ship.
 - **The window and the effect of each click, by the GUI test suite, which the maintainers keep outside this repository**, against a fake
   Hugging Face and a fake `llama-server`: opening the window contacts no site; the categories and their counts; search terms; the two rows of
   a model with a projector; the bundled download as one job and the model alone as another; a file that does not match the list is rejected
@@ -303,6 +315,29 @@ All checks were run on 2026-10-07 (Linux, CPU only, the pinned llama.cpp b11007)
 circle on white for a flag, and the sentence contains "red"). The one exception failed only the first phrasing, and a recording can be
 queried in more than one way: Voxtral Mini answers "I'm unable to transcribe audio" to *Transcribe this audio.* but transcribes the sentence
 exactly when asked *Write down the words that are spoken, exactly.* (engine-facts L23), which its note now states.
+
+- **The models that came on 2026-12-13, and the one the packages ship, actually run** in the same way on the new pin (llama.cpp b12977, CPU
+  only, context 4096, each file verified against its hash), each with the sampling the list gives it. Where the model thinks, it was asked
+  once with thinking and once without; where it calls tools, it was asked to write a file with a tool it was given:
+
+| Model | File | Asked | Answer |
+|---|---|---|---|
+| Qwen4 35B-A3B | IQ2_M, 25.5 GB | the capital of France; 17 * 23, thinking; a file written with a tool; the colour of a circle | `The capital of France is Paris.`; `391`; the right call; `red` |
+| Bonsai 2 4B (ships with QuickAI) | Q2_0, 1.2 GB | the capital of France; a file written with a tool; the colour of a circle | `The capital of France is Paris.`; the right call; `red` |
+| Bonsai 2.5 27B | Q2_0, 7.7 GB | the capital of France; 17 * 23, thinking; a file written with a tool; the colour of a circle | `The capital of France is Paris.`; `391`; the right call; `Red` |
+| MiniCPM5 15B-A2.5B | Q4_K_M, 9.1 GB | the capital of France; 17 * 23, thinking; a file written with a tool | `The capital of France is Paris.`; `391`; the right call |
+| Inkling 2 Mini | IQ4_XS, 15.1 GB | the capital of France; 17 * 23; a file written with a tool; the colour of a circle | `The capital of France is Paris.`; `391`; the right call; `Red` |
+| Nanbeige4.3 3B | Q4_K_M, 2.8 GB | the capital of France; 17 * 23, thinking; a file written with a tool | `The capital of France is Paris.`; `391`; the right call |
+| LFM3 1.7B | Q4_K_M, 1.1 GB | the capital of France; a file written with a tool | `The capital of France is Paris.`; the right call |
+| LFM3-VL 2B | Q4_K_M, 1.1 GB | the capital of France; 17 * 23, thinking; the colour of a circle | `The capital of France is Paris.`; `391`; `Red` |
+| LFM3-Audio 2B | Q4_K_M, 1.1 GB | the words of the JFK sample, exactly | `A man is speaking, saying, "And so, my fellow Americans, ask not what your country can do for you. Ask what you can do for your country."` |
+| Hy-MT3 1.8B | Q4_K_M, 1.3 GB | a sentence into French | `Le temps est agréable aujourd'hui.` |
+
+  Qwen4 35B-A3B ran on a computer with 31 GB of memory, held to 17 GB for the run: the weights that did not fit were read from the drive as
+  they were needed, and it wrote 7 to 9 tokens a second. Inkling 2 Mini thought each time, also when it was asked not to: its template reads
+  an effort (`reasoning_effort`) and not the switch QuickAI sends, and its note says that it always thinks. Not run: Hy-MT3 7B and 30B-A3B,
+  and Flint 1.1.
+
 - **By the application's own code, through the window's button** (`p3_j23`, run by hand, about 2.3 GB): the smallest model of each of five
   kinds (a chat model, an embedding model, a reranker, an image model with its projector, and a speech model with its projector) is
   downloaded with the button of its row; the weights appear in the picker; the Start button starts the model; the command line contains
@@ -321,9 +356,9 @@ revealed it. `p3_j24` (every card of the shipped list is complete, for both engi
 or outside it; this test fails on the old layout in all three) and `p3_j24c` (a new page starts at its top) now cover it in the
 application's tests, and two cases of the GUI tests cover it from outside (both fail on a build with the old layout).
 
-**What this does not show:** that every one of the 81 models loads and answers. The real runs above cover the models that were inexpensive to
+**What this does not show:** that every one of the 86 models loads and answers. The real runs above cover the models that were inexpensive to
 download or whose family could fail in ways the metadata cannot reveal (a projector, a mode, a new architecture, a different chat template);
-the other 52 are covered by the checks in the first two points and by a model of their family having run (a Qwen3.5 0.8B with its projector
+the others are covered by the checks in the first two points and by a model of their family having run (a Qwen3.5 0.8B with its projector
 was also run earlier and read an image: L19). The Ollama names were checked against the registry but not pulled (pulling is what the Ollama
 search already does, and a GUI test case does so for real). The runs were CPU-only and Linux-only.
 

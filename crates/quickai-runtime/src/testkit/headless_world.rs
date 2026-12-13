@@ -71,7 +71,7 @@ pub struct World {
     pub github: FakeGithub,
     /// The port the stand-in engine is told to listen on.
     pub port: u16,
-    /// The release the patched document says was tested: the newest of the world's (the shipped one's, b11889, is
+    /// The release the patched document says was tested: the newest of the world's (the shipped one's is
     /// not among them, and would be asked for by its tag).
     pub tested: String,
 }

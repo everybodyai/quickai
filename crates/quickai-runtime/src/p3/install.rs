@@ -1221,13 +1221,13 @@ fn p3_z38_a_llamacpp_install_killed_midway_leaves_nothing_listed_either() {
 
 // ---- the real archive (by hand) -------------------------------------------------------------------------
 
-/// The sha256 the document pins for `ollama-linux-amd64.tar.zst` of v0.35.1 (engine-facts.md, O17).
+/// The sha256 the document pins for `ollama-linux-amd64.tar.zst` of v0.40.22 (engine-facts.md).
 #[cfg(unix)]
-const REAL_LINUX_PIN: &str = "9fcd79ac4575b2bd31b992eee18b1000c8ad126b451627c8f8cd091714cfbb10";
+const REAL_LINUX_PIN: &str = "6145ff43ff5238ad5ff4ddec271f45ab87e6f068dd6be8c288b95417e78c4bc2";
 
-/// Installs the real 1.44 GB archive the way the application will: through the server, with its
-/// digest checked against the pin, the CUDA libraries left out (102 MB instead of 2.2 GB), the real
-/// binary run as the smoke test; then again with everything, to see how long the 2.2 GB take.
+/// Installs the real 1.68 GB archive the way the application will: through the server, with its
+/// digest checked against the pin, the CUDA libraries left out (127 MB instead of 2.7 GB), the real
+/// binary run as the smoke test; then again with everything, to see how long the 2.7 GB take.
 #[cfg(unix)]
 #[test]
 #[ignore = "manual: needs the real ollama-linux-amd64.tar.zst (QUICKAI_REAL_OLLAMA_ARCHIVE=<path>)"]
@@ -1282,9 +1282,9 @@ fn p3_z39_the_real_ollama_archive_installs_through_the_pipeline() {
             .output()
             .unwrap();
         assert!(
-            String::from_utf8_lossy(&out.stdout).contains("0.35.1")
-                || String::from_utf8_lossy(&out.stderr).contains("0.35.1"),
-            "the installed binary does not report v0.35.1"
+            String::from_utf8_lossy(&out.stdout).contains("0.40.22")
+                || String::from_utf8_lossy(&out.stderr).contains("0.40.22"),
+            "the installed binary does not report v0.40.22"
         );
         assert_eq!(entries(&root), ["v1"]);
         assert!(took < Duration::from_secs(300), "{name}: took {took:?}");

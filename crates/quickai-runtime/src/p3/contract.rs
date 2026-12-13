@@ -139,7 +139,7 @@ fn p3_c03_the_recordings_show_what_a_real_pull_looks_like() {
     // a layer is announced with its total a few times before a single byte has moved
     let first_layer = &pull[1];
     assert!(first_layer["total"].is_u64() && first_layer.get("completed").is_none());
-    // many lines have no `completed`, and the small layers never get one
+    // many lines have no `completed`, and a small layer can end without ever having one
     let with = pull.iter().filter(|l| l.get("completed").is_some()).count();
     assert!(
         with > 0 && with < pull.len(),
@@ -151,7 +151,7 @@ fn p3_c03_the_recordings_show_what_a_real_pull_looks_like() {
         .filter(|l| {
             l["digest"]
                 .as_str()
-                .is_some_and(|d| d.contains("548455b72658"))
+                .is_some_and(|d| d.contains("85011998c600"))
         })
         .count();
     assert!(small >= 2);
@@ -159,7 +159,7 @@ fn p3_c03_the_recordings_show_what_a_real_pull_looks_like() {
         .iter()
         .filter(|l| l["digest"]
             .as_str()
-            .is_some_and(|d| d.contains("548455b72658")))
+            .is_some_and(|d| d.contains("85011998c600")))
         .all(|l| l.get("completed").is_none()));
 
     // the big layer's last `completed` is short of its total: only `success` means done
@@ -197,8 +197,15 @@ fn p3_c03_the_recordings_show_what_a_real_pull_looks_like() {
         .filter(|l| l.get("total").is_some())
         .all(|l| l["completed"] == l["total"]));
 
-    // and the only host a real pull contacted was the registry
-    assert_eq!(rec.egress, ["registry.ollama.ai:443"]);
+    // and the only hosts a real pull contacted were the registry and the storage it sends the files from (O30)
+    let hosts: Vec<&str> = rec
+        .egress
+        .iter()
+        .filter(|h| !h.ends_with(".r2.cloudflarestorage.com:443"))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(hosts, ["registry.ollama.ai:443"]);
+    assert_eq!(rec.egress.len(), 2, "{:?}", rec.egress);
 }
 
 #[test]

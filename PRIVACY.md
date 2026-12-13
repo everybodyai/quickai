@@ -352,7 +352,7 @@ chat. It connects only when you press a button, or press Enter in an input box, 
   application, and **Recommended** (in the Models menu) opens the complete list. Opening, searching and closing these
   lists contacts no one. A button in the list downloads what it describes (see below) from the host the list names:
   Hugging Face for files, and, for Ollama, the model is pulled by Ollama itself from its registry
-  (`registry.ollama.ai`). Every file is verified against the SHA-256 checksum held in the list, and a file that does
+  (`registry.ollama.ai`, which redirects the files to `*.r2.cloudflarestorage.com`). Every file is verified against the SHA-256 checksum held in the list, and a file that does
   not match is deleted.
 - **Downloading a model.** The download button of a search result or suggestion, or a link pasted into the **Add a
   model** box. The file is requested from that address: Hugging Face for search results, or the address you entered.
@@ -394,9 +394,10 @@ chat. It connects only when you press a button, or press Enter in an input box, 
   a search.
 - **Pulling an Ollama model.** A name with a tag typed into the **Add a model** box with Ollama selected (`qwen3:4b`,
   or a Hugging Face reference such as `hf.co/user/repo`) is pulled only when you press Enter. QuickAI asks the local
-  Ollama to pull it, and **Ollama** then contacts its registry, `registry.ollama.ai`, or, for an `hf.co/` reference,
-  Hugging Face: `hf.co` and the servers that deliver the files, `*.cdn.hf.co` (both measured with a real Ollama, which
-  contacted nothing else). Those servers see your IP address and the model name. A size selected in the results of the
+  Ollama to pull it, and **Ollama** then contacts its registry, `registry.ollama.ai`, and the Cloudflare storage to which
+  the registry redirects the files, `*.r2.cloudflarestorage.com`, or, for an `hf.co/` reference, Hugging Face: `hf.co`
+  and the servers that deliver the files, `*.cdn.hf.co` (both measured with a real Ollama, which contacted nothing
+  else). Those servers see your IP address and the model name. A size selected in the results of the
   search above is pulled in the same way, as `name:size`. Selecting Ollama does not in itself pull, list or start
   anything.
 - **Strata builds.** With Strata selected, **Look up Strata builds** in Settings asks GitHub's API (`api.github.com`) for

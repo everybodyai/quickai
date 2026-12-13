@@ -150,7 +150,7 @@ fn p3_o61_the_newest_release_and_a_backend_the_card_can_run() {
     let r = common::shipped_registry(&[]);
     let llama = r.engine("llamacpp").expect("llama.cpp");
     // the document's tested release (WP4.31) is not one of these
-    assert_eq!(quickai_core::acquire::tested_tag(llama), Some("b11889"));
+    assert_eq!(quickai_core::acquire::tested_tag(llama), Some("b12977"));
     let rows = [
         ("b12", "llama-b12-bin-ubuntu-x64.tar.gz", false, false), // names no backend
         (

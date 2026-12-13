@@ -50,7 +50,7 @@ env = [ { name = "LD_LIBRARY_PATH", prepend = "${runtime.dir}", sep = ":" } ]
 group = false
 stop = { policy = "kill" }
 # The options QuickAI passes, by every name llama-server knows them by and the variable that sets each (its --help,
-# b11889). The person's own arguments and lines of environment win: one that names an option below, by any of its
+# b12977). The person's own arguments and lines of environment win: one that names an option below, by any of its
 # names, as --no-..., or by its variable, takes the place of QuickAI's, and the log says so. The port stays QuickAI's,
 # since QuickAI reaches the server through it (the Port field changes it).
 option = [
@@ -87,11 +87,12 @@ on_timeout = "wait"
 
 [acquire]
 root = "${data}/llama-bin"
-# Every CI build is a GitHub prerelease: there is no separate stable release with binaries attached.
+# Every CI build is a GitHub prerelease. A stable release (v1.1.1) has no binaries attached: its `nightly-tag.txt` names
+# the build that is the same commit.
 feed = { use = "github_release", repo = "ggml-org/llama.cpp", per_page = 10, show = 5, prereleases = true }
-# offered first, and what "Install llama.cpp" takes: the release the packages ship,
-# the first that runs Bonsai 2's ternary weights (Q2_0 with the Hadamard runtime, llama.cpp #29600)
-tested = { tag = "b11889" }
+# offered first, and what "Install llama.cpp" takes: the release the packages ship. It is llama.cpp's stable v1.1.1, the
+# first that runs Qwen 4 (#33626); Bonsai 2's ternary weights (Q2_0 with the Hadamard runtime, #29600) run from b11889
+tested = { tag = "b12977" }
 # A `cudart-*` file is the CUDA runtime alone, with no llama-server inside it.
 assets = { by = "keywords", ext = [".zip", ".tar.gz"], exclude = ["cudart"], os = { windows = ["win"], macos = ["macos", "osx"], linux = ["ubuntu", "linux"] }, arch = { x86_64 = ["x64", "x86_64", "amd64"], aarch64 = ["arm64", "aarch64"] }, label = "${tag}-${stem}" }
 install = { use = "archive", binary = { name = "llama-server", search_depth = 4 }, chmod = true }
