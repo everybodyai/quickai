@@ -359,6 +359,46 @@ pub(super) fn families(
 /// rest.
 const COLUMNS: [f32; 4] = [0.31, 0.11, 0.25, 0.12];
 
+/// What is under way for a row, on a line of its own under it: how far along it is, what is said of it, and all of that
+/// in full for the hover, as the line is cut at the end of the row.
+struct Going {
+    id: String,
+    fraction: Option<f32>,
+    said: String,
+}
+
+/// How long is left, as an estimate is said.
+fn left_words(left: std::time::Duration) -> String {
+    let minutes = left.as_secs().div_ceil(60);
+    match minutes {
+        0 | 1 => "less than a minute left".to_string(),
+        2..=59 => format!("about {minutes} min left"),
+        _ => format!("about {} h {:02} min left", minutes / 60, minutes % 60),
+    }
+}
+
+/// What a download of a row's files says: how much is in, how long is left, and the file that comes now with how fast.
+fn download_words(job: &crate::jobs::Job<String>) -> String {
+    let so_far = match job.total.filter(|t| *t > 0) {
+        Some(total) => format!(
+            "{} {} of {}",
+            job.verb,
+            format_bytes(job.downloaded),
+            format_bytes(total)
+        ),
+        None => format!("{} {}", job.verb, format_bytes(job.downloaded)),
+    };
+    [
+        Some(so_far),
+        job.left().map(left_words),
+        Some(job.detail().unwrap_or(&job.label).to_string()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
 /// A cell of a row, `width` wide, its content at the left.
 fn cell(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
     ui.allocate_ui_with_layout(
@@ -545,25 +585,34 @@ impl App {
                 row.prepared = row.prepares && self.prepared_for(&entry.configuration).is_some();
             }
         }
-        // the row says Strata's step (`Strata prepares the files · Making the pack`), with how far along it is when it says
+        // under the row: Strata's step (`Strata prepares the files · Making the pack`), with how far along it is when it says
         let preparing = self.preparing.as_ref().map(|p| {
             let step = p.job.detail().unwrap_or("Preparing").to_string();
-            let line = match p.job.fraction() {
-                Some(f) if f > 0.0 => format!("{step} · {}%", (f * 100.0).floor() as u32),
-                _ => step,
+            let fraction = p.job.fraction().filter(|f| *f > 0.0);
+            let said = match fraction {
+                Some(f) => format!("{step} · {}%", (f * 100.0).floor() as u32),
+                None => step,
             };
-            (p.id.clone(), line)
+            Going {
+                id: p.id.clone(),
+                fraction,
+                said,
+            }
         });
         let failed = self.prepare_failed.clone();
         // where the files come from: Hugging Face, or a mirror the person chose for the repositories it has
         let sources = sources_of(&engine, self.values.map());
         let there = self.setup_in_use().map(|s| s.name.clone());
         let busy = self.download.is_some();
-        let getting = self.list_getting.clone().filter(|_| busy);
-        let progress = self
+        let getting = self
             .download
             .as_ref()
-            .map(|job| (job.progress_line(), job.fraction()));
+            .zip(self.list_getting.clone())
+            .map(|(job, id)| Going {
+                id,
+                fraction: job.fraction(),
+                said: download_words(job),
+            });
         let ram = self.ram_for_fit();
         let card = self.card_for_fit(ui.ctx());
         let in_use = self.configs.active.clone();
@@ -655,19 +704,13 @@ impl App {
                                         ui.label(theme::muted(row.licence.as_deref().unwrap_or("in its note")));
                                     });
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if getting.as_deref() == Some(row.id.as_str()) {
+                                        if getting.as_ref().is_some_and(|g| g.id == row.id) {
                                             if ui.small_button("Cancel").clicked() {
                                                 asked = Some(Asked::Cancel);
                                             }
-                                            if let Some((line, _)) = &progress {
-                                                ui.label(theme::muted(line).small());
-                                            }
-                                        } else if preparing.as_ref().is_some_and(|(id, _)| *id == row.id) {
+                                        } else if preparing.as_ref().is_some_and(|g| g.id == row.id) {
                                             if ui.small_button("Cancel").clicked() {
                                                 asked = Some(Asked::CancelPreparing);
-                                            }
-                                            if let Some((_, line)) = &preparing {
-                                                ui.label(theme::muted(line).small());
                                             }
                                         } else if row.missing == 0 && row.prepares && !row.prepared {
                                             let why_not = if cannot.is_some() {
@@ -732,6 +775,15 @@ impl App {
                                     });
                                 };
                                 ui.horizontal(line);
+                                // what is under way has a line of its own: beside the row's words there is no room for it
+                                if let Some(going) =
+                                    [&getting, &preparing].into_iter().flatten().find(|g| g.id == row.id)
+                                {
+                                    super::widgets::progress_bar(ui, going.fraction);
+                                    ui.add(egui::Label::new(theme::muted(&going.said).small()).truncate())
+                                        .on_hover_text(&going.said);
+                                    ui.add_space(2.0);
+                                }
                                 let y = ui.cursor().top();
                                 ui.painter().hline(ui.max_rect().x_range(), y, egui::Stroke::new(1.0, p.line));
                                 ui.add_space(2.0);
@@ -897,6 +949,7 @@ mod tests {
     struct Painted {
         text: String,
         at: egui::Pos2,
+        rect: egui::Rect,
     }
 
     /// The texts one frame of the page paints, with where each is, after `events`.
@@ -907,6 +960,7 @@ mod tests {
                 egui::epaint::Shape::Text(t) => into.push(Painted {
                     text: t.galley.text().to_string(),
                     at: t.pos + t.galley.rect.center().to_vec2(),
+                    rect: t.galley.rect.translate(t.pos.to_vec2()),
                 }),
                 _ => {}
             }
@@ -953,6 +1007,98 @@ mod tests {
             .filter(|t| (t.at.y - row.at.y).abs() < 6.0 && t.at.x > row.at.x)
             .map(|t| t.text.as_str())
             .collect()
+    }
+
+    /// The text nearest under the row `label`, of those that begin where the row does.
+    fn under_row<'a>(texts: &'a [Painted], label: &str) -> &'a str {
+        let row = texts
+            .iter()
+            .find(|t| t.text == label)
+            .expect("the row")
+            .rect;
+        texts
+            .iter()
+            .filter(|t| {
+                t.rect.top() >= row.bottom() - 1.0 && (t.rect.left() - row.left()).abs() < 2.0
+            })
+            .min_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+            .map(|t| t.text.as_str())
+            .expect("a text under the row")
+    }
+
+    /// No text of the page is painted over another.
+    fn apart(texts: &[Painted]) {
+        for (i, a) in texts.iter().enumerate() {
+            for b in &texts[i + 1..] {
+                let over = a.rect.intersect(b.rect);
+                assert!(
+                    over.width() <= 1.0 || over.height() <= 1.0,
+                    "{:?} is painted over {:?}",
+                    a.text,
+                    b.text
+                );
+            }
+        }
+    }
+
+    /// A download from the page is shown under its row, with a bar, and covers no column of the row, however long the
+    /// name of its file is (the user's picture of 2026-12-13: it was painted over the licence).
+    #[test]
+    fn a_download_is_said_under_its_row_and_not_over_it() {
+        let dir = crate::testkit::scratch("engine-list-download");
+        let mut app = strata_app(&dir);
+        app.list_card = CardProbe::Known(Some(24 * GB));
+        app.open_catalog();
+        let ctx = egui::Context::default();
+        page(&mut app, &ctx, Vec::new());
+        app.list_getting = Some(format!("strata-{FAMILY}-balanced"));
+        app.download = Some(crate::jobs::Job::spawn_cancellable(
+            "Qwen4-35B-A3B-Balanced.strata and 3 more files".into(),
+            "Downloading",
+            || {},
+            |send, cancel| {
+                send(crate::jobs::JobEvent::Progress {
+                    downloaded: 3 * GB,
+                    total: Some(12 * GB),
+                });
+                send(crate::jobs::JobEvent::Detail(
+                    "Qwen4-35B-A3B-Balanced-with-a-name-that-goes-on-and-on.strata · 16 connections · 85.2 MB/s".into(),
+                ));
+                while !cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            },
+        ));
+        let began = std::time::Instant::now();
+        while app.download.as_ref().is_some_and(|j| j.detail().is_none()) {
+            assert!(began.elapsed() < std::time::Duration::from_secs(10));
+            assert!(app.download.as_mut().unwrap().poll().is_none());
+        }
+        let texts = page(&mut app, &ctx, Vec::new());
+        let row = on_row(&texts, "Balanced");
+        assert!(
+            row.contains(&"Apache-2.0") && row.contains(&"Cancel") && row.len() == 5,
+            "the row keeps its words: {row:?}"
+        );
+        let under = under_row(&texts, "Balanced");
+        assert!(
+            under.starts_with("Downloading 3.0 GB of 12.0 GB · Qwen4-35B-A3B-Balanced"),
+            "{under}"
+        );
+        apart(&texts);
+        app.cancel_download();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_time_left_is_said_as_an_estimate() {
+        let said = |seconds| left_words(std::time::Duration::from_secs(seconds));
+        assert_eq!(said(0), "less than a minute left");
+        assert_eq!(said(60), "less than a minute left");
+        assert_eq!(said(61), "about 2 min left");
+        assert_eq!(said(59 * 60), "about 59 min left");
+        assert_eq!(said(59 * 60 + 1), "about 1 h 00 min left");
+        assert_eq!(said(5 * 3600 + 1), "about 5 h 01 min left");
     }
 
     /// E71: Strata's page of Recommended is its list: one family under the words its packs share, each pack a row with
@@ -1274,12 +1420,11 @@ mod tests {
                 .is_some_and(|p| p.job.detail().is_some())
             {
                 let texts = page(&mut app, &ctx, Vec::new());
-                assert!(
-                    on_row(&texts, "Compact")
-                        .contains(&"Strata prepares the files · Making the pack"),
-                    "{:?}",
-                    on_row(&texts, "Compact")
+                assert_eq!(
+                    under_row(&texts, "Compact"),
+                    "Strata prepares the files · Making the pack"
                 );
+                apart(&texts);
             }
         }
         assert_eq!(app.prepare_failed, None);

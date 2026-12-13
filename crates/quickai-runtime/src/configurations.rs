@@ -660,7 +660,7 @@ pub fn models_here(
                 })
                 .collect();
             // the files of the folders an engine keeps its files in by what they are (Strata's families), whatever they are
-            for place in quickai_core::models::folders(engine) {
+            for place in folders(registry, engine) {
                 files.extend(files_of_place(&user.join(place)));
             }
             ModelsHere::Files(files)
@@ -2395,6 +2395,63 @@ for = "openwebui"
         for pick in pack.configuration.models.iter().skip(1) {
             assert!(files.contains(pick.source.label()), "{files}");
         }
+    }
+
+    /// The same for every pack of Strata's list, whatever folder its family is in: the document names one of them, and the
+    /// list the others (the picture reader and the draft layer of Inkling 2 Mini were said to be missing, 2026-12-13).
+    #[test]
+    fn the_files_of_every_pack_of_stratas_list_are_found_in_its_folder() {
+        let dir = scratch("files-of-every-pack");
+        let registry = build_registry(&dirs_in(&dir));
+        let facts = quickai_core::plan::HostFacts {
+            data_dir: dir.join("data").display().to_string(),
+            ..quickai_core::plan::HostFacts::default()
+        };
+        let own: BTreeMap<String, Value> = [(
+            "strata.models_dir".to_string(),
+            Value::from(dir.join("mine").display().to_string()),
+        )]
+        .into();
+        let packs = listed(&registry, "strata");
+        assert!(packs.len() > 50, "{}", packs.len());
+        for pack in &packs {
+            for pick in &pack.configuration.models {
+                let folder = dir.join("mine").join(pick.into.as_deref().unwrap_or(""));
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::File::create(folder.join(pick.source.label()))
+                    .unwrap()
+                    .set_len(pick.size.unwrap())
+                    .unwrap();
+            }
+        }
+        let models = models_here(
+            &registry,
+            &dir.join("bundled"),
+            &|e| models_dir_of(e, &own, &facts, &dir.join("models")),
+            &BTreeMap::new(),
+        );
+        let inv = inventory(
+            &registry,
+            &host(),
+            &Installed::new(),
+            &models,
+            Now {
+                running: &BTreeSet::new(),
+                busy_ports: BTreeSet::new(),
+                first_addresses: BTreeMap::new(),
+            },
+            &|_| true,
+        );
+        for pack in &packs {
+            let report = review(&registry, &pack.configuration, &[], &inv, false);
+            let missing: Vec<_> = report
+                .notes
+                .iter()
+                .filter(|n| n.id.starts_with("model_") || n.id.starts_with("files_"))
+                .collect();
+            assert!(missing.is_empty(), "{}: {missing:?}", pack.file);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

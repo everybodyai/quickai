@@ -335,6 +335,8 @@ while not (os.path.isfile(os.path.join(here, "setup.py")) and os.path.isfile(os.
         sys.exit("QuickAI: the setup of Strata's Terminal is not beside " + sys.executable)
     here = os.path.dirname(here)
 sys.argv[0] = os.path.join(here, "setup.py")
+# as Python does for a program it starts itself: the setup's own modules (`strata_control`) are beside it
+sys.path.insert(0, here)
 words = dict(zip(sys.argv, sys.argv[1:]))
 config = "strata-%s-%s.json" % (words.get("--family", ""), words.get("--model", "").lower())
 config = os.path.join(os.path.dirname(os.path.abspath(__file__)), config)
@@ -377,3 +379,9 @@ hint = "Strata's engine for this graphics card is not installed. Install it agai
 [[diagnostic]]
 when = { log_matches = '(?i)out of memory|cudaErrorMemoryAllocation|hipErrorOutOfMemory' }
 hint = "The model does not fit in the graphics card's memory with this context. Pick a smaller pack or a shorter context."
+
+# Strata says only that its engine ended (`foreground service failed (EngineDied)`); the engine's own words are in the
+# log its run config names, beside it.
+[[diagnostic]]
+when = { log_matches = 'foreground service (failed|startup failed)' }
+hint = "Strata's engine ended. What it said last is in the log of this model, the newest .log file in ${data}/strata/install."

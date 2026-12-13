@@ -1815,9 +1815,12 @@ fn p3_e81_the_conversations_of_inkling_are_kept_on_the_drive_only_when_the_perso
     let terminal = root.join("terminal");
     std::fs::create_dir_all(terminal.join("python/bin")).unwrap();
     std::fs::write(terminal.join("VERSION"), "0.1.79").unwrap();
+    // the setup takes its own modules from the folder it is in, as Strata's does (a person's run of 2026-12-13 ended there)
+    std::fs::create_dir_all(terminal.join("strata_control")).unwrap();
+    std::fs::write(terminal.join("strata_control/acquisition.py"), "").unwrap();
     std::fs::write(
         terminal.join("setup.py"),
-        "import json, os, sys\nif __name__ == '__main__':\n    w = dict(zip(sys.argv, sys.argv[1:]))\n    name = 'strata-%s-%s.json' % (w['--family'], w['--model'].lower())\n    json.dump({'model_name': 'x'}, open(os.path.join(os.environ['STRATA_INSTALL_DIR'], name), 'w'))\n    sys.exit(int(os.environ.get('ENDS', '0')))\n",
+        "import json, os, sys\nfrom strata_control import acquisition\nif __name__ == '__main__':\n    w = dict(zip(sys.argv, sys.argv[1:]))\n    name = 'strata-%s-%s.json' % (w['--family'], w['--model'].lower())\n    json.dump({'model_name': 'x'}, open(os.path.join(os.environ['STRATA_INSTALL_DIR'], name), 'w'))\n    sys.exit(int(os.environ.get('ENDS', '0')))\n",
     )
     .unwrap();
     let install = root.join("data/strata/install");

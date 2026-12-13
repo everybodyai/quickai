@@ -930,6 +930,23 @@ fn p3_e14_the_documents_diagnostic_rules_match_the_log_and_say_what_to_do() {
         "{big:?}"
     );
     assert!(llama(&["main: server is listening on http://127.0.0.1:8080"]).is_empty());
+    // Strata says only that its engine ended, and not why: its log does, in the folder the hint names
+    let mut facts = facts();
+    facts.data_dir = "/home/me/.quickai".into();
+    let ended = advice(
+        &registry,
+        &Selection::new("strata"),
+        &facts,
+        &["strata: foreground service failed (EngineDied)".to_string()],
+        Some("starting"),
+    );
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    assert!(
+        ended[0]
+            .text
+            .ends_with("the newest .log file in /home/me/.quickai/strata/install."),
+        "{ended:?}"
+    );
 }
 
 // ---- the settings file -----------------------------------------------------------------------------
