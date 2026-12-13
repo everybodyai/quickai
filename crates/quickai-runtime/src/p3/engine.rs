@@ -130,6 +130,7 @@ fn p3_e01_the_embedded_set_has_an_ollama_engine_that_loads_clean() {
             "registry.ollama.ai",
             "*.r2.cloudflarestorage.com",
             "hf.co",
+            "huggingface.co",
             "*.cdn.hf.co"
         ],
         "the hosts a real pull was seen to contact (X05)"

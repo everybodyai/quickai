@@ -395,9 +395,9 @@ chat. It connects only when you press a button, or press Enter in an input box, 
 - **Pulling an Ollama model.** A name with a tag typed into the **Add a model** box with Ollama selected (`qwen3:4b`,
   or a Hugging Face reference such as `hf.co/user/repo`) is pulled only when you press Enter. QuickAI asks the local
   Ollama to pull it, and **Ollama** then contacts its registry, `registry.ollama.ai`, and the Cloudflare storage to which
-  the registry redirects the files, `*.r2.cloudflarestorage.com`, or, for an `hf.co/` reference, Hugging Face: `hf.co`
-  and the servers that deliver the files, `*.cdn.hf.co` (both measured with a real Ollama, which contacted nothing
-  else). Those servers see your IP address and the model name. A size selected in the results of the
+  the registry redirects the files, `*.r2.cloudflarestorage.com`, or, for an `hf.co/` reference, Hugging Face: `hf.co`,
+  `huggingface.co`, to which it redirects, and the servers that deliver the files, `*.cdn.hf.co` (both measured with a
+  real Ollama, which contacted nothing else). Those servers see your IP address and the model name. A size selected in the results of the
   search above is pulled in the same way, as `name:size`. Selecting Ollama does not in itself pull, list or start
   anything.
 - **Strata builds.** With Strata selected, **Look up Strata builds** in Settings asks GitHub's API (`api.github.com`) for

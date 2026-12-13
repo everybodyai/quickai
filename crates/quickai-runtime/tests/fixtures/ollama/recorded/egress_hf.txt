@@ -1,2 +1,3 @@
 hf.co:443
+huggingface.co:443
 us.aws.cdn.hf.co:443
