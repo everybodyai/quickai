@@ -78,9 +78,11 @@ def strata_tables(terminal):
     """Strata's Qwen4 module, imported for its tables, and where its own files are hosted."""
     sys.path.insert(0, terminal)
     try:
-        from strata_control import qwen4_family  # noqa: PLC0415 - Strata's own module, found only once the path is known
+        from strata_control import qwen4_family, qwen4_fit  # noqa: PLC0415 - Strata's own modules, found only once the path is known
     except ImportError as e:
         fail(f"{terminal} has no strata_control.qwen4_family ({e})")
+    global FIT
+    FIT = qwen4_fit
     sources = json.load(open(os.path.join(terminal, "data", "qwen4-sources.json"), encoding="utf-8"))
     if sources.get("released") is not True:
         fail("Strata's Qwen4 builds are not released at this tag (data/qwen4-sources.json)")
@@ -229,6 +231,24 @@ def qwen4_packs(q4, strata_repo, strata_revision):
     return packs
 
 
+FIT = None  # Strata's strata_control.qwen4_fit, once imported
+
+
+def fit_of(build):
+    """(card GB, memory GB, context) by Strata's own rule (qwen4_fit) at its default context and cache format: the video
+    memory that holds the build whole, and the computer's memory beside such a card (the per-layer table and the system's
+    reserve, as Strata's advice counts it). GB of 1024^3 bytes, rounded up to a tenth."""
+    import math  # noqa: PLC0415
+    ctx = FIT.DEFAULT_CONTEXT
+    if build in FIT.BUILD_BYTES:
+        card = FIT.vram_need_gib(build, ctx, vision=False, mtp=True, kv="int8")
+        memory = FIT.ple_gib("Q4") + FIT.OS_RESERVE_GIB
+    else:
+        card, memory, _mode = FIT.gguf_plan(1e9, 1e9, ctx=ctx, mtp=True, kv="int8", build=build)
+    up = lambda gib: math.ceil(gib * 10 - 1e-9) / 10  # noqa: E731
+    return up(card), up(memory), ctx
+
+
 def slug(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
@@ -254,6 +274,7 @@ def document(family, build, files, built, licence, tag, commit):
         "",
         "[meta]",
         f"note = {toml_string(note)}",
+        "fit = {{ card_gb = {}, memory_gb = {}, context = {} }}".format(*fit_of(build)),
     ]
     for f in files:
         lines += [

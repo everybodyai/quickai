@@ -179,6 +179,8 @@ pub struct App {
     download_source: Option<DownloadSource>,
     /// The configuration of the engine's list whose files the download that is going gets (C238 S3b).
     list_getting: Option<String>,
+    /// The memory of this computer's largest card, asked of its driver for the page of an engine's list.
+    list_card: engine_list::CardProbe,
     /// What the models area of an engine that runs on its own holds besides its models: the folder a
     /// file given by hand goes in, and what the last fetch did.
     bench: workbench::Bench,
@@ -532,6 +534,7 @@ impl App {
             download: None,
             download_source: None,
             list_getting: None,
+            list_card: engine_list::CardProbe::default(),
             lookup: LookupView::default(),
             catalog: catalog_view::CatalogView::default(),
             total_ram_bytes,

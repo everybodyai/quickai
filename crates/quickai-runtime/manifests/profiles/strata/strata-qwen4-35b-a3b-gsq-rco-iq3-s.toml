@@ -8,6 +8,7 @@ engine = "strata"
 
 [meta]
 note = "Qwen4-35B-A3B, ISTA-DASLab's GSQ-RCO IQ3_S GGUF, 3.50 bits a weight, supported by the community: the largest of ISTA's builds, for cards of 24 GB or more, with its own draft layer. 36.6 GB of files from Hugging Face, each checked against the SHA-256 Strata pins; Strata prepares them after the download. Licence: Apache-2.0."
+fit = { card_gb = 19.1, memory_gb = 26.3, context = 131072 }
 
 [[model]]
 role = "main"

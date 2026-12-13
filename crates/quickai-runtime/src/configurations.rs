@@ -529,6 +529,8 @@ pub struct Host {
     pub ram_bytes: u64,
     /// Lower-case makers (`amd`, `nvidia`).
     pub gpu_vendors: Vec<String>,
+    /// The memory of the largest graphics card of its own, when it is known.
+    pub card_bytes: Option<u64>,
 }
 
 impl Host {
@@ -538,6 +540,7 @@ impl Host {
             arch: std::env::consts::ARCH.to_string(),
             ram_bytes: machine.ram_bytes,
             gpu_vendors: machine.gpu_vendors.clone(),
+            card_bytes: None,
         }
     }
 
@@ -624,21 +627,69 @@ pub fn models_here(
             let hide = quickai_core::lookup::bundle::companion_patterns(
                 quickai_core::models::bundles(engine),
             );
-            ModelsHere::Files(
-                crate::models::discover_all(bundled_dir, &user_dir_of(engine), &hide)
-                    .into_iter()
-                    .map(|m| FileHere {
-                        name: m.filename,
-                        size: m.size_bytes,
-                    })
-                    .collect(),
-            )
+            let user = user_dir_of(engine);
+            let mut files: Vec<FileHere> = crate::models::discover_all(bundled_dir, &user, &hide)
+                .into_iter()
+                .map(|m| FileHere {
+                    name: m.filename,
+                    size: m.size_bytes,
+                })
+                .collect();
+            // the files of the folders an engine keeps its files in by what they are (Strata's families), whatever they are
+            for place in quickai_core::models::folders(engine) {
+                files.extend(files_of_place(&user.join(place)));
+            }
+            ModelsHere::Files(files)
         } else {
             ModelsHere::Unknown
         };
         out.insert(engine.id.clone(), value);
     }
     out
+}
+
+/// The whole files of a folder of the models folder, with their sizes: not a download that goes on (`.part` and the
+/// files beside it).
+fn files_of_place(folder: &Path) -> Vec<FileHere> {
+    let Ok(read) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    read.flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let meta = entry.metadata().ok()?;
+            (meta.is_file() && !name.contains(".part")).then_some(FileHere {
+                name,
+                size: meta.len(),
+            })
+        })
+        .collect()
+}
+
+/// The models folder of `engine` as `values` say it: the person's own (`<engine>.models_dir`), else the folder the
+/// engine's document keeps its files in (Strata's, ComfyUI's), else `fallback`, QuickAI's.
+pub fn models_dir_of(
+    engine: &Engine,
+    values: &BTreeMap<String, Value>,
+    facts: &quickai_core::plan::HostFacts,
+    fallback: &Path,
+) -> PathBuf {
+    let key = format!("{}.models_dir", engine.id);
+    values
+        .get(&key)
+        .and_then(Value::as_str)
+        .filter(|dir| !dir.trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            // a blank folder is the default one
+            let mut selection = quickai_core::plan::Selection::new(&engine.id);
+            selection.values = values.clone();
+            selection.values.remove(&key);
+            quickai_core::models::files_dir(engine, &selection, facts)
+                .filter(|dir| !dir.trim().is_empty())
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| fallback.to_path_buf())
 }
 
 /// What is going on on this computer at this moment, for a review: which engines run, which of the ports a
@@ -695,6 +746,7 @@ pub fn inventory(
         os: host.os.clone(),
         arch: host.arch.clone(),
         ram_bytes: host.ram_bytes,
+        card_bytes: host.card_bytes,
         engines,
         busy_ports,
         companion_first: first_addresses,
@@ -1267,6 +1319,7 @@ mod tests {
             arch: "x86_64".into(),
             ram_bytes: 32 * 1024 * 1024 * 1024,
             gpu_vendors: vec!["amd".into()],
+            card_bytes: None,
         }
     }
 
@@ -2202,6 +2255,120 @@ for = "openwebui"
         alien.engine = "whispercpp".into();
         let report = choose(&registry, &settings, &alien, &here, &Installed::new()).unwrap_err();
         assert_eq!(report.stop().unwrap().id, "unknown_engine");
+    }
+
+    /// The files of an engine are looked for in its own models folder (Strata's, ComfyUI's, or the one the person named),
+    /// and in its families' folders: a pack of Strata whose files are all there has nothing missing (C238).
+    #[test]
+    fn the_files_of_an_engine_are_looked_for_in_its_own_folder_and_its_families() {
+        let dir = scratch("models-dir-of");
+        let dirs = dirs_in(&dir);
+        let registry = build_registry(&dirs);
+        let facts = quickai_core::plan::HostFacts {
+            data_dir: dir.join("data").display().to_string(),
+            ..quickai_core::plan::HostFacts::default()
+        };
+        let fallback = dir.join("models");
+        let engine = |id: &str| registry.engine(id).unwrap_or_else(|| panic!("{id}"));
+        let none = BTreeMap::new();
+        assert_eq!(
+            models_dir_of(engine("strata"), &none, &facts, &fallback),
+            dir.join("data").join("strata").join("models")
+        );
+        let mut own = BTreeMap::new();
+        own.insert(
+            "strata.models_dir".to_string(),
+            Value::from(dir.join("mine").display().to_string()),
+        );
+        assert_eq!(
+            models_dir_of(engine("strata"), &own, &facts, &fallback),
+            dir.join("mine")
+        );
+        let blank = [("strata.models_dir".to_string(), Value::from(" "))].into();
+        assert_eq!(
+            models_dir_of(engine("strata"), &blank, &facts, &fallback),
+            dir.join("data").join("strata").join("models")
+        );
+        assert_eq!(
+            models_dir_of(engine("llamacpp"), &none, &facts, &fallback),
+            fallback
+        );
+
+        // Compact's files in the family's folder of the person's own folder, one of them still being got
+        let pack = entry(&registry, "strata-qwen4-35b-a3b-compact").expect("Compact");
+        let family = dir.join("mine").join("qwen4-35b-a3b");
+        std::fs::create_dir_all(&family).unwrap();
+        let mut picks = pack.configuration.models.iter();
+        let first = picks.next().unwrap();
+        for pick in picks {
+            let ModelSource::File { name } = &pick.source else {
+                unreachable!()
+            };
+            std::fs::File::create(family.join(name))
+                .unwrap()
+                .set_len(pick.size.unwrap())
+                .unwrap();
+        }
+        let ModelSource::File { name: first_name } = &first.source else {
+            unreachable!()
+        };
+        std::fs::File::create(family.join(format!("{first_name}.part")))
+            .unwrap()
+            .set_len(10)
+            .unwrap();
+        let review_with = |values: &BTreeMap<String, Value>| {
+            let models = models_here(
+                &registry,
+                &dir.join("bundled"),
+                &|e| models_dir_of(e, values, &facts, &fallback),
+                &BTreeMap::new(),
+            );
+            let inv = inventory(
+                &registry,
+                &host(),
+                &Installed::new(),
+                &models,
+                Now {
+                    running: &BTreeSet::new(),
+                    busy_ports: BTreeSet::new(),
+                    first_addresses: BTreeMap::new(),
+                },
+                &|_| true,
+            );
+            review(&registry, &pack.configuration, &[], &inv, false)
+        };
+        let report = review_with(&own);
+        let missing = report.of("files_to_get");
+        assert_eq!(missing.len(), 1, "{:?}", report.notes);
+        assert_eq!(
+            missing[0]
+                .holes
+                .iter()
+                .find(|(k, _)| *k == "count")
+                .map(|(_, v)| v.as_str()),
+            Some("1")
+        );
+        // the last one comes, and nothing is missing; in QuickAI's own folder, everything is
+        std::fs::rename(
+            family.join(format!("{first_name}.part")),
+            family.join(first_name),
+        )
+        .unwrap();
+        std::fs::File::create(family.join(first_name))
+            .unwrap()
+            .set_len(first.size.unwrap())
+            .unwrap();
+        assert!(review_with(&own).of("files_to_get").is_empty());
+        let elsewhere = review_with(&none);
+        let missing = elsewhere.of("files_to_get");
+        assert_eq!(
+            missing[0]
+                .holes
+                .iter()
+                .find(|(k, _)| *k == "count")
+                .map(|(_, v)| v.as_str()),
+            Some(pack.configuration.models.len().to_string().as_str())
+        );
     }
 
     #[test]

@@ -30,6 +30,18 @@ pub(super) struct Row {
     pub missing: u64,
     /// The download of the files that are not here, at the addresses a run would fetch them from.
     pub download: Option<Download>,
+    /// The memory its model takes, as the makers of the engine count it.
+    pub fit: Option<quickai_core::profile::Fit>,
+}
+
+/// The memory of the largest card of this computer, when llama.cpp's list of devices is not to hand: asked of the driver
+/// once, in the background, the first time the page is shown.
+#[derive(Default)]
+pub(super) enum CardProbe {
+    #[default]
+    NotAsked,
+    Asking(std::sync::mpsc::Receiver<Option<u64>>),
+    Known(Option<u64>),
 }
 
 /// The configurations of one family, under the words their names share.
@@ -124,7 +136,67 @@ fn row_of(
         total,
         missing,
         download: download.filter(|d| !d.files.is_empty()),
+        fit: configuration.meta.fit,
     }
+}
+
+/// What the column of the memory says of a row: a dot (none when nothing is judged), a word, and the sentence of its hover.
+fn memory_words(
+    fit: &quickai_core::profile::Fit,
+    ram: u64,
+    card: Option<u64>,
+    name: &str,
+) -> (Option<bool>, &'static str, String) {
+    use quickai_core::profile::Lives;
+    let gb = |gb: f64| format_bytes((gb * 1024.0 * 1024.0 * 1024.0) as u64);
+    let held = format!(
+        "A card of {} holds it whole{}, with {} of memory beside it.",
+        gb(fit.card_gb),
+        fit.context
+            .map_or(String::new(), |n| format!(" at a context of {}K", n / 1024)),
+        gb(fit.memory_gb)
+    );
+    match fit.lives(ram, card) {
+        Lives::Card => (Some(true), "fits", format!("{held} It fits on this computer's card.")),
+        Lives::CardAndMemory => (
+            Some(true),
+            "fits",
+            format!("{held} This computer's card holds part of it, and its memory the rest."),
+        ),
+        Lives::Drive => (
+            Some(false),
+            "slower",
+            format!("{held} This computer has less: {name} reads part of it from the drive while it runs, which is slower."),
+        ),
+        Lives::Short => (
+            Some(false),
+            "slower",
+            format!("{held} This computer has {} of memory: {name} may read part of it from the drive while it runs, which is slower.", format_bytes(ram)),
+        ),
+        Lives::Unknown => (None, "", format!("{held} The memory of this computer's card is not known.")),
+    }
+}
+
+/// The files the folders of an engine's families hold, and how big they are together: what the General page counts for an
+/// engine with a list (its own list of models is of something else, Strata's prepared runs).
+pub(super) fn files_in_places(models_dir: &Path, places: &[String]) -> (usize, u64) {
+    let mut count = 0;
+    let mut bytes = 0;
+    for place in places {
+        let Ok(read) = std::fs::read_dir(models_dir.join(place)) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Ok(meta) = entry.metadata() {
+                if meta.is_file() && !name.contains(".part") {
+                    count += 1;
+                    bytes += meta.len();
+                }
+            }
+        }
+    }
+    (count, bytes)
 }
 
 /// The configurations of `engine`'s list in families: by the engine's `family` value, in the order of their files.
@@ -174,8 +246,9 @@ pub(super) fn families(
         .collect()
 }
 
-/// The share of the width of the pack's name, its files and its licence; what can be done takes the rest.
-const COLUMNS: [f32; 3] = [0.40, 0.14, 0.16];
+/// The share of the width of the pack's name, its files, the memory it needs and its licence; what can be done takes the
+/// rest.
+const COLUMNS: [f32; 4] = [0.33, 0.11, 0.20, 0.13];
 
 /// A cell of a row, `width` wide, its content at the left.
 fn cell(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
@@ -211,6 +284,54 @@ enum Asked {
 }
 
 impl App {
+    /// The memory of the largest graphics card of the computer shown, for the memory a pack needs: what the list of
+    /// devices said (here, or the computer QuickAI sets up), else, here, what the driver says, asked once in the background.
+    pub(super) fn card_for_fit(&mut self, ctx: &egui::Context) -> Option<u64> {
+        let largest = |cards: &[crate::devices::Device]| {
+            cards
+                .iter()
+                .filter(|d| d.is_graphics())
+                .map(|d| d.total_bytes)
+                .max()
+        };
+        if self.setup_in_use().is_some() {
+            return largest(&self.cards_there());
+        }
+        if let super::graphics::Devices::Known { list, .. } = &self.devices {
+            if let Some(bytes) = largest(list) {
+                return Some(bytes);
+            }
+        }
+        match &self.list_card {
+            CardProbe::Known(bytes) => *bytes,
+            CardProbe::Asking(answer) => match answer.try_recv() {
+                Ok(bytes) => {
+                    self.list_card = CardProbe::Known(bytes);
+                    bytes
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.list_card = CardProbe::Known(None);
+                    None
+                }
+            },
+            CardProbe::NotAsked => {
+                if self.machine.gpu_vendors.is_empty() {
+                    self.list_card = CardProbe::Known(None);
+                    return None;
+                }
+                let (tell, answer) = std::sync::mpsc::channel();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = tell.send(crate::devices::largest_card_bytes());
+                    ctx.request_repaint();
+                });
+                self.list_card = CardProbe::Asking(answer);
+                None
+            }
+        }
+    }
+
     /// The configurations of the engine's list of models (Strata's packs), for an engine that has one.
     pub(super) fn engine_list(&self) -> Vec<Entry> {
         listed(&self.registry, &self.engine)
@@ -230,6 +351,8 @@ impl App {
             .download
             .as_ref()
             .map(|job| (job.progress_line(), job.fraction()));
+        let ram = self.ram_for_fit();
+        let card = self.card_for_fit(ui.ctx());
         let in_use = self.configs.active.clone();
         let locked = self.engine_locked();
         let name = self.engine_name();
@@ -252,7 +375,7 @@ impl App {
                         ui.set_max_width(ui.available_width() - 10.0);
                         let width = ui.available_width();
                         ui.horizontal(|ui| {
-                            for (words, share) in ["Pack", "Its files", "Licence"].iter().zip(COLUMNS) {
+                            for (words, share) in ["Pack", "Its files", "Memory it needs", "Licence"].iter().zip(COLUMNS) {
                                 cell(ui, width * share, |ui| {
                                     ui.label(egui::RichText::new(*words).small().color(p.faint));
                                 });
@@ -276,6 +399,20 @@ impl App {
                                         });
                                     });
                                     cell(ui, width * COLUMNS[2], |ui| {
+                                        let Some(fit) = &row.fit else {
+                                            return;
+                                        };
+                                        let (dot, word, hover) = memory_words(fit, ram, card, &name);
+                                        let shown = format_bytes((fit.card_gb * 1024.0 * 1024.0 * 1024.0) as u64);
+                                        let mut said = ui.label(shown).on_hover_text(&hover);
+                                        if let Some(good) = dot {
+                                            ui.add_space(6.0);
+                                            theme::dot(ui, 8.0, 3.5, if good { p.ok } else { p.warn });
+                                            said = said.union(ui.label(theme::muted(word)).on_hover_text(&hover));
+                                        }
+                                        let _ = said;
+                                    });
+                                    cell(ui, width * COLUMNS[3], |ui| {
                                         ui.label(theme::muted(row.licence.as_deref().unwrap_or("in its note")));
                                     });
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -558,11 +695,29 @@ mod tests {
             "strata-qwen4-35b-a3b-balanced",
             &["Qwen4-35B-A3B-Balanced.strata"],
         );
+        // a card of 24 GB and 32 GB of memory (the card is said here, so that no test asks the computer's own)
+        app.list_card = CardProbe::Known(Some(24 * GB));
+        app.total_ram_bytes = 32 * GB;
         app.open_catalog();
         let ctx = egui::Context::default();
         page(&mut app, &ctx, Vec::new());
         let texts = page(&mut app, &ctx, Vec::new());
         assert!(texts.iter().any(|t| t.text == "Qwen4 35B A3B"));
+        assert!(texts.iter().any(|t| t.text == "Memory it needs"));
+        // the memory each needs as Strata counts it: what a card of 24 GB and 32 GB of memory hold, and what not
+        for (label, card, word) in [
+            ("Compact", "17.6 GB", "fits"),
+            ("Balanced", "26.6 GB", "fits"),
+            ("UD-Q5_K_XL (Unsloth)", "29.9 GB", "fits"),
+            ("UD-Q6_K_XL (Unsloth)", "32.3 GB", "slower"),
+            ("UD-Q8_K_XL (Unsloth)", "41.7 GB", "slower"),
+        ] {
+            let row = on_row(&texts, label);
+            assert!(
+                row.contains(&card) && row.contains(&word),
+                "{label}: {row:?}"
+            );
+        }
         assert!(texts.iter().any(|t| t
             .text
             .contains("checks it against the SHA-256 that Strata pins")));
@@ -591,6 +746,27 @@ mod tests {
         assert_eq!(app.configs.active, compact);
         let texts = page(&mut app, &ctx, Vec::new());
         assert!(on_row(&texts, "Compact").contains(&"In use"));
+    }
+
+    #[test]
+    fn the_general_page_counts_the_files_of_the_family_folders() {
+        let dir = crate::testkit::scratch("files-in-places");
+        let put = |path: &str, len: u64| {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::File::create(path).unwrap().set_len(len).unwrap();
+        };
+        put("qwen4-35b-a3b/A.strata", 1000);
+        put("qwen4-35b-a3b/B.gguf", 24);
+        // a file that is still being got, a folder that is not a family's, and a folder inside one are not counted
+        put("qwen4-35b-a3b/C.gguf.part", 5000);
+        put("qwen4-35b-a3b/runs/x.json", 7);
+        put("other/D.gguf", 9);
+        assert_eq!(
+            files_in_places(&dir, &["qwen4-35b-a3b".into(), "not-there".into()]),
+            (2, 1024)
+        );
+        assert_eq!(files_in_places(&dir, &[]), (0, 0));
     }
 
     #[test]

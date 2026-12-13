@@ -73,8 +73,59 @@ pub struct Meta {
     pub note: Option<String>,
     pub made_with: Option<String>,
     pub made_on: Option<MadeOn>,
+    /// The memory its model takes, as the makers of the engine count it (`[meta] fit`).
+    pub fit: Option<Fit>,
     /// Keys of `[meta]` this version does not know.
     pub extra: toml::Table,
+}
+
+/// The memory a configuration's model takes, as the makers of its engine count it (`[meta] fit`, C238): what a person is
+/// told, never a limit. Gigabytes of 1024³ bytes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fit {
+    /// The memory of a graphics card that holds the model whole.
+    pub card_gb: f64,
+    /// The computer's memory it needs beside such a card; what a smaller card does not hold needs as much more.
+    pub memory_gb: f64,
+    /// The context the figures are counted for, in tokens.
+    pub context: Option<u64>,
+}
+
+/// Where a model lives on a computer, by its `Fit`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lives {
+    /// On the card, whole.
+    Card,
+    /// On the card and in the computer's memory.
+    CardAndMemory,
+    /// Part of it is read from the drive while it runs: slower, and it still runs.
+    Drive,
+    /// The card is not known: only the computer's memory can be judged, and it is enough.
+    Unknown,
+    /// The card is not known, and the computer's memory is less than the model needs beside a card that holds it whole.
+    Short,
+}
+
+impl Fit {
+    /// Where the model lives on a computer with `ram` bytes of memory and a card of `card` bytes (`None`: not known).
+    pub fn lives(&self, ram: u64, card: Option<u64>) -> Lives {
+        const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+        let ram = ram as f64 / GB;
+        match card {
+            None if ram < self.memory_gb => Lives::Short,
+            None => Lives::Unknown,
+            Some(card) => {
+                let spill = (self.card_gb - card as f64 / GB).max(0.0);
+                if spill <= 0.0 && ram >= self.memory_gb {
+                    Lives::Card
+                } else if ram >= self.memory_gb + spill {
+                    Lives::CardAndMemory
+                } else {
+                    Lives::Drive
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -784,7 +835,7 @@ fn read_meta(doc: &MetaDoc, body: &toml::Table, _fatal: &mut Vec<Fatal>) -> Meta
     let mut extra = toml::Table::new();
     if let Some(toml::Value::Table(meta)) = body.get("meta") {
         for (key, value) in meta {
-            if !matches!(key.as_str(), "note" | "made_with" | "made_on") {
+            if !matches!(key.as_str(), "note" | "made_with" | "made_on" | "fit") {
                 extra.insert(key.clone(), value.clone());
             }
         }
@@ -809,6 +860,17 @@ fn read_meta(doc: &MetaDoc, body: &toml::Table, _fatal: &mut Vec<Fatal>) -> Meta
                 .filter(|g| !g.is_empty())
                 .collect(),
             memory_gb: m.memory_gb,
+        }),
+        fit: doc.fit.as_ref().and_then(|f| {
+            let sane = |gb: f64| gb.is_finite() && gb > 0.0 && gb <= 65536.0;
+            match (f.card_gb, f.memory_gb) {
+                (Some(card_gb), Some(memory_gb)) if sane(card_gb) && sane(memory_gb) => Some(Fit {
+                    card_gb,
+                    memory_gb,
+                    context: f.context.filter(|n| *n > 0),
+                }),
+                _ => None,
+            }
         }),
         extra,
     }
@@ -1314,6 +1376,7 @@ impl Configuration {
         let has_meta = self.meta.note.is_some()
             || self.meta.made_with.is_some()
             || self.meta.made_on.is_some()
+            || self.meta.fit.is_some()
             || !self.meta.extra.is_empty();
         if has_meta {
             let mut meta = Table::new();
@@ -1342,6 +1405,15 @@ impl Configuration {
                     inline.insert("memory_gb", (gb as i64).into());
                 }
                 meta["made_on"] = Item::Value(inline.into());
+            }
+            if let Some(fit) = &self.meta.fit {
+                let mut inline = InlineTable::new();
+                inline.insert("card_gb", fit.card_gb.into());
+                inline.insert("memory_gb", fit.memory_gb.into());
+                if let Some(context) = fit.context {
+                    inline.insert("context", (context as i64).into());
+                }
+                meta["fit"] = Item::Value(inline.into());
             }
             for (key, item) in &self.meta.extra {
                 if let Some(item) = extra_item(key, item) {

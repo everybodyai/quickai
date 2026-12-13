@@ -493,15 +493,31 @@ impl App {
             .iter()
             .filter(|m| !m.path.starts_with(&self.bundled_models_dir))
             .collect();
-        let size: u64 = downloaded.iter().map(|m| m.size_bytes).sum();
-        let desc = match downloaded.len() {
-            0 => "No models in it yet. Downloads go here.".to_string(),
+        let mut size: u64 = downloaded.iter().map(|m| m.size_bytes).sum();
+        let mut count = downloaded.len();
+        // an engine with a list of its own (Strata) keeps its files in a folder for each family, and lists something else
+        // (the runs Strata prepared from them): what the folder holds is its files
+        if self.has_engine_list() {
+            if let Some(engine) = self.engine_doc() {
+                (count, size) = super::engine_list::files_in_places(
+                    &self.models_dir,
+                    &quickai_core::models::folders(engine),
+                );
+            }
+        }
+        let (one, many) = if self.has_engine_list() {
+            ("file", "files")
+        } else {
+            ("model", "models")
+        };
+        let desc = match count {
+            0 => format!("No {many} in it yet. Downloads go here."),
             1 => format!(
-                "1 model, {}. Downloads go here.",
+                "1 {one}, {}. Downloads go here.",
                 hardware::format_bytes(size)
             ),
             n => format!(
-                "{n} models, {}. Downloads go here.",
+                "{n} {many}, {}. Downloads go here.",
                 hardware::format_bytes(size)
             ),
         };

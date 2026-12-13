@@ -530,6 +530,7 @@ engine = "ollama"
 note = "Qwen3-VL 8B on Ollama."
 made_with = "QuickAI 0.1.0"
 made_on = { os = "linux", arch = "x86_64", gpu = ["amd"], memory_gb = 32 }
+fit = { card_gb = 26.6, memory_gb = 16.8, context = 131072 }
 
 [runtime]
 build = "v0.40.0"

@@ -87,7 +87,7 @@ Every key is documented on the generated page [reference/profile-fields.md](refe
 |---|---|
 | `schema`, `kind`, `id`, `requires` | the envelope shared by every document. `requires.app` is the lowest version that can read the file; a file for a newer version is refused with a message asking the user to update |
 | `name` | any text up to 60 characters (control and direction characters are removed). The file's id is derived from it (lower case, letters, digits and `-`; a number is appended if the id is taken); the name is never used as a path |
-| `[meta]` | `note` (typed by the user who exports), `made_with`, `made_on`. No user name, host name or folder is ever written |
+| `[meta]` | `note` (typed by the user who exports), `made_with`, `made_on`, and `fit`, the memory its model takes as the makers of its engine count it (below). No user name, host name or folder is ever written |
 | `engine` | an engine the user can choose; a companion is not one |
 | `[runtime]` | `build`, `version`. If absent: the program this computer uses by default (for llama.cpp, the one the package ships). `[runtime.<program>]` pins the build of a program that accompanies the engine (`[runtime.openwebui]`); only `quickai-headless` installs from it |
 | `[[model]]` | `role`, one source (§5), `size`, `sha256`, `name` for display, and, for a file, where it can be obtained: `from`, `path`, `revision`, `into`, or `url`. Several are allowed; the first is the one the engine loads |
@@ -184,6 +184,15 @@ engine's list of models rather than one a person keeps: Strata's packs, one conf
 names the command that lists them (`quickai configuration list strata`); the engine's page of models shows them. They are found by their id
 (`show`, `plan --configuration`, `quickai-headless check|prepare|up`), and the one in use is shown with the others. Once the person saves one under a
 name of their own, it is theirs like any other.
+
+Each pack says in `[meta]` the memory its model takes as Strata counts it, at the context Strata starts with:
+`fit = { card_gb = 26.6, memory_gb = 16.8, context = 131072 }`, the memory of a graphics card that holds it whole and the computer's memory it needs
+beside such a card (gigabytes of 1024³ bytes; what a smaller card does not hold needs as much more memory). It is what a person is told, never a limit:
+the check then says nothing of the size of a file, and says only when part of the model would be read from the drive while it runs, which is slower
+(`fit_drive`, or `fit_short` when the card is not known and the computer's memory is less than the model needs beside it); the page of models shows the
+same figure and *fits* or *slower* beside it. A figure that is not a positive number up to 65536 is not read. The check of a configuration of several
+files looks for every one of them, in the engine's own models folder (`models_dir`) and the folders of its families, and says how many are not here,
+what they weigh and where they come from (`files_to_get`).
 
 **Builds.** `runtime.build` is the label of a build in the manager's list (the engine's label rule derives it from the release and the file). Choosing
 the configuration sets the engine's program to the installed build with that label (the only way a configuration ever sets `bin_override`, and never to

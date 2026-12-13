@@ -295,6 +295,39 @@ fn no_console(command: &mut Command) {
     let _ = command;
 }
 
+/// The memory of the largest graphics card of its own this computer has, as its driver says it: an NVIDIA card's
+/// (`nvidia-smi`) and, on Linux, an AMD card's (the kernel's `mem_info_vram_total`). `None` when no driver says. For an
+/// engine whose configurations say how much of a card their model takes (`[meta] fit`, C238), where the list of llama.cpp
+/// is not to hand.
+pub fn largest_card_bytes() -> Option<u64> {
+    let mut command = Command::new("nvidia-smi");
+    command.args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"]);
+    no_console(&mut command);
+    let mut best = command
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| largest_mib(&String::from_utf8_lossy(&out.stdout)))
+        .map(|mib| mib * MIB);
+    #[cfg(target_os = "linux")]
+    if let Ok(cards) = std::fs::read_dir("/sys/class/drm") {
+        for card in cards.flatten() {
+            let said = std::fs::read_to_string(card.path().join("device/mem_info_vram_total"));
+            if let Some(bytes) = said.ok().and_then(|t| t.trim().parse::<u64>().ok()) {
+                best = best.max(Some(bytes));
+            }
+        }
+    }
+    best
+}
+
+/// The largest of the numbers `nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits` printed, a line a card.
+pub fn largest_mib(text: &str) -> Option<u64> {
+    text.lines()
+        .filter_map(|l| l.trim().parse::<u64>().ok())
+        .max()
+}
+
 /// Whether `nvidia-smi topo -m` shows two of the cards joined by NVLink (`NV4` where a row meets a column).
 fn nvlinked() -> bool {
     let mut command = Command::new("nvidia-smi");
@@ -321,6 +354,13 @@ pub fn linked_in(matrix: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_largest_card_is_read_from_what_nvidia_smi_prints() {
+        assert_eq!(largest_mib("12288\n24564\n"), Some(24564));
+        assert_eq!(largest_mib("No devices were found\n"), None);
+        assert_eq!(largest_mib(""), None);
+    }
 
     #[test]
     fn cuda_cards_are_read_with_their_memory_and_short_names() {

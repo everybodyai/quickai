@@ -94,6 +94,8 @@ pub struct Inventory {
     pub os: String,
     pub arch: String,
     pub ram_bytes: u64,
+    /// The memory of the largest graphics card of its own, when it is known (a model's `[meta] fit` is judged by it).
+    pub card_bytes: Option<u64>,
     /// By the id of the engine, companions included.
     pub engines: BTreeMap<String, EngineHere>,
     /// Ports in use on this computer now, apart from the ones the working state already has.
@@ -325,6 +327,54 @@ fn model_notes(registry: &Registry, configuration: &Configuration, here: &Invent
     let Some(on_hand) = here.engines.get(engine) else {
         return out;
     };
+    // a configuration of several files (Strata's packs): every one is looked for, and its memory is the engine's makers'
+    let files: Vec<&ModelPick> = configuration
+        .models
+        .iter()
+        .filter(|p| matches!(p.source, ModelSource::File { .. }))
+        .collect();
+    if files.len() > 1 {
+        if let ModelsHere::Files(have) = &on_hand.models {
+            let missing: Vec<&&ModelPick> =
+                files.iter().filter(|p| !file_is_here(p, have)).collect();
+            if !missing.is_empty() {
+                let size: u64 = missing.iter().filter_map(|p| p.size).sum();
+                let words = [
+                    ("count", missing.len().to_string()),
+                    ("all", files.len().to_string()),
+                    ("size", human_bytes(size)),
+                ];
+                // the places they come from (a repository, an address), each once
+                let mut places: Vec<String> = Vec::new();
+                for p in &missing {
+                    let place = match (&p.from, &p.url) {
+                        (Some(from), _) => Some(super::from_label(from)),
+                        (None, Some(_)) => source_of(registry, engine, p),
+                        (None, None) => None,
+                    };
+                    if let Some(place) = place.filter(|place| !places.contains(place)) {
+                        places.push(place);
+                    }
+                }
+                match (!places.is_empty()).then(|| places.join(" and ")) {
+                    Some(from) => {
+                        let mut holes = words.to_vec();
+                        holes.push(("from", from));
+                        out.push(
+                            Note::new("files_to_get", &holes)
+                                .about(pick.source.label().to_string()),
+                        );
+                    }
+                    None => out.push(
+                        Note::new("model_unknown", &[("model", pick.display().to_string())])
+                            .about(pick.source.label().to_string()),
+                    ),
+                }
+            }
+        }
+        out.extend(fit_note(configuration, pick, here));
+        return out;
+    }
     let size = size_of(registry, engine, pick);
     let named = pick.display().to_string();
     let label = with_size(&named, size);
@@ -378,7 +428,9 @@ fn model_notes(registry: &Registry, configuration: &Configuration, here: &Invent
             }
         }
     }
-    if let Some(size) = size {
+    if configuration.meta.fit.is_some() {
+        out.extend(fit_note(configuration, pick, here));
+    } else if let Some(size) = size {
         if fit(size, here.ram_bytes) == Fit::TooBig {
             out.push(
                 Note::new(
@@ -394,6 +446,52 @@ fn model_notes(registry: &Registry, configuration: &Configuration, here: &Invent
         }
     }
     out
+}
+
+/// Whether a file of the configuration is among the files on hand: by its name, at its size when it says one.
+fn file_is_here(pick: &ModelPick, have: &[FileHere]) -> bool {
+    let ModelSource::File { name } = &pick.source else {
+        return false;
+    };
+    have.iter().any(|f| {
+        &f.name == name
+            && pick
+                .size
+                .is_none_or(|wanted| wanted == 0 || f.size == wanted)
+    })
+}
+
+/// What a person is told of the memory of a configuration that says it (`[meta] fit`): nothing when the model fits; that
+/// part of it is read from the drive when the card and the memory are not enough, or when the card is not known and the
+/// memory is less than the model needs beside a card that holds it whole.
+fn fit_note(configuration: &Configuration, pick: &ModelPick, here: &Inventory) -> Option<Note> {
+    let fit = configuration.meta.fit?;
+    let bytes = |gb: f64| (gb * 1024.0 * 1024.0 * 1024.0) as u64;
+    let id = match fit.lives(here.ram_bytes, here.card_bytes) {
+        super::Lives::Drive => "fit_drive",
+        super::Lives::Short => "fit_short",
+        _ => return None,
+    };
+    let have = match here.card_bytes {
+        Some(card) => format!(
+            "a card of {} and {} of memory",
+            human_bytes(card),
+            human_bytes(here.ram_bytes)
+        ),
+        None => format!("{} of memory", human_bytes(here.ram_bytes)),
+    };
+    Some(
+        Note::new(
+            id,
+            &[
+                ("model", pick.display().to_string()),
+                ("card", human_bytes(bytes(fit.card_gb))),
+                ("need", human_bytes(bytes(fit.memory_gb))),
+                ("have", have),
+            ],
+        )
+        .about(pick.source.label().to_string()),
+    )
 }
 
 /// The ports a configuration sets or leaves to their defaults, with the field that holds each.

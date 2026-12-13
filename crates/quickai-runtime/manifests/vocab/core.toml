@@ -522,6 +522,18 @@ id = "model_to_get"
 text = "Not here: {model}. It can be got from {from}."
 
 [[finding]]
+id = "files_to_get"
+text = "Not here: {count} of its {all} files ({size}). They can be got from {from}."
+
+[[finding]]
+id = "fit_drive"
+text = "{model} is held whole by a card of {card}, with {need} of memory beside it; this computer has {have}, so part of it is read from the drive while it runs, which is slower."
+
+[[finding]]
+id = "fit_short"
+text = "{model} needs {need} of memory beside a card of {card} that holds it whole; this computer has {have}, so part of it may be read from the drive while it runs, which is slower."
+
+[[finding]]
 id = "model_unknown"
 text = "{model} is not here, and the file does not say where it came from."
 

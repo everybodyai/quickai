@@ -63,7 +63,11 @@ pub fn detect(registry: &Registry, dirs: &ConfigDirs) -> Computer {
 
 /// `detect` for a computer whose memory and cards are already known (a person said which cards it has).
 pub fn detect_for(registry: &Registry, dirs: &ConfigDirs, machine: MachineFacts) -> Computer {
-    let host = Host::from_machine(&machine);
+    let mut host = Host::from_machine(&machine);
+    // the memory of the card, as its driver says it, for a model whose configuration says how much of a card it takes
+    if !host.gpu_vendors.is_empty() {
+        host.card_bytes = crate::devices::largest_card_bytes();
+    }
     let mut facts = launch::host_facts(Path::new(""), machine, None);
     if let Some(data) = &dirs.data {
         facts.data_dir = data.display().to_string();
@@ -77,7 +81,16 @@ pub fn detect_for(registry: &Registry, dirs: &ConfigDirs, machine: MachineFacts)
         ),
     };
     let listed = listed_by_engines(registry, &facts);
-    let models = models_here(registry, &bundled, &|_| user.clone(), &listed);
+    // each engine's own folder: the person's, else the one its document keeps its files in (Strata's), else QuickAI's
+    let settings = settings_of(dirs);
+    let models = models_here(
+        registry,
+        &bundled,
+        &|engine| {
+            configurations::models_dir_of(engine, &settings.engine_values(engine), &facts, &user)
+        },
+        &listed,
+    );
     Computer {
         host,
         installed,

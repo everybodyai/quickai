@@ -8,6 +8,7 @@ engine = "strata"
 
 [meta]
 note = "Qwen4-35B-A3B, Unsloth's UD-IQ4_XS GGUF, supported by the community: faster, and fits a 24 GB card whole. 30.7 GB of files from Hugging Face, each checked against the SHA-256 Strata pins; Strata prepares them after the download. Its draft layer is built from 31 tensors of Qwen's own model, fetched by QuickAI. Licence: Apache-2.0."
+fit = { card_gb = 23.1, memory_gb = 16.8, context = 131072 }
 
 [[model]]
 role = "main"

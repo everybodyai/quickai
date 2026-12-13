@@ -376,12 +376,12 @@ impl App {
             &self.registry,
             &self.bundled_models_dir,
             &|engine| {
-                stored
-                    .engine_values(engine)
-                    .get(&format!("{}.models_dir", engine.id))
-                    .and_then(Value::as_str)
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(crate::paths::user_models_dir)
+                configurations::models_dir_of(
+                    engine,
+                    &stored.engine_values(engine),
+                    &self.host_facts,
+                    &crate::paths::user_models_dir(),
+                )
             },
             &listed,
         );

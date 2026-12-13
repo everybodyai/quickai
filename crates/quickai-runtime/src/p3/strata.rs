@@ -784,6 +784,25 @@ fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
             pack.id
         );
         assert!((3..=4).contains(&c.models.len()), "{}", pack.id);
+        // the memory it takes as Strata counts it, at the context Strata starts with
+        let fit = c
+            .meta
+            .fit
+            .unwrap_or_else(|| panic!("{}: no [meta] fit", pack.id));
+        assert_eq!(fit.context, Some(131072), "{}", pack.id);
+        assert!(
+            (8.0..=64.0).contains(&fit.card_gb) && (6.0..=64.0).contains(&fit.memory_gb),
+            "{}: {fit:?}",
+            pack.id
+        );
+        let files_gb =
+            c.models.iter().filter_map(|m| m.size).sum::<u64>() as f64 / (1u64 << 30) as f64;
+        assert!(
+            fit.card_gb < files_gb + 8.0,
+            "{}: a card of {} GB for {files_gb:.1} GB of files",
+            pack.id,
+            fit.card_gb
+        );
         for m in &c.models {
             let from = m.from.as_deref().unwrap_or_default();
             assert!(from.starts_with("huggingface:"), "{}: {from}", pack.id);

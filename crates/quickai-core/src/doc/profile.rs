@@ -49,6 +49,21 @@ pub struct MetaDoc {
     pub made_with: Option<String>,
     /// The kind of computer it was made on.
     pub made_on: Option<MadeOnDoc>,
+    /// The memory its model takes, as the makers of the engine count it (C238: Strata's packs).
+    pub fit: Option<FitDoc>,
+}
+
+/// `[meta] fit`: the memory a configuration's model takes, as the makers of its engine count it. It is what a person is
+/// told, never a limit: a model that does not fit still runs where the engine can make it (Strata reads the rest from the
+/// drive). Gigabytes of 1024³ bytes.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct FitDoc {
+    /// The memory of a graphics card that holds the model whole.
+    pub card_gb: Option<f64>,
+    /// The computer's memory the model needs beside such a card; what a smaller card does not hold needs as much more.
+    pub memory_gb: Option<f64>,
+    /// The context the figures are counted for, in tokens.
+    pub context: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

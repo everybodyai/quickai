@@ -3029,3 +3029,164 @@ fn p3_a66_a_program_that_goes_with_the_engine_keeps_its_first_address_and_the_no
         plain.diagnostics
     );
 }
+
+/// A configuration of several files that says the memory its model takes as the makers of its engine count it (Strata's
+/// packs, C238): every file is looked for, the files that are not here are said with the places they come from, and the
+/// memory is judged by the card and the computer's memory, never by the size of one file.
+#[test]
+fn p3_a76_a_configuration_of_several_files_is_judged_by_all_of_them_and_by_the_memory_its_makers_count(
+) {
+    use quickai_core::profile::{Fit, Lives};
+    let body = "[meta]\nfit = { card_gb = 26.6, memory_gb = 16.8, context = 131072 }\n\
+        [[model]]\nrole = \"main\"\nname = \"Big model\"\nfile = \"Big.gguf\"\nfrom = \"huggingface:maker/Big\"\nsize = 12884901888\n\
+        [[model]]\nrole = \"mmproj\"\nfile = \"Big-vision.gguf\"\nfrom = \"huggingface:maker/Big\"\nsize = 1073741824\n\
+        [[model]]\nrole = \"draft\"\nfile = \"Big-draft.gguf\"\nfrom = \"huggingface:other/Draft\"\nsize = 536870912\n";
+    let opened = open(&file_text("llamacpp", body));
+    let fit = Fit {
+        card_gb: 26.6,
+        memory_gb: 16.8,
+        context: Some(131072),
+    };
+    assert_eq!(opened.configuration.meta.fit, Some(fit));
+    assert!(opened.configuration.meta.extra.is_empty());
+    // written back as it was read
+    let r = registry();
+    let text = opened.configuration.to_toml(r.engine_map(), VERSION, false);
+    assert!(
+        text.contains("fit = { card_gb = 26.6, memory_gb = 16.8, context = 131072 }"),
+        "{text}"
+    );
+    assert_eq!(open(&text).configuration.meta.fit, Some(fit));
+    // whole numbers are gigabytes too, and the context may be left out
+    let whole = open(&file_text(
+        "llamacpp",
+        "[meta]\nfit = { card_gb = 24, memory_gb = 8 }\n",
+    ));
+    assert_eq!(
+        whole.configuration.meta.fit,
+        Some(Fit {
+            card_gb: 24.0,
+            memory_gb: 8.0,
+            context: None
+        })
+    );
+    // figures that are not ones say nothing, and are not kept as keys this version does not know
+    for wrong in [
+        "fit = { card_gb = -1.0, memory_gb = 8.0 }",
+        "fit = { card_gb = 24.0 }",
+        "fit = { card_gb = 24.0, memory_gb = 0.0 }",
+        "fit = { card_gb = 1e9, memory_gb = 8.0 }",
+    ] {
+        let c = open(&file_text("llamacpp", &format!("[meta]\n{wrong}\n"))).configuration;
+        assert_eq!(
+            (c.meta.fit, c.meta.extra.is_empty()),
+            (None, true),
+            "{wrong}"
+        );
+    }
+
+    // where it lives: on the card, on the card and in memory, partly on the drive; with no card known, memory alone
+    let lives = |ram: u64, card: Option<u64>| fit.lives(ram * GB, card.map(|c| c * GB));
+    assert_eq!(lives(32, Some(32)), Lives::Card);
+    assert_eq!(lives(16, Some(32)), Lives::Drive);
+    assert_eq!(lives(24, Some(24)), Lives::CardAndMemory);
+    assert_eq!(lives(16, Some(24)), Lives::Drive);
+    assert_eq!(lives(64, Some(8)), Lives::CardAndMemory);
+    assert_eq!(lives(32, Some(8)), Lives::Drive);
+    assert_eq!(lives(32, None), Lives::Unknown);
+    assert_eq!(lives(16, None), Lives::Short);
+
+    let llama = |files: Vec<FileHere>, ram: u64, card: Option<u64>| {
+        let mut inv = with_engine(
+            here(),
+            "llamacpp",
+            EngineHere {
+                installed: true,
+                models: ModelsHere::Files(files),
+                ..EngineHere::default()
+            },
+        );
+        inv.ram_bytes = ram * GB;
+        inv.card_bytes = card.map(|c| c * GB);
+        inv
+    };
+    let file = |name: &str, size: u64| FileHere {
+        name: name.into(),
+        size,
+    };
+    let main = || file("Big.gguf", 12_884_901_888);
+    let vision = || file("Big-vision.gguf", 1_073_741_824);
+    let draft = || file("Big-draft.gguf", 536_870_912);
+
+    // all here, a card that holds it and the memory beside it: nothing to say
+    let all = llama(vec![main(), vision(), draft()], 32, Some(32));
+    assert_eq!(ids(&review_of(&opened, &all, false)), Vec::<&str>::new());
+    // one file not here: said with its count, its size and its place
+    let report = review_of(&opened, &llama(vec![main(), vision()], 32, Some(32)), false);
+    assert_eq!(ids(&report), ["files_to_get"]);
+    assert_eq!(
+        text_of(report.of("files_to_get")[0]),
+        "Not here: 1 of its 3 files (512.0 MB). They can be got from huggingface.co/other/Draft."
+    );
+    // a file of another size is not the file; two places are named once each
+    let report = review_of(
+        &opened,
+        &llama(vec![file("Big.gguf", 5), vision()], 32, Some(32)),
+        false,
+    );
+    assert_eq!(
+        text_of(report.of("files_to_get")[0]),
+        "Not here: 2 of its 3 files (12.5 GB). They can be got from huggingface.co/maker/Big and huggingface.co/other/Draft."
+    );
+    // a card of 24 GB and 16 GB of memory: part of it is read from the drive
+    let report = review_of(
+        &opened,
+        &llama(vec![main(), vision(), draft()], 16, Some(24)),
+        false,
+    );
+    assert_eq!(ids(&report), ["fit_drive"]);
+    assert_eq!(
+        text_of(report.of("fit_drive")[0]),
+        "Big model is held whole by a card of 26.6 GB, with 16.8 GB of memory beside it; this computer has a card of 24.0 GB and 16.0 GB of memory, so part of it is read from the drive while it runs, which is slower."
+    );
+    // no card known: the memory alone is judged
+    let report = review_of(
+        &opened,
+        &llama(vec![main(), vision(), draft()], 16, None),
+        false,
+    );
+    assert_eq!(ids(&report), ["fit_short"]);
+    assert_eq!(
+        text_of(report.of("fit_short")[0]),
+        "Big model needs 16.8 GB of memory beside a card of 26.6 GB that holds it whole; this computer has 16.0 GB of memory, so part of it may be read from the drive while it runs, which is slower."
+    );
+    let unknown = llama(vec![main(), vision(), draft()], 32, None);
+    assert_eq!(
+        ids(&review_of(&opened, &unknown, false)),
+        Vec::<&str>::new()
+    );
+
+    // one file that says its fit is judged by it and not by its size: 12 GB of file on a computer of 8 GB has no
+    // `memory` note, since its makers count 6 GB beside a card of 16 GB, and this computer has such a card
+    let one = open(&file_text(
+        "llamacpp",
+        "[meta]\nfit = { card_gb = 16.0, memory_gb = 6.0 }\n[[model]]\nfile = \"Big.gguf\"\nsize = 12884901888\n",
+    ));
+    assert_eq!(
+        ids(&review_of(&one, &llama(vec![main()], 8, Some(16)), false)),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        ids(&review_of(&one, &llama(vec![main()], 4, None), false)),
+        ["fit_short"]
+    );
+    // without a fit, the same file on the same computer has the note it always had
+    let plain = open(&file_text(
+        "llamacpp",
+        "[[model]]\nfile = \"Big.gguf\"\nsize = 12884901888\n",
+    ));
+    assert_eq!(
+        ids(&review_of(&plain, &llama(vec![main()], 8, Some(16)), false)),
+        ["memory"]
+    );
+}

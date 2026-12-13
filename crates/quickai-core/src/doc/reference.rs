@@ -1297,6 +1297,17 @@ pub const PROFILE_GROUPS: &[Group] = &[
             a("note", "text", "A sentence or two from whoever made the file."),
             a("made_with", "text", "The application that wrote it (`QuickAI 0.1.0`)."),
             a("made_on", "`{ os, arch, gpu, memory_gb }`", "The kind of computer it was made on: `linux`, `windows` or `macos`; `x86_64` or `aarch64`; the makers of the graphics cards (`amd`, `nvidia`, `intel`); the memory in whole gigabytes. The person who opens the file is told where the computer differs from theirs."),
+            a("fit", "`{ card_gb, memory_gb, context }`", "The memory its model takes, as the makers of the engine count it (Strata's packs): what a person is told, never a limit."),
+        ],
+    },
+    Group {
+        heading: "`[meta]` `fit`",
+        intro: "The memory a configuration's model takes, as the makers of its engine count it, in gigabytes of 1024³ bytes. A computer whose card holds less is told that the model also takes the computer's memory, or that part of it is read from the drive, which is slower; nothing is refused for it. Both figures, or neither, are used.",
+        source: Some("FitDoc"),
+        attributes: &[
+            a("card_gb", "number", "The memory of a graphics card that holds the model whole."),
+            a("memory_gb", "number", "The computer's memory the model needs beside such a card; what a smaller card does not hold needs as much more."),
+            a("context", "whole number", "The context the figures are counted for, in tokens."),
         ],
     },
     Group {
