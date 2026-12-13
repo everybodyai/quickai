@@ -419,7 +419,7 @@ root = "${data}/x"
 filter_hint = "h"
 feed = { use = "github_release", repo = "a/b", per_page = 10, show = 5, prereleases = true, api = "https://api.example.com", digest = true, archive = "https://mirror.example.com" }
 assets = { by = "keywords", ext = [".zip"], exclude = ["x"], os = { linux = ["l"] }, arch = { x86_64 = ["x"] }, label = "${tag}" }
-install = { use = "archive", binary = { name = "x", search_depth = 4 }, chmod = true, verify = "digest", smoke = ["${binary}", "--version"], skip = [ { when = "gpu.known", glob = "lib/cuda_*" } ] }
+install = { use = "archive", binary = { name = "x", search_depth = 4, script = true }, chmod = true, verify = "digest", smoke = ["${binary}", "--version"], skip = [ { when = "gpu.known", glob = "lib/cuda_*" } ], then = [ { id = "engine", label = "The engine", exec = ["${binary}", "update"], progress = { percent = "/percent", message = "/message", error = "/error/message" }, timeout = "600s", unset = ["X_NO_ACQUIRE"] } ] }
 backends = [ { match = "a", label = "A", needs_gpu = "amd" } ]
 "#;
     let names = r#"

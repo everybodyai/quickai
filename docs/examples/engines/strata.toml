@@ -65,7 +65,12 @@ tested = { tag = "v0.2.30", date = "2026-12-12" }      # offered first; the dige
 # so it is found by its words, not its name. The engine packages of the same release (`strata-q4-lite-…`) are for the
 # Terminal to choose, never a build of QuickAI's.
 assets = { by = "keywords", ext = [".tar.gz", ".zip"], exclude = ["q4-lite", "inkling", "hy4", "ling32", "engine", "appimage", "setup", "feed"], os = { linux = ["linux"], windows = ["windows"], macos = ["macos"] }, arch = { x86_64 = ["x86_64"], aarch64 = ["aarch64", "arm64"] }, label = "${tag}-${stem}" }
-install = { use = "archive", binary = { name = "strata", search_depth = 2, script = true }, chmod = true, verify = "digest", smoke = ["${binary}", "--version"] }
+# Once its check passes, the command line installs the engine for this computer's card from Strata's signed feed
+# (decision D1, way A: Strata keeps choosing the engine for the card, by driver, architecture and family), with the
+# folders it runs with and its lines of progress on the install page; the build is kept only when the engine is in.
+install = { use = "archive", binary = { name = "strata", search_depth = 2, script = true }, chmod = true, verify = "digest", smoke = ["${binary}", "--version"], then = [
+  { id = "engine", label = "The engine for this graphics card", exec = ["${binary}", "update", "--yes", "--no-control", "--output", "jsonl"], progress = { percent = "/percent", message = "/message", error = "/error/message" }, timeout = "3600s", unset = ["STRATA_NO_ACQUIRE"] },
+] }
 
 [acquire.pins]                  # recorded 2026-12-13 from the GitHub API and the release's SHA256SUMS.txt (v0.2.30)
 "strata-control-0.1.79-linux-x86_64.tar.gz" = "sha256:f64712d2f998e2bbc224d7958eeff73ce8992126d00ec9a64d43a5da8b424997"

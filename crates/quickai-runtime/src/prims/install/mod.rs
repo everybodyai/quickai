@@ -24,6 +24,7 @@
 mod extract;
 mod journal;
 mod python_app;
+mod then;
 mod zstd;
 
 /// The voices of reading aloud are unpacked as an install is (`voice::voices`).
@@ -98,6 +99,8 @@ pub struct InstallSpec {
     pub free_space: fn(&Path) -> Option<u64>,
     /// What the install is: unpacking an archive, or building an application from its source.
     pub kind: InstallKind,
+    /// For an archive: the commands of the unpacked build run before it counts as installed (`[[acquire.install.then]]`).
+    pub then: Vec<quickai_core::acquire::ThenStep>,
     /// Set by the interface to stop an install that is running: the download stops, the program it
     /// started is killed, and nothing is left behind.
     pub cancel: Arc<AtomicBool>,
@@ -109,7 +112,17 @@ pub struct InstallSpec {
 pub fn planned_steps(spec: &InstallSpec, request: &InstallRequest) -> Vec<StepRecord> {
     match &spec.kind {
         InstallKind::PythonApp(app) => python_app::plan_steps(app, request, spec.smoke.is_some()),
-        InstallKind::Archive => Vec::new(),
+        // an archive with commands to run after it is unpacked is a step, and each of them another
+        InstallKind::Archive if spec.then.is_empty() => Vec::new(),
+        InstallKind::Archive => std::iter::once(StepRecord {
+            id: "archive".into(),
+            label: format!("the build {}", request.label),
+        })
+        .chain(spec.then.iter().map(|step| StepRecord {
+            id: format!("then:{}", step.id),
+            label: step.label.clone(),
+        }))
+        .collect(),
     }
 }
 
@@ -143,6 +156,7 @@ impl Default for InstallSpec {
             smoke: None,
             free_space: system_free_space,
             kind: InstallKind::Archive,
+            then: Vec::new(),
             cancel: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -190,6 +204,7 @@ impl InstallSpec {
                         args: command.iter().skip(1).cloned().collect(),
                         timeout: Duration::from_secs(15),
                     }),
+                    then: quickai_core::acquire::then_steps(engine, facts),
                     ..Default::default()
                 })
             }
@@ -529,6 +544,14 @@ pub fn install_blocking(
     if let Some(existing) = find_binary(&final_dir, &spec.binary, spec.search_depth) {
         return Ok(existing);
     }
+    // the steps of the install, as the install page numbers them, when there are more than one
+    let steps = spec.then.len() + 1;
+    if steps > 1 {
+        send(JobEvent::Detail(format!(
+            "Step 1 of {steps} · the build {}",
+            request.label
+        )));
+    }
 
     // everything that can be known without the network is settled first
     let mut plan = Vec::new();
@@ -629,6 +652,15 @@ pub fn install_blocking(
     if let Some(smoke) = &spec.smoke {
         send(JobEvent::Status("Checking that it runs".to_string()));
         run_smoke(&found, smoke, &spec.cancel)?;
+    }
+    // what the build fetches for this computer, with the environment the engine runs with; the build is kept only
+    // when all of it is done
+    for (i, step) in spec.then.iter().enumerate() {
+        let title = format!("Step {} of {steps} · {}", i + 2, step.label);
+        send(JobEvent::Detail(title.clone()));
+        send(JobEvent::Status(step.label.clone()));
+        send(JobEvent::Fraction(0.0));
+        then::run(&found, step, &title, spec, send)?;
     }
 
     // whole at last: make it the build, unless it was cancelled meanwhile

@@ -738,6 +738,20 @@ pub const GROUPS: &[Group] = &[
             a("verify", "`none` or `digest`", "`digest`: compare the download with the sha256 the host lists for the file and the one this document pins before anything is unpacked; a build with neither is installed and said to be unchecked. Default `none`."),
             a("smoke", "list of text", "A command that must succeed on the unpacked build before it counts as installed, starting with the executable: `[\"${binary}\", \"--version\"]`."),
             a("skip", "list of `{ when, glob }`", "Entries of the archive to leave out: `glob` is a path inside the build (`lib/ollama/cuda_*`, `*` for a run of characters inside one name), `when` a condition on this machine. What is below a directory that matches goes with it."),
+            a("then", "list of tables, below", "Commands of the unpacked build that run, in order, after `smoke` and before the build counts as installed: Strata's command line installs the engine for the card. Each is a step of the install page. A step that fails, takes longer than its time or is cancelled leaves no build."),
+        ],
+    },
+    Group {
+        heading: "`[acquire]` `install` `then`",
+        intro: "One command of `then`. It runs with the variables of `[launch.spawn] env` that have no `when` (filled in from this machine alone, as `${data}`), in the folders of `[launch.spawn] mkdir`, which are made first: what it installs lands where the engine looks when it runs. What it prints goes to the log.",
+        source: None,
+        attributes: &[
+            a("id", "text", "Its name among the steps: letters, digits and `_`. Required, and unique."),
+            a("label", "text", "What the install page calls the step (`The engine for this graphics card`). Required."),
+            a("exec", "list of text", "The command, starting with `${binary}`, the build's executable (`[\"${binary}\", \"update\", \"--yes\"]`). Required."),
+            a("progress", "`{ percent, message, error }`", "Where a line of JSON the command prints says how far along it is (0 to 100), what it is doing, and what went wrong, as JSON pointers (`/percent`, `/message`, `/error/message`). A failure says the last error it gave, or else the last of what it printed. Without it, the page says only the step."),
+            a("timeout", "duration", "How long it may take (default `3600s`)."),
+            a("unset", "list of text", "Variables of `[launch.spawn] env` the command must not have, not even from QuickAI's own environment (`STRATA_NO_ACQUIRE`, which forbids the download the step is for)."),
         ],
     },
     Group {

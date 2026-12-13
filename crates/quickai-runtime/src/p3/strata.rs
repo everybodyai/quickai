@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+#[cfg(unix)]
+use std::time::Duration;
 
 use quickai_core::plan::{plan, HostFacts, ModelInfo, Selection};
 use quickai_core::registry::{Engine, Registry};
@@ -306,4 +308,354 @@ fn p3_e63_a_run_config_is_served_on_loopback_with_everything_of_strata_below_its
         );
     }
     assert_eq!(p["units"][0]["ready"]["path"], "/v1/models");
+}
+
+// ---- the engine through Strata's own command line (S2) ------------------------------------------------------------
+
+/// A Strata command line in an archive: `--version` answers, and `update` is `update`.
+#[cfg(unix)]
+fn fake_terminal(update: &str) -> Vec<u8> {
+    use crate::testkit::archives::{tar_gz, Entry};
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'strata-control 0.1.79'; exit 0 ;;\n  update) ;;\n  *) echo \"unexpected: $*\" >&2; exit 2 ;;\nesac\n{update}"
+    );
+    tar_gz(&[
+        Entry::exe("bin/strata", script.as_bytes()),
+        Entry::file("README.md", b"the Strata Terminal"),
+    ])
+}
+
+/// A computer that can run Strata, whose QuickAI keeps its things in `data`.
+#[cfg(unix)]
+fn computer_at(data: &Path) -> HostFacts {
+    HostFacts {
+        data_dir: data.to_string_lossy().into_owned(),
+        ..computer(
+            "linux",
+            "x86_64",
+            &["nvidia"],
+            &[],
+            &["NVIDIA GeForce RTX 5090"],
+        )
+    }
+}
+
+/// What an install said: its lines for the log, the line under the bar, and how far along it said it was.
+#[cfg(unix)]
+#[derive(Default)]
+struct Heard {
+    status: Vec<String>,
+    detail: Vec<String>,
+    fraction: Vec<f32>,
+}
+
+#[cfg(unix)]
+fn install_heard(
+    spec: &crate::prims::install::InstallSpec,
+    url: &str,
+    on_detail: impl Fn(&str),
+) -> (Result<std::path::PathBuf, String>, Heard) {
+    use crate::jobs::JobEvent;
+    use crate::prims::install::{install_blocking, InstallRequest};
+    let heard = std::sync::Mutex::new(Heard::default());
+    let outcome = install_blocking(spec, &InstallRequest::bare(url, "v0.2.30"), &|event| {
+        let mut heard = heard.lock().unwrap();
+        match event {
+            JobEvent::Status(line) => heard.status.push(line),
+            JobEvent::Detail(line) => {
+                on_detail(&line);
+                heard.detail.push(line);
+            }
+            JobEvent::Fraction(f) => heard.fraction.push(f),
+            _ => {}
+        }
+    });
+    (outcome, heard.into_inner().unwrap())
+}
+
+/// What is directly under `dir`, sorted.
+#[cfg(unix)]
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[cfg(unix)]
+#[test]
+fn p3_e65_the_engine_is_installed_by_strata_itself_in_its_own_folders_before_the_build_counts() {
+    use crate::prims::install::{planned_steps, InstallRequest, InstallSpec};
+    use crate::testkit::files::FileServer;
+
+    let registry = registry();
+    let data = crate::testkit::scratch("e65");
+    let facts = computer_at(&data);
+    let spec = InstallSpec::from_engine(strata(&registry), &facts).expect("Strata installs");
+    let at = |rest: &str| {
+        data.join("strata")
+            .join(rest)
+            .to_string_lossy()
+            .into_owned()
+    };
+
+    // what the document asks for: one step, Strata's update of the engine alone, with the folders it runs with
+    assert_eq!(spec.root, data.join("strata").join("terminal"));
+    assert_eq!(spec.binary, "strata");
+    let [step] = spec.then.as_slice() else {
+        panic!("not one step after unpacking: {:?}", spec.then)
+    };
+    assert_eq!(
+        step.args,
+        ["update", "--yes", "--no-control", "--output", "jsonl"]
+    );
+    let env: BTreeMap<&str, &str> = step
+        .env
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    for (name, value) in [
+        ("HOME", at("home")),
+        ("XDG_CONFIG_HOME", at("config")),
+        ("XDG_CACHE_HOME", at("cache")),
+        ("STRATA_COMPONENTS_DIR", at("components")),
+        ("STRATA_SETTINGS_FILE", at("config/strata/settings.json")),
+        ("STRATA_INSTALL_DIR", at("install")),
+        ("STRATA_UPDATE_CHECK", "0".into()),
+    ] {
+        assert_eq!(env.get(name).copied(), Some(value.as_str()), "{name}");
+    }
+    // serving never downloads; the install of the engine is the one time it must
+    assert!(!env.contains_key("STRATA_NO_ACQUIRE"), "{env:?}");
+    assert_eq!(step.unset, ["STRATA_NO_ACQUIRE"]);
+    assert!(step.mkdir.contains(&at("components")), "{:?}", step.mkdir);
+    assert_eq!(step.timeout, Duration::from_secs(3600));
+    // the install page lists the build and then the engine
+    let planned = planned_steps(&spec, &InstallRequest::bare("", "v0.2.30"));
+    let planned: Vec<(&str, &str)> = planned
+        .iter()
+        .map(|s| (s.id.as_str(), s.label.as_str()))
+        .collect();
+    assert_eq!(
+        planned,
+        [
+            ("archive", "the build v0.2.30"),
+            ("then:engine", "The engine for this graphics card"),
+        ]
+    );
+
+    // a Terminal whose update says how far along it is: the build is kept, and what it wrote is in Strata's folders
+    let server = FileServer::start();
+    server.add(
+        "/ok.tar.gz",
+        fake_terminal(concat!(
+            "[ -z \"$STRATA_NO_ACQUIRE\" ] || { echo '{\"ok\":false,\"error\":{\"message\":\"downloads are off\"}}'; exit 6; }\n",
+            "echo '{\"schema_version\":1,\"event\":\"phase\",\"phase\":\"verify\",\"message\":\"Checking the signature\"}'\n",
+            "echo '{\"schema_version\":1,\"event\":\"progress\",\"percent\":50}'\n",
+            "echo 'a line that is not JSON' >&2\n",
+            "echo \"$HOME|$PYTHONUNBUFFERED|$*\" > \"$STRATA_COMPONENTS_DIR/engine\" || exit 9\n",
+            "echo '{\"schema_version\":1,\"event\":\"progress\",\"percent\":100}'\n",
+            "echo '{\"schema_version\":1,\"ok\":true}'\n",
+        )),
+    );
+    let (outcome, heard) = install_heard(&spec, &server.url("/ok.tar.gz"), |_| {});
+    let binary = outcome.expect("a Terminal whose engine installs is installed");
+    assert!(
+        binary.starts_with(data.join("strata").join("terminal").join("v0.2.30")),
+        "{binary:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(data.join("strata/components/engine"))
+            .expect("the engine is in Strata's folders"),
+        format!(
+            "{}|1|update --yes --no-control --output jsonl\n",
+            at("home")
+        )
+    );
+    assert_eq!(
+        heard.detail,
+        [
+            "Step 1 of 2 · the build v0.2.30",
+            "Step 2 of 2 · The engine for this graphics card",
+            "Step 2 of 2 · The engine for this graphics card · Checking the signature",
+        ]
+    );
+    assert_eq!(heard.fraction, [0.0, 0.5, 1.0]);
+    assert!(
+        heard.status.iter().any(|l| l == "a line that is not JSON"),
+        "{:?}",
+        heard.status
+    );
+    assert_eq!(names_in(&spec.root), ["v0.2.30"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn p3_e66_when_strata_cannot_install_its_engine_the_build_is_not_installed_and_its_words_are_shown()
+{
+    use crate::prims::install::InstallSpec;
+    use crate::testkit::files::FileServer;
+
+    let registry = registry();
+    let server = FileServer::start();
+    server.add(
+        "/refused.tar.gz",
+        fake_terminal(concat!(
+            "echo '{\"schema_version\":1,\"event\":\"phase\",\"message\":\"Downloading the engine\"}'\n",
+            "echo 'Traceback (most recent call last)' >&2\n",
+            "echo '{\"schema_version\":1,\"ok\":false,\"error\":{\"code\":\"engine.verify\",\"message\":\"The signature of the engine does not match the feed\"}}'\n",
+            "exit 6\n",
+        )),
+    );
+    server.add(
+        "/quiet.tar.gz",
+        fake_terminal("echo 'No space left on device' >&2\nexit 1\n"),
+    );
+    server.add("/hangs.tar.gz", fake_terminal("exec sleep 30\n"));
+
+    let spec_at = |name: &str| {
+        let data = crate::testkit::scratch(name);
+        let spec = InstallSpec::from_engine(strata(&registry), &computer_at(&data)).unwrap();
+        (data, spec)
+    };
+
+    // Strata's own error, from its last line of JSON
+    let (_data, spec) = spec_at("e66-refused");
+    let (outcome, _) = install_heard(&spec, &server.url("/refused.tar.gz"), |_| {});
+    let message = outcome.expect_err("a Terminal whose engine failed was installed");
+    assert!(
+        message.starts_with("The engine for this graphics card failed")
+            && message.ends_with(": The signature of the engine does not match the feed"),
+        "{message}"
+    );
+    assert!(
+        names_in(&spec.root).is_empty(),
+        "left {:?}",
+        names_in(&spec.root)
+    );
+
+    // no JSON: the last of what it printed
+    let (_data, spec) = spec_at("e66-quiet");
+    let message = install_heard(&spec, &server.url("/quiet.tar.gz"), |_| {})
+        .0
+        .expect_err("installed");
+    assert!(message.contains("No space left on device"), "{message}");
+    assert!(
+        names_in(&spec.root).is_empty(),
+        "left {:?}",
+        names_in(&spec.root)
+    );
+
+    // one that never ends is stopped at its time
+    let (_data, mut spec) = spec_at("e66-hangs");
+    spec.then[0].timeout = Duration::from_secs(1);
+    let began = std::time::Instant::now();
+    let message = install_heard(&spec, &server.url("/hangs.tar.gz"), |_| {})
+        .0
+        .expect_err("installed");
+    assert!(
+        message.contains("did not finish within 1 seconds"),
+        "{message}"
+    );
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "took {:?}",
+        began.elapsed()
+    );
+    assert!(
+        names_in(&spec.root).is_empty(),
+        "left {:?}",
+        names_in(&spec.root)
+    );
+
+    // Cancel while it runs stops it at once
+    let (_data, spec) = spec_at("e66-cancel");
+    let cancel = spec.cancel.clone();
+    let began = std::time::Instant::now();
+    let message = install_heard(&spec, &server.url("/hangs.tar.gz"), |line| {
+        if line.starts_with("Step 2 of 2") {
+            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    })
+    .0
+    .expect_err("installed");
+    assert_eq!(message, crate::prims::install::CANCELLED, "{message}");
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "took {:?}",
+        began.elapsed()
+    );
+    assert!(
+        names_in(&spec.root).is_empty(),
+        "left {:?}",
+        names_in(&spec.root)
+    );
+}
+
+#[test]
+fn p3_e67_a_step_after_unpacking_that_is_not_one_is_refused_with_its_place() {
+    let shipped = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("manifests/engines/strata.toml"),
+    )
+    .unwrap()
+    .replace("\r\n", "\n");
+    let step = shipped
+        .lines()
+        .find(|l| l.trim_start().starts_with("{ id = \"engine\""))
+        .expect("the step of the shipped document");
+    let broken = shipped.replacen("\nid = \"strata\"\n", "\nid = \"stratabad\"\n", 1).replacen(
+        step,
+        concat!(
+            "  { id = \"the engine\", label = \"A\", exec = [\"update\"] },\n",
+            "  { id = \"twice\", label = \"B\", exec = [\"${binary}\"], timeout = \"soon\" },\n",
+            "  { id = \"twice\", label = \"C\", exec = [\"${binary}\"], progress = { percent = \"percent\" } },",
+        ),
+        1,
+    );
+    let root = crate::testkit::scratch("e67");
+    let config = root.join("config");
+    std::fs::create_dir_all(config.join("engines")).unwrap();
+    std::fs::write(config.join("engines/stratabad.toml"), broken).unwrap();
+    let registry = build_registry(&ConfigDirs {
+        user: Some(config),
+        data: Some(root.join("data")),
+        ..ConfigDirs::default()
+    });
+    let said: Vec<String> = registry
+        .diagnostics
+        .iter()
+        .filter(|d| d.file.as_deref().is_some_and(|f| f.contains("stratabad")))
+        .map(|d| {
+            format!(
+                "{}: {} {}",
+                d.path,
+                d.message,
+                d.hint.as_deref().unwrap_or("")
+            )
+        })
+        .collect();
+    for (place, why) in [
+        ("then[0].id", "`the engine` is not an id"),
+        ("then[0].exec", "starts with it"),
+        ("then[1].timeout", "`soon` is not a duration"),
+        ("then[2].id", "the step `twice` is there twice"),
+        (
+            "then[2].progress.percent",
+            "`percent` is not a JSON pointer",
+        ),
+    ] {
+        assert!(
+            said.iter().any(|s| s.contains(place) && s.contains(why)),
+            "wanted `{why}` at {place} in {said:#?}"
+        );
+    }
+    assert!(
+        registry.engine("stratabad").is_none(),
+        "a document with errors was loaded"
+    );
 }

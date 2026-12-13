@@ -405,6 +405,12 @@ pub enum Install {
         /// Entries of the archive that are left out, by condition on this machine.
         #[serde(default)]
         skip: Vec<SkipRule>,
+        /// Commands of the unpacked build run after its check and before it counts as installed, in order, with the
+        /// environment the engine is started with: for a program that fetches parts of its own for this computer
+        /// (Strata's command line installs the engine for the card). One that fails fails the install, and nothing
+        /// of the build is kept.
+        #[serde(default)]
+        then: Vec<InstallThen>,
     },
     /// An application written in Python, installed from its source: the source archive is unpacked
     /// into the build, a virtual environment is made beside it, the packages it needs are installed
@@ -572,6 +578,36 @@ pub struct SkipRule {
     /// A path inside the build, `*` standing for any run of characters inside one name
     /// (`lib/ollama/cuda_*`); what is below a directory that matches is left out with it.
     pub glob: String,
+}
+
+/// A command run on an unpacked build before it counts as installed (`[[acquire.install.then]]`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct InstallThen {
+    /// Letters, digits and `_`: names the step.
+    pub id: String,
+    /// What the install page calls the step (`The engine for this graphics card`).
+    pub label: String,
+    /// The command: the build's executable (`${binary}`) and its arguments, plain words.
+    pub exec: Vec<String>,
+    /// How what it prints says how far along it is, for a program that prints one JSON object a line.
+    pub progress: Option<ThenProgress>,
+    /// How long it may take (default `3600s`).
+    pub timeout: Option<String>,
+    /// Variables of the engine's environment left out for this step: one that refuses what the step is for (Strata's
+    /// `STRATA_NO_ACQUIRE`, which keeps a running Strata from downloading, would refuse the engine's install).
+    #[serde(default)]
+    pub unset: Vec<String>,
+}
+
+/// Where a line of JSON a step prints says how far along it is (each a JSON pointer, `/percent`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ThenProgress {
+    /// A number from 0 to 100.
+    pub percent: Option<String>,
+    /// What it is doing, in words.
+    pub message: Option<String>,
+    /// What went wrong, in words, in a line that says so.
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

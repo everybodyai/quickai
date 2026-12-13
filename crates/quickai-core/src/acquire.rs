@@ -115,6 +115,77 @@ pub fn source_archive_url(engine: &Engine, tag: &str) -> Option<String> {
     }
 }
 
+/// A step of `[[acquire.install.then]]` as it is run on this machine: the command after the build's executable, and the
+/// environment the engine is started with as far as it does not depend on a run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThenStep {
+    pub id: String,
+    pub label: String,
+    /// The arguments after the executable.
+    pub args: Vec<String>,
+    /// The document's own variables of `[launch.spawn] env` that have no condition and are filled in from the computer
+    /// alone (`${data}`): the folders the program keeps its things in are the same when it installs as when it runs.
+    pub env: Vec<(String, String)>,
+    /// The folders of `[launch.spawn] mkdir` that are filled in from the computer alone, made before the step runs.
+    pub mkdir: Vec<String>,
+    /// The variables the step must not have, not even from the environment QuickAI itself was started with.
+    pub unset: Vec<String>,
+    pub progress: Option<crate::doc::engine::ThenProgress>,
+    pub timeout: std::time::Duration,
+}
+
+/// How long a step may take when its document does not say.
+pub const DEFAULT_THEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// The steps an install of the engine runs after unpacking a build, in order (`[[acquire.install.then]]`).
+pub fn then_steps(engine: &Engine, facts: &HostFacts) -> Vec<ThenStep> {
+    let Some(crate::doc::engine::Install::Archive { then, .. }) =
+        engine.doc.acquire.as_ref().and_then(|a| a.install.as_ref())
+    else {
+        return Vec::new();
+    };
+    let context = base_context(&Selection::default(), facts);
+    let (env, mkdir): (Vec<(String, String)>, Vec<String>) = match &engine.spawn {
+        Some(spawn) => (
+            spawn
+                .env
+                .iter()
+                .filter(|e| e.when.is_none())
+                .filter_map(|e| {
+                    let value = e.value.as_ref()?.render_string(&context).ok()?;
+                    Some((e.name.clone(), value))
+                })
+                .collect(),
+            spawn
+                .mkdir
+                .iter()
+                .filter_map(|t| t.render_string(&context).ok())
+                .collect(),
+        ),
+        None => (Vec::new(), Vec::new()),
+    };
+    then.iter()
+        .map(|step| ThenStep {
+            id: step.id.clone(),
+            label: step.label.clone(),
+            args: step.exec.iter().skip(1).cloned().collect(),
+            env: env
+                .iter()
+                .filter(|(name, _)| !step.unset.iter().any(|u| u.eq_ignore_ascii_case(name)))
+                .cloned()
+                .collect(),
+            mkdir: mkdir.clone(),
+            unset: step.unset.clone(),
+            progress: step.progress.clone(),
+            timeout: step
+                .timeout
+                .as_deref()
+                .and_then(|t| crate::doc::duration::parse_duration(t).ok())
+                .unwrap_or(DEFAULT_THEN_TIMEOUT),
+        })
+        .collect()
+}
+
 /// The globs an install leaves out on this machine: the `[acquire.install]` `skip` rules whose
 /// condition holds (or that have none), in the document's order.
 pub fn skip_globs(engine: &Engine, facts: &HostFacts) -> Vec<String> {

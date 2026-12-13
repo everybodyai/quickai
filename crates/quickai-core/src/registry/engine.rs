@@ -1558,10 +1558,61 @@ fn compile_acquire(c: &mut Checker, doc: &EngineDoc, acquire: &Acquire) -> Compi
         binary,
         smoke,
         skip,
+        then,
         ..
     }) = &acquire.install
     {
         let install_at = at.clone().key("install");
+        let mut ids: Vec<&str> = Vec::new();
+        for (i, step) in then.iter().enumerate() {
+            let step_at = install_at.clone().key("then").index(i);
+            if step.id.is_empty()
+                || !step
+                    .id
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            {
+                c.error(
+                    &step_at.clone().key("id"),
+                    format!("`{}` is not an id: letters, digits and _", step.id),
+                );
+            } else if ids.contains(&step.id.as_str()) {
+                c.error(
+                    &step_at.clone().key("id"),
+                    format!("the step `{}` is there twice", step.id),
+                );
+            }
+            ids.push(&step.id);
+            if step.exec.first().map(String::as_str) != Some("${binary}") {
+                c.error_hint(
+                    &step_at.clone().key("exec"),
+                    "a step runs the executable that was just unpacked, so it starts with it",
+                    "write it as exec = [\"${binary}\", \"update\"]",
+                );
+            }
+            if let Some(timeout) = &step.timeout {
+                if parse_duration(timeout).is_err() {
+                    c.error(
+                        &step_at.clone().key("timeout"),
+                        format!("`{timeout}` is not a duration (`3600s`)"),
+                    );
+                }
+            }
+            if let Some(progress) = &step.progress {
+                for (key, pointer) in [
+                    ("percent", &progress.percent),
+                    ("message", &progress.message),
+                    ("error", &progress.error),
+                ] {
+                    if let Some(pointer) = pointer.as_deref().filter(|p| !p.starts_with('/')) {
+                        c.error(
+                            &step_at.clone().key("progress").key(key),
+                            format!("`{pointer}` is not a JSON pointer: it starts with /"),
+                        );
+                    }
+                }
+            }
+        }
         if let Some(binary) = binary {
             let binary_at = install_at.clone().key("binary");
             if binary.name.trim().is_empty() {
