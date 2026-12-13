@@ -55,6 +55,8 @@ pub(super) enum HelpPage {
     ConnectApp,
     Pictures,
     Remote,
+    /// Strata, the engine for very large models (C238 S6).
+    BigModels,
     Tools,
     Engines,
     Configurations,
@@ -264,7 +266,7 @@ const PAGES: &[Page] = &[
         steps: &[
             step(
                 "Choose an **engine** under **This computer** at the top of the sidebar. llama.cpp is the default; \
-                 Ollama and ComfyUI can be installed with one click.",
+                 Ollama, ComfyUI and Strata can be installed with one click.",
             )
             .at(Spot::EngineMenu),
             step("**Add a model** with the {plus} beside **MODELS**. The suggestions are matched to this computer.")
@@ -551,6 +553,42 @@ const PAGES: &[Page] = &[
         tip: Some("QuickAI opens nothing to the network: it connects through your own SSH client and keys."),
     },
     Page {
+        page: HelpPage::BigModels,
+        group: Group::Further,
+        icon: Icon::Bolt,
+        title: "Run very large models",
+        lead: "Strata runs a few models that are larger than the graphics card, such as Qwen4 35B A3B: it keeps the \
+               parts it uses most on the card, the rest in the computer's memory, and reads what does not fit from \
+               the drive while it answers.",
+        picture: None,
+        steps: &[
+            step(
+                "Choose **Strata** in the engine menu under **This computer**. Where it is greyed, this computer has no \
+                 graphics card Strata supports; another computer of yours may have one.",
+            )
+            .at(Spot::EngineMenu),
+            step(
+                "Click **Install**: QuickAI installs Strata's program, which then installs the engine for your \
+                 graphics card.",
+            ),
+            step(
+                "**Recommended** in the sidebar opens **Models for Strata**: each model with the memory it needs and \
+                 whether it fits here. **Get** downloads one, and Strata's own setup then prepares it, which takes a \
+                 few minutes and downloads nothing more than the model needs.",
+            ),
+            step(
+                "Press **Start**. In the panel on the right, **Context** offers Strata's lengths and **Extras** its own \
+                 settings; changing one prepares the model again, without downloading it again.",
+            )
+            .at(Spot::Change),
+        ],
+        numbered: true,
+        tip: Some(
+            "A model marked **slower** still runs: the part that does not fit in memory is read from the drive while \
+             it answers, which takes longer.",
+        ),
+    },
+    Page {
         page: HelpPage::Tools,
         group: Group::Further,
         icon: Icon::Plug,
@@ -609,6 +647,7 @@ const PAGES: &[Page] = &[
             step("**llama.cpp** runs .gguf files from a folder. It is QuickAI's default engine."),
             step("**Ollama** downloads models by name and manages them itself."),
             step("**ComfyUI** creates images and video."),
+            step("**Strata** runs a few very large models on one graphics card."),
             step("Each engine keeps its own models and settings. An engine that is not installed shows an **Install** button."),
         ],
         numbered: true,
@@ -650,7 +689,7 @@ const PAGES: &[Page] = &[
                  or **Processor**. QuickAI fits each model to the card until you choose otherwise. With several cards, \
                  select the ones to use. **This computer**, at the bottom, shows how much of each card and of system \
                  memory the model uses. Ollama places models itself: Graphics then lists the cards it found and how \
-                 much of the model it placed on them.",
+                 much of the model it placed on them. Strata places them itself too, and Graphics says how.",
             )
             .at(Spot::Graphics),
             step(
@@ -791,7 +830,10 @@ const PAGES: &[Page] = &[
         steps: &[
             step("**Models**: .quickai/models, for llama.cpp. The location can be changed on the **General** page of the Settings.")
                 .does(Deed::ModelsFolder),
-            step("**Ollama, ComfyUI and Open WebUI**: each in its own folder alongside it, with its models and builds."),
+            step(
+                "**Ollama, ComfyUI, Strata and Open WebUI**: each in its own folder alongside it, with its models and \
+                 builds.",
+            ),
             step(
                 "**Chats**: in .quickai/chats, and only when **Keep chats** is enabled, under the {more} at the right \
                  end of the toolbar.",
@@ -879,7 +921,8 @@ const TOUR: &[(Spot, &str, &str)] = &[
     (
         Spot::EngineMenu,
         "The engine",
-        "The program that runs your models. llama.cpp is the default; Ollama and ComfyUI can be installed from here.",
+        "The program that runs your models. llama.cpp is the default; Ollama, ComfyUI and Strata can be installed \
+         from here.",
     ),
     (
         Spot::Models,
@@ -1619,6 +1662,15 @@ impl App {
             HelpPage::Engines | HelpPage::Pictures => Some((
                 None,
                 format!("The engine in use is {}.", self.engine_name()),
+            )),
+            HelpPage::BigModels => Some((
+                None,
+                match self.engine_cannot_run("strata") {
+                    Some(_) => "Strata needs a graphics card it supports, and there is none where the models \
+                                run."
+                        .to_string(),
+                    None => format!("The engine in use is {}.", self.engine_name()),
+                },
             )),
             HelpPage::Remote => Some((
                 None,

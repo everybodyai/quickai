@@ -51,8 +51,9 @@ computer; it goes online only for what you ask of it, such as downloads and the 
   on the graphics card, the processor, or both.
 - **70+ recommended models.** A curated catalog for chat, reasoning, code, vision, document reading (OCR), speech,
   translation and search. Every file is verified against its SHA-256 checksum as it downloads.
-- **Three engines.** llama.cpp is built in. [Ollama](https://ollama.com) and [ComfyUI](https://www.comfy.org)
-  (images and video) are installed only on request, each in its own folder.
+- **Four engines.** llama.cpp is built in. [Ollama](https://ollama.com), [ComfyUI](https://www.comfy.org) (images
+  and video) and [Strata](https://github.com/Niko1221/Strata) (very large models on one graphics card) are installed
+  only on request, each in its own folder.
 - **Tools for your model.** MCP servers let a model read files, fetch web pages and more, in QuickAI's own chat,
   whichever engine runs it.
 - **Works with your other applications.** An OpenAI-compatible API on your own machine, for editors, scripts and
@@ -246,6 +247,11 @@ tunnel forwards its port to this computer, on the same port number unless you sp
 the computer's **More options**). On the remote computer, run Ollama (or ComfyUI) as you normally would, or
 `quickai-headless up` with a configuration.
 
+QuickAI can also set the remote computer up itself (**QuickAI sets it up**, when you add it): it copies its own
+`quickai-headless` there (for Linux on x86-64 or ARM64, Windows on x86-64, or macOS) and runs the selected
+configuration with it. This is how Strata runs on another computer, such as a DGX Spark: the model's files are
+downloaded there, and Strata prepares them there.
+
 ## Use it from other apps
 
 While a model runs, QuickAI serves an OpenAI-compatible API on your machine (**Connect an app**, in the panel on the
@@ -275,10 +281,12 @@ every phone that connected.
 | **llama.cpp** | Chat, code, vision and embeddings with any GGUF model | Built in |
 | **Ollama** | The Ollama model library | Choose **Ollama** in the engine menu under **This computer**, then **Install Ollama**; downloaded and checksum-verified on request |
 | **ComfyUI** | Images and video from workflows (Wan 2.2, LTX-Video and more) | Choose **ComfyUI** in the engine menu under **This computer**, then **Install ComfyUI**; installed from source into its own environment, with ComfyUI-Manager unless you deselect it |
+| **Strata** | A few very large models (Qwen4 35B A3B) on one graphics card: it keeps the parts used most on the card, the rest in memory, and reads what does not fit from the drive | Choose **Strata** in the engine menu, then **Install Strata**; then **Get** a model on **Models for Strata**, which Strata's own setup prepares. It needs a graphics card it supports (NVIDIA on Linux or Windows, AMD Radeon RX 6000 or newer, Intel Arc on Linux, Apple silicon); elsewhere it is greyed in the menu |
 | **Open WebUI** | A full-featured chat interface for Ollama | Settings → Open WebUI, with Ollama selected; offline by default |
 
 Every engine QuickAI installs resides under `~/.quickai`, starts on `127.0.0.1` only, and has its own outbound
-reporting disabled. Ollama, for example, runs with `OLLAMA_NO_CLOUD=1`.
+reporting disabled. Ollama, for example, runs with `OLLAMA_NO_CLOUD=1`, and Strata with `STRATA_NO_ACQUIRE=1` and
+`STRATA_UPDATE_CHECK=0`.
 
 ## On a server
 
@@ -310,6 +318,9 @@ It listens on the loopback interface only; connect to it through an SSH tunnel. 
   it does so.
 - If you install ComfyUI with its Manager (selected by default), the Manager downloads its lists of nodes and models
   from GitHub and the Comfy Registry each time ComfyUI starts. Custom nodes it installs are third-party software.
+- If you install Strata, its program downloads the engine for your graphics card from Strata's signed list of
+  releases on GitHub. Its models come from Hugging Face, or from ModelScope only if you choose it on **Models for
+  Strata**.
 - Everything QuickAI stores (settings, configurations and downloaded models) remains in your own folders.
 - QuickAI is designed so that nothing leaves your computer without your request. We take care to ensure this, but as
   no software is free of defects, it cannot be guaranteed; see [PRIVACY.md](PRIVACY.md#limitations).
