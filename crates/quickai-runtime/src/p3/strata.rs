@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-#[cfg(unix)]
 use std::time::Duration;
 
 use quickai_core::plan::{plan, HostFacts, ModelInfo, Selection};
@@ -312,21 +311,29 @@ fn p3_e63_a_run_config_is_served_on_loopback_with_everything_of_strata_below_its
 
 // ---- the engine through Strata's own command line (S2) ------------------------------------------------------------
 
-/// A Strata command line in an archive: `--version` answers, and `update` is `update`.
-#[cfg(unix)]
-fn fake_terminal(update: &str) -> Vec<u8> {
+/// A Strata command line in an archive, as each system has it: `bin/strata`, a shell script, or on Windows
+/// `bin/strata.cmd`, a batch file, which is what Strata's own archive for Windows carries. `--version` answers, and
+/// `update` is `sh` (`cmd` on Windows).
+fn fake_terminal(sh: &str, cmd: &str) -> Vec<u8> {
     use crate::testkit::archives::{tar_gz, Entry};
-    let script = format!(
-        "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'strata-control 0.1.79'; exit 0 ;;\n  update) ;;\n  *) echo \"unexpected: $*\" >&2; exit 2 ;;\nesac\n{update}"
-    );
+    let (name, script) = if cfg!(windows) {
+        let script = format!(
+            "@echo off\nif \"%~1\"==\"--version\" (echo strata-control 0.1.79& exit /b 0)\nif not \"%~1\"==\"update\" (echo unexpected: %* 1>&2& exit /b 2)\n{cmd}"
+        );
+        ("bin/strata.cmd", script.replace('\n', "\r\n"))
+    } else {
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'strata-control 0.1.79'; exit 0 ;;\n  update) ;;\n  *) echo \"unexpected: $*\" >&2; exit 2 ;;\nesac\n{sh}"
+        );
+        ("bin/strata", script)
+    };
     tar_gz(&[
-        Entry::exe("bin/strata", script.as_bytes()),
+        Entry::exe(name, script.as_bytes()),
         Entry::file("README.md", b"the Strata Terminal"),
     ])
 }
 
 /// A computer that can run Strata, whose QuickAI keeps its things in `data`.
-#[cfg(unix)]
 fn computer_at(data: &Path) -> HostFacts {
     HostFacts {
         data_dir: data.to_string_lossy().into_owned(),
@@ -341,7 +348,6 @@ fn computer_at(data: &Path) -> HostFacts {
 }
 
 /// What an install said: its lines for the log, the line under the bar, and how far along it said it was.
-#[cfg(unix)]
 #[derive(Default)]
 struct Heard {
     status: Vec<String>,
@@ -349,7 +355,6 @@ struct Heard {
     fraction: Vec<f32>,
 }
 
-#[cfg(unix)]
 fn install_heard(
     spec: &crate::prims::install::InstallSpec,
     url: &str,
@@ -374,7 +379,6 @@ fn install_heard(
 }
 
 /// What is directly under `dir`, sorted.
-#[cfg(unix)]
 fn names_in(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .map(|rd| {
@@ -387,26 +391,21 @@ fn names_in(dir: &Path) -> Vec<String> {
     names
 }
 
-#[cfg(unix)]
 #[test]
 fn p3_e65_the_engine_is_installed_by_strata_itself_in_its_own_folders_before_the_build_counts() {
-    use crate::prims::install::{planned_steps, InstallRequest, InstallSpec};
+    use crate::prims::install::{launcher_file_name, planned_steps, InstallRequest, InstallSpec};
     use crate::testkit::files::FileServer;
 
     let registry = registry();
     let data = crate::testkit::scratch("e65");
     let facts = computer_at(&data);
     let spec = InstallSpec::from_engine(strata(&registry), &facts).expect("Strata installs");
-    let at = |rest: &str| {
-        data.join("strata")
-            .join(rest)
-            .to_string_lossy()
-            .into_owned()
-    };
+    // as the document writes them: `${data}/strata/home`
+    let at = |rest: &str| format!("{}/strata/{rest}", data.display());
 
     // what the document asks for: one step, Strata's update of the engine alone, with the folders it runs with
     assert_eq!(spec.root, data.join("strata").join("terminal"));
-    assert_eq!(spec.binary, "strata");
+    assert_eq!(spec.binary, launcher_file_name("strata"));
     let [step] = spec.then.as_slice() else {
         panic!("not one step after unpacking: {:?}", spec.then)
     };
@@ -423,6 +422,8 @@ fn p3_e65_the_engine_is_installed_by_strata_itself_in_its_own_folders_before_the
         ("HOME", at("home")),
         ("XDG_CONFIG_HOME", at("config")),
         ("XDG_CACHE_HOME", at("cache")),
+        ("APPDATA", at("config")),
+        ("LOCALAPPDATA", at("data")),
         ("STRATA_COMPONENTS_DIR", at("components")),
         ("STRATA_SETTINGS_FILE", at("config/strata/settings.json")),
         ("STRATA_INSTALL_DIR", at("install")),
@@ -453,15 +454,25 @@ fn p3_e65_the_engine_is_installed_by_strata_itself_in_its_own_folders_before_the
     let server = FileServer::start();
     server.add(
         "/ok.tar.gz",
-        fake_terminal(concat!(
-            "[ -z \"$STRATA_NO_ACQUIRE\" ] || { echo '{\"ok\":false,\"error\":{\"message\":\"downloads are off\"}}'; exit 6; }\n",
-            "echo '{\"schema_version\":1,\"event\":\"phase\",\"phase\":\"verify\",\"message\":\"Checking the signature\"}'\n",
-            "echo '{\"schema_version\":1,\"event\":\"progress\",\"percent\":50}'\n",
-            "echo 'a line that is not JSON' >&2\n",
-            "echo \"$HOME|$PYTHONUNBUFFERED|$*\" > \"$STRATA_COMPONENTS_DIR/engine\" || exit 9\n",
-            "echo '{\"schema_version\":1,\"event\":\"progress\",\"percent\":100}'\n",
-            "echo '{\"schema_version\":1,\"ok\":true}'\n",
-        )),
+        fake_terminal(
+            r##"[ -z "$STRATA_NO_ACQUIRE" ] || { echo '{"ok":false,"error":{"message":"downloads are off"}}'; exit 6; }
+echo '{"schema_version":1,"event":"phase","phase":"verify","message":"Checking the signature"}'
+echo '{"schema_version":1,"event":"progress","percent":50}'
+echo 'a line that is not JSON' >&2
+echo "$HOME|$PYTHONUNBUFFERED|$*" > "$STRATA_COMPONENTS_DIR/engine" || exit 9
+echo '{"schema_version":1,"event":"progress","percent":100}'
+echo '{"schema_version":1,"ok":true}'
+"##,
+            r##"if defined STRATA_NO_ACQUIRE (echo {"ok":false,"error":{"message":"downloads are off"}}& exit /b 6)
+echo {"schema_version":1,"event":"phase","phase":"verify","message":"Checking the signature"}
+echo {"schema_version":1,"event":"progress","percent":50}
+echo a line that is not JSON 1>&2
+>"%STRATA_COMPONENTS_DIR%\engine" echo %HOME%^|%PYTHONUNBUFFERED%^|%*
+if errorlevel 1 exit /b 9
+echo {"schema_version":1,"event":"progress","percent":100}
+echo {"schema_version":1,"ok":true}
+"##,
+        ),
     );
     let (outcome, heard) = install_heard(&spec, &server.url("/ok.tar.gz"), |_| {});
     let binary = outcome.expect("a Terminal whose engine installs is installed");
@@ -470,12 +481,10 @@ fn p3_e65_the_engine_is_installed_by_strata_itself_in_its_own_folders_before_the
         "{binary:?}"
     );
     assert_eq!(
-        std::fs::read_to_string(data.join("strata/components/engine"))
-            .expect("the engine is in Strata's folders"),
-        format!(
-            "{}|1|update --yes --no-control --output jsonl\n",
-            at("home")
-        )
+        std::fs::read_to_string(data.join("strata").join("components").join("engine"))
+            .expect("the engine is in Strata's folders")
+            .trim_end(),
+        format!("{}|1|update --yes --no-control --output jsonl", at("home"))
     );
     assert_eq!(
         heard.detail,
@@ -494,7 +503,6 @@ fn p3_e65_the_engine_is_installed_by_strata_itself_in_its_own_folders_before_the
     assert_eq!(names_in(&spec.root), ["v0.2.30"]);
 }
 
-#[cfg(unix)]
 #[test]
 fn p3_e66_when_strata_cannot_install_its_engine_the_build_is_not_installed_and_its_words_are_shown()
 {
@@ -505,18 +513,31 @@ fn p3_e66_when_strata_cannot_install_its_engine_the_build_is_not_installed_and_i
     let server = FileServer::start();
     server.add(
         "/refused.tar.gz",
-        fake_terminal(concat!(
-            "echo '{\"schema_version\":1,\"event\":\"phase\",\"message\":\"Downloading the engine\"}'\n",
-            "echo 'Traceback (most recent call last)' >&2\n",
-            "echo '{\"schema_version\":1,\"ok\":false,\"error\":{\"code\":\"engine.verify\",\"message\":\"The signature of the engine does not match the feed\"}}'\n",
-            "exit 6\n",
-        )),
+        fake_terminal(
+            r##"echo '{"schema_version":1,"event":"phase","message":"Downloading the engine"}'
+echo 'Traceback (most recent call last)' >&2
+echo '{"schema_version":1,"ok":false,"error":{"code":"engine.verify","message":"The signature of the engine does not match the feed"}}'
+exit 6
+"##,
+            r##"echo {"schema_version":1,"event":"phase","message":"Downloading the engine"}
+echo Traceback (most recent call last) 1>&2
+echo {"schema_version":1,"ok":false,"error":{"code":"engine.verify","message":"The signature of the engine does not match the feed"}}
+exit /b 6
+"##,
+        ),
     );
     server.add(
         "/quiet.tar.gz",
-        fake_terminal("echo 'No space left on device' >&2\nexit 1\n"),
+        fake_terminal(
+            "echo 'No space left on device' >&2\nexit 1\n",
+            "echo No space left on device 1>&2\nexit /b 1\n",
+        ),
     );
-    server.add("/hangs.tar.gz", fake_terminal("exec sleep 30\n"));
+    // a batch file that never ends on its own, with no program of Windows' that might not be there
+    server.add(
+        "/hangs.tar.gz",
+        fake_terminal("exec sleep 30\n", ":spin\ngoto spin\n"),
+    );
 
     let spec_at = |name: &str| {
         let data = crate::testkit::scratch(name);
