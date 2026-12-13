@@ -177,6 +177,14 @@ level, and the revision when it is not `main`, so that a file in a subfolder (th
 fetch it. The export writes this into the file as `from` (and `path`, `revision`), which the window displays but never fetches from on its own; a file
 fetched before this was introduced, or placed there by hand, is exported by its name and size, and the note says its source is unknown.
 
+**An engine's list of models** (C238 S3b). A built-in configuration in `manifests/profiles/<engine>/`, the folder of its engine, is part of that
+engine's list of models rather than one a person keeps: Strata's packs, one configuration per build of a model, generated from Strata's own pins by
+`scripts/strata/packs.py`, each naming every file the build needs (`from`, `path`, a commit as `revision`, `into` the family's folder, `size`,
+`sha256`). Such configurations are not shown in the window of the configurations, its dropdown or `quickai configuration list`, which counts them and
+names the command that lists them (`quickai configuration list strata`); the engine's page of models shows them. They are found by their id
+(`show`, `plan --configuration`, `quickai-headless check|prepare|up`), and the one in use is shown with the others. Once the person saves one under a
+name of their own, it is theirs like any other.
+
 **Builds.** `runtime.build` is the label of a build in the manager's list (the engine's label rule derives it from the release and the file). Choosing
 the configuration sets the engine's program to the installed build with that label (the only way a configuration ever sets `bin_override`, and never to
 a path supplied by the configuration); a configuration that names no build leaves the program unchanged. A label that is not installed produces a note
@@ -460,7 +468,7 @@ both themes at widths of 780 and 500.
 For scripts, for support, and as the means of testing the whole feature without a window:
 
 ```
-quickai configuration list
+quickai configuration list [<engine>]                   # with an engine: the configurations of its list of models (Strata's packs)
 quickai configuration show <id | file>
 quickai configuration check <file> [--strict]          # the notes for this computer; exit 1 if one stops it (and, with --strict, if one asks or warns)
 quickai configuration export <id> [-o file] [--note TEXT]

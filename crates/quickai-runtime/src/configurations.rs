@@ -87,23 +87,69 @@ pub struct Entry {
     pub configuration: Configuration,
     /// What is odd about the file itself.
     pub notes: Vec<Note>,
+    /// The engine whose list of models it is part of, for a configuration of such a list (`list_of`).
+    pub list: Option<String>,
 }
 
-/// The configurations of the registry: the Default first, the rest by name.
+/// The engine whose list of models a configuration is part of: one built into the application in
+/// `profiles/<engine>/`, the folder of its engine (Strata's packs, C238 S3b). Such a configuration is not one a person
+/// keeps: its engine's page of models shows it, and it is run by its id. Once the person saves one as theirs, it is.
+pub fn list_of(origin: Origin, file: &str, engine: &str) -> Option<String> {
+    let folder = format!("embedded:{PROFILES_DIR}/{engine}/");
+    (origin == Origin::BuiltIn && file.starts_with(&folder)).then(|| engine.to_string())
+}
+
+fn entry_of(p: &quickai_core::registry::profile::ProfileEntry) -> Entry {
+    let origin = Origin::of(p.layer);
+    Entry {
+        id: p.configuration.id.clone(),
+        name: p.configuration.name.clone(),
+        origin,
+        file: p.file.clone(),
+        configuration: p.configuration.clone(),
+        notes: p.notes.clone(),
+        list: list_of(origin, &p.file, &p.configuration.engine),
+    }
+}
+
+/// The configurations of the registry a person keeps: the Default first, the rest by name. The configurations of an
+/// engine's list of models are not among them (`listed`).
 pub fn entries(registry: &Registry) -> Vec<Entry> {
     let mut all: Vec<Entry> = registry
         .profiles()
-        .map(|p| Entry {
-            id: p.configuration.id.clone(),
-            name: p.configuration.name.clone(),
-            origin: Origin::of(p.layer),
-            file: p.file.clone(),
-            configuration: p.configuration.clone(),
-            notes: p.notes.clone(),
-        })
+        .map(entry_of)
+        .filter(|e| e.list.is_none())
         .collect();
     all.sort_by_key(|e| (e.id != DEFAULT_ID, e.name.to_lowercase(), e.id.clone()));
     all
+}
+
+/// The configurations of `engine`'s list of models, in the order of the files that hold them.
+pub fn listed(registry: &Registry, engine: &str) -> Vec<Entry> {
+    let mut all: Vec<Entry> = registry
+        .profiles()
+        .map(entry_of)
+        .filter(|e| e.list.as_deref() == Some(engine))
+        .collect();
+    all.sort_by(|a, b| a.file.cmp(&b.file));
+    all
+}
+
+/// Every configuration of an engine's list of models, of all the engines.
+pub fn all_listed(registry: &Registry) -> Vec<Entry> {
+    registry
+        .profiles()
+        .map(entry_of)
+        .filter(|e| e.list.is_some())
+        .collect()
+}
+
+/// The configuration of this id, whether a person keeps it or it is of an engine's list.
+pub fn entry(registry: &Registry, id: &str) -> Option<Entry> {
+    registry
+        .profiles()
+        .find(|p| p.configuration.id == id)
+        .map(entry_of)
 }
 
 /// A file in the person's folder that could not be used, and why.

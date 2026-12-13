@@ -133,6 +133,15 @@ impl App {
     /// is not a change of it, and choosing it (or Revert) brings back the defaults of that engine rather than another.
     pub(super) fn configuration_entries(&self) -> Vec<Entry> {
         let mut all = entries(&self.registry);
+        // a configuration of an engine's list of models (Strata's packs) is on that engine's page; the one in use is
+        // shown with the person's own as well, so that what is in use is always there
+        if !all.iter().any(|e| e.id == self.configs.active) {
+            if let Some(listed) = crate::configurations::entry(&self.registry, &self.configs.active)
+                .filter(|e| e.list.is_some())
+            {
+                all.push(listed);
+            }
+        }
         for entry in all.iter_mut().filter(|e| e.id == DEFAULT_ID) {
             let generic = entry.configuration.models.is_empty()
                 && entry.configuration.runtime.build.is_none();

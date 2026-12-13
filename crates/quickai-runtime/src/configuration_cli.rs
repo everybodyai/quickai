@@ -5,7 +5,7 @@
 //! There is no `use` on purpose: the window writes `settings.json` when it changes and when it
 //! closes, and a command that wrote it under a running window would be undone by it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -24,9 +24,10 @@ use crate::launch::{self, MachineFacts};
 use crate::settings::Settings;
 
 pub const USAGE: &str = "\
-  quickai configuration list
+  quickai configuration list [<engine>]
       The configurations there are: the one in use is marked *, and the files that could not be used
-      are listed with the reason.
+      are listed with the reason. The configurations an engine ships as its list of models (Strata's)
+      are counted at the end; `list <engine>` lists them.
 
   quickai configuration show <id | file>
       What a configuration holds, and what a person should be told about it on this computer.
@@ -180,7 +181,10 @@ pub fn resolve(
 
 pub fn run(args: &[String], dirs: &ConfigDirs, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     match args.first().map(String::as_str) {
-        Some("list") if args.len() == 1 => list(dirs, out),
+        Some("list") if args.len() == 1 => list(dirs, None, out),
+        Some("list") if args.len() == 2 && !args[1].starts_with('-') => {
+            list(dirs, Some(&args[1]), out)
+        }
         Some("show") => show(&args[1..], dirs, out, err),
         Some("check") => check(&args[1..], dirs, out, err),
         Some("export") => export_command(&args[1..], dirs, out, err),
@@ -200,13 +204,20 @@ fn usage(err: &mut dyn Write, message: &str) -> i32 {
     2
 }
 
-fn list(dirs: &ConfigDirs, out: &mut dyn Write) -> i32 {
+fn list(dirs: &ConfigDirs, engine: Option<&str>, out: &mut dyn Write) -> i32 {
     let registry = build_registry(dirs);
     let settings = settings_of(dirs);
     let (active, _) = configurations::active_for_start(&registry, &settings);
     // with no name (another model picked in the window), none of them is the one in use
     let unnamed = settings.configuration_unnamed();
-    let all = entries(&registry);
+    let mut all = match engine {
+        Some(engine) => configurations::listed(&registry, engine),
+        None => entries(&registry),
+    };
+    // the one in use is always there, even when it is of an engine's list
+    if engine.is_none() && !all.iter().any(|e| e.id == active) {
+        all.extend(configurations::entry(&registry, &active).filter(|e| e.list.is_some()));
+    }
     let width = |f: &dyn Fn(&configurations::Entry) -> usize| all.iter().map(f).max().unwrap_or(0);
     let (w_id, w_name, w_engine) = (
         width(&|e| e.id.chars().count()),
@@ -233,8 +244,20 @@ fn list(dirs: &ConfigDirs, out: &mut dyn Write) -> i32 {
             entry.origin.label(),
         );
     }
-    for bad in unusable(&registry) {
-        let _ = writeln!(out, "! {}\n    {}", bad.file, bad.why);
+    if engine.is_none() {
+        let mut lists: BTreeMap<String, usize> = BTreeMap::new();
+        for entry in configurations::all_listed(&registry) {
+            *lists.entry(entry.list.unwrap_or_default()).or_default() += 1;
+        }
+        for (engine, count) in lists {
+            let _ = writeln!(
+                out,
+                "  and {count} of {engine}'s list of models: quickai configuration list {engine}"
+            );
+        }
+        for bad in unusable(&registry) {
+            let _ = writeln!(out, "! {}\n    {}", bad.file, bad.why);
+        }
     }
     0
 }

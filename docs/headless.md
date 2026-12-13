@@ -300,6 +300,12 @@ file is then verified against its checksum, as a file in one stream is.
 | "I will download them myself" | `quickai-headless check wan.toml --json` provides each file's address and destination; download them (`aria2c`, `rsync`...), then use `--offline --models-from DIR` |
 | "keep the models on the large disk" | `--models-dir DIR`, or `[values.<engine>] models_dir` of an environment file |
 
+Strata's packs are built-in configurations of this kind (C238 S3b): `quickai-headless prepare strata-qwen4-35b-a3b-compact` fetches every file of
+the Compact build from its commit on Hugging Face into `<models_dir>/qwen4-35b-a3b/`, as Strata keeps them (`quickai configuration list strata` lists
+the packs). Strata's `models_dir` (*Where Strata's models are kept*, `${data}/strata/models` by default) may name the models folder of a Strata
+installed separately (`--set strata.models_dir=DIR`): the files already there are used where they are, and only the missing ones are fetched. The
+preparation that makes a pack runnable is Strata's own and comes with S3c; until then `check` and `prepare` work for a pack and `up` does not.
+
 A file from outside that names a source is reviewed before anything is downloaded from it: `quickai-headless` stops with code 3, shows the full source
 (the repository, the file within it and the revision, or the address) and how to approve it (`--accept-review`), and nothing is downloaded or
 written. This question is not asked when the operator has stated where the file is, and a configuration they keep (imported, and run by its ID)

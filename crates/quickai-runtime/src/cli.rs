@@ -889,6 +889,35 @@ mod tests {
             out.contains("later.toml") && out.contains("update QuickAI"),
             "{out}"
         );
+        // an engine's list of models (Strata's packs, C238 S3b) is counted, and listed when the engine is named
+        assert!(
+            !out.contains("strata-qwen4")
+                && out.contains(
+                    "and 12 of strata's list of models: quickai configuration list strata"
+                ),
+            "{out}"
+        );
+        let (code, listed, _) = run_capture(&["configuration", "list", "strata"], &dirs);
+        assert_eq!(code, 0);
+        assert_eq!(listed.lines().count(), 12, "{listed}");
+        assert!(
+            listed
+                .lines()
+                .all(|l| l.starts_with("  strata-qwen4-35b-a3b-")
+                    && l.contains("strata")
+                    && l.contains("built in")),
+            "{listed}"
+        );
+        // the one in use is in the list of all, even when it is one of an engine's list
+        let mut settings = crate::settings::Settings::default();
+        settings.set_active_configuration("strata-qwen4-35b-a3b-compact");
+        settings.save_to(&dir.join("settings.json"));
+        let (_, out, _) = run_capture(&["configuration", "list"], &dirs);
+        assert!(
+            out.lines()
+                .any(|l| l.starts_with("* strata-qwen4-35b-a3b-compact")),
+            "{out}"
+        );
         // with nothing chosen the Default is the one in use
         std::fs::remove_file(dir.join("settings.json")).unwrap();
         let (_, out, _) = run_capture(&["configuration", "list"], &dirs);

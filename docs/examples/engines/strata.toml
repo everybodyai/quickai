@@ -138,6 +138,36 @@ label = "strata program"
 type = "runtime_path"
 ui = { section = "advanced", widget = "runtime_manager", order = 2 }
 
+# Where the files of Strata's models are kept, in Strata's own layout (a folder for each family: `qwen4-35b-a3b`), so
+# that a person can point it at the models folder of their own Strata app and both use the same files (C238 S3b).
+[[field]]
+id = "models_dir"
+label = "Where Strata's models are kept"
+type = "dir"
+default = "${data}/strata/models"
+help = "The files of Strata's models, a folder for each family (qwen4-35b-a3b), as Strata keeps them. The models folder of your own Strata app can be named here: its files are then used where they are, and QuickAI adds what is missing."
+applies = "spawn_only"
+enabled_when = "not session.running"
+ui = { section = "advanced", order = 3 }
+
+# Which of Strata's models a configuration is: the family and the pack, in Strata's own words (`--family`, `--model` of
+# its setup, step S3c). A configuration of Strata's list sets them; the person does not see them.
+[[field]]
+id = "family"
+type = "text"
+optional = true
+pattern = '''^[a-z0-9][a-z0-9.-]{0,47}$'''
+share = "yes"
+visible_when = "false"
+
+[[field]]
+id = "pack"
+type = "text"
+optional = true
+pattern = '''^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$'''
+share = "yes"
+visible_when = "false"
+
 # The model that was selected when the application last saved: the window selects it again.
 [[field]]
 id = "last_model"
@@ -150,6 +180,13 @@ use = "scan_dir"
 path = "${data}/strata/install"
 ext = [".json"]
 writable = false                # written by Strata's setup once a model's files are prepared, never by hand
+
+# The files of a model are QuickAI's to download (decision D3): each into the folder of its family in the models folder,
+# where Strata's setup looks for them (`--models-dir`). The configurations of Strata's list say which folder.
+[models.acquire]
+use = "file"
+dir = "${field.models_dir}"
+places = ["qwen4-35b-a3b"]
 
 [traffic]
 apis = ["openai.chat", "anthropic.messages"]
