@@ -49,11 +49,11 @@ computer; it goes online only for what you ask of it, such as downloads and the 
 - **Runs on everyday hardware.** GPU acceleration through Vulkan on AMD, NVIDIA and Intel, and Metal on Apple
   silicon. Before you start a model, QuickAI suggests one that fits your memory and estimates how fast it will run
   on the graphics card, the processor, or both.
-- **70+ recommended models.** A curated catalog for chat, reasoning, code, vision, document reading (OCR), speech,
+- **80+ recommended models.** A curated catalog for chat, reasoning, code, vision, document reading (OCR), speech,
   translation and search. Every file is verified against its SHA-256 checksum as it downloads.
 - **Four engines.** llama.cpp is built in. [Ollama](https://ollama.com), [ComfyUI](https://www.comfy.org) (images
-  and video) and [Strata](https://github.com/Niko1221/Strata) (very large models on one graphics card) are installed
-  only on request, each in its own folder.
+  and video) and [Strata](https://github.com/Niko1221/Strata) (very large models on one graphics card; experimental)
+  are installed only on request, each in its own folder.
 - **Tools for your model.** MCP servers let a model read files, fetch web pages and more, in QuickAI's own chat,
   whichever engine runs it.
 - **Works with your other applications.** An OpenAI-compatible API on your own machine, for editors, scripts and
@@ -281,8 +281,12 @@ every phone that connected.
 | **llama.cpp** | Chat, code, vision and embeddings with any GGUF model | Built in |
 | **Ollama** | The Ollama model library | Choose **Ollama** in the engine menu under **This computer**, then **Install Ollama**; downloaded and checksum-verified on request |
 | **ComfyUI** | Images and video from workflows (Wan 2.2, LTX-Video and more) | Choose **ComfyUI** in the engine menu under **This computer**, then **Install ComfyUI**; installed from source into its own environment, with ComfyUI-Manager unless you deselect it |
-| **Strata** | Very large models (Qwen4 35B A3B, Qwen3.8 Flash Next, Inkling 2 Mini, Hy4 Flash and others) on one graphics card: it keeps the parts used most on the card, the rest in memory, and reads what does not fit from the drive | Choose **Strata** in the engine menu, then **Install Strata**; then **Get** a model on **Models for Strata**, which Strata's own setup prepares. It needs a graphics card it supports (NVIDIA on Linux or Windows, AMD Radeon RX 6000 or newer, Intel Arc on Linux, Apple silicon); elsewhere it is greyed in the menu |
+| **Strata** (experimental) | Very large models (Qwen4 35B A3B, Qwen3.8 Flash Next, Inkling 2 Mini, Hy4 Flash and others) on one graphics card: it keeps the parts used most on the card, the rest in memory, and reads what does not fit from the drive | Choose **Strata** in the engine menu, then **Install Strata**; then **Get** a model on **Models for Strata**, which Strata's own setup prepares. It needs a graphics card it supports (NVIDIA on Linux or Windows, AMD Radeon RX 6000 or newer, Intel Arc on Linux, Apple silicon); elsewhere it is greyed in the menu |
 | **Open WebUI** | A full-featured chat interface for Ollama | Settings → Open WebUI, with Ollama selected; offline by default |
+
+Support for Strata is experimental: QuickAI's side of it is tested with a stand-in for Strata, and has not yet been
+run with Strata itself on a supported graphics card. If you try it, please
+[tell us what you find](https://github.com/everybodyai/quickai/issues).
 
 Every engine QuickAI installs resides under `~/.quickai`, starts on `127.0.0.1` only, and has its own outbound
 reporting disabled. Ollama, for example, runs with `OLLAMA_NO_CLOUD=1`, and Strata with `STRATA_NO_ACQUIRE=1` and
