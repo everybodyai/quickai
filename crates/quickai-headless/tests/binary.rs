@@ -100,7 +100,7 @@ fn p3_o34_it_says_what_it_does_and_refuses_what_it_does_not_know() {
     assert_eq!(check.code, 0, "{}{}", check.out, check.err);
     assert_eq!(
         check.out,
-        "config: 0 errors, 0 warnings; engines: llamacpp, ollama, comfyui; companions: openwebui\n"
+        "config: 0 errors, 0 warnings; engines: llamacpp, ollama, comfyui, strata; companions: openwebui\n"
     );
     let list = finish(quickai_headless(&world, &["configuration", "list"]));
     assert_eq!(list.code, 0, "{}", list.err);

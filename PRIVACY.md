@@ -1,12 +1,13 @@
 # Privacy policy: QuickAI
 
-_Last updated: 2026-12-12_
+_Last updated: 2026-12-13_
 
 QuickAI ("the app") is a desktop application for running language models on your own computer. You select a model,
 start it, and chat with it in your browser or from another program on the same computer. The app can run models with
 llama.cpp, which is included in the bundled edition and downloaded on request otherwise, or, if you select them in
-Settings, with Ollama or with ComfyUI (for images and video). Ollama and ComfyUI are not included with the app; they are
-downloaded only when you ask. Open WebUI, a chat interface for Ollama, is obtained in the same way.
+Settings, with Ollama, with ComfyUI (for images and video) or with Strata (for very large models, on a graphics card it
+supports). Ollama, ComfyUI and Strata are not included with the app; they are downloaded only when you ask. Open WebUI, a
+chat interface for Ollama, is obtained in the same way.
 
 This policy applies to the app however it is installed: from the Microsoft Store, from GitHub Releases (tar.gz,
 AppImage or zip), or through Snap, Homebrew, Scoop, Chocolatey or the AUR.
@@ -21,8 +22,8 @@ the submit button on that page (see [Problem reports](#problem-reports)).
 
 The app has no accounts, no advertising and no automatic update check. Your prompts and the model's responses are
 processed on your own computer, and the app does not upload them. The app connects to the internet only at your
-request: to search for or download a model, a llama.cpp build, an Ollama build, a ComfyUI build or an Open WebUI build,
-or to search Ollama's library (see [When the app uses the internet](#when-the-app-uses-the-internet)). Some of the
+request: to search for or download a model, a llama.cpp build, an Ollama build, a ComfyUI build, a Strata build or an
+Open WebUI build, or to search Ollama's library (see [When the app uses the internet](#when-the-app-uses-the-internet)). Some of the
 stores and package managers through which you can install the app collect data of their own, independently of the
 app; see [Stores and package managers](#stores-and-package-managers) below.
 
@@ -121,6 +122,18 @@ policy creates any warranty or obligation beyond those terms.
     started, and leaves it running when you press **Stop**.
   - As with llama-server, prompts and responses pass only between your client and the local Ollama, and the live
     traffic view works in the same way.
+- **Strata, if you select it.** Strata is a separate, MIT-licensed program that QuickAI downloads at your request; it is
+  never included with the app, and it is offered only on a computer with a graphics card it supports.
+  - QuickAI installs Strata's command-line program (its "control" package, which includes a Python installation of its
+    own) under `~/.quickai/strata/terminal`, and starts it as `strata serve`, listening on `127.0.0.1` only. In
+    Strata's own account of its code, its server and its engine contain no network code and download nothing while they
+    serve; QuickAI also starts it with `STRATA_NO_ACQUIRE=1`, which makes Strata refuse to download anything, and with
+    `STRATA_UPDATE_CHECK=0`, which turns off its daily look at its list of releases.
+  - Strata keeps settings, state and caches of its own. QuickAI starts it with its home folder, its configuration, data,
+    state and cache folders and each of its own folders under `~/.quickai/strata`, so that these files are kept there
+    and nothing is written to your home folder or to the settings of a Strata you run yourself.
+  - As with llama-server, prompts and responses pass only between your client and the local Strata server, and the
+    live traffic view works in the same way.
 - **Open WebUI, if you enable it alongside Ollama.** Open WebUI is a separate program, a chat interface for Ollama's
   models, licensed under the Open WebUI License (BSD-3-Clause with an additional condition that its name and logo be
   retained). QuickAI downloads it at your request (Settings → **Chat UI: Open WebUI**, **Look up Open WebUI builds**);
@@ -386,6 +399,14 @@ chat. It connects only when you press a button, or press Enter in an input box, 
   contacted nothing else). Those servers see your IP address and the model name. A size selected in the results of the
   search above is pulled in the same way, as `name:size`. Selecting Ollama does not in itself pull, list or start
   anything.
+- **Strata builds.** With Strata selected, **Look up Strata builds** in Settings asks GitHub's API (`api.github.com`) for
+  the releases of `Niko1221/Strata`. Installing one downloads Strata's command-line program for your system from GitHub
+  (`github.com`, which serves the file from `release-assets.githubusercontent.com`), and the app verifies it against the
+  checksum GitHub lists (and the checksum recorded in the app for the release it was tested with) before unpacking
+  anything. That program then downloads the engine for your graphics card from Strata's list of releases, which Strata
+  signs, on GitHub (`github.com` and `*.githubusercontent.com`), and checks the signature and each file's checksum. GitHub
+  sees your IP address and the names of the files, which are the same for everyone. Selecting Strata does not in itself
+  download anything.
 - **QuickAI's own Python.** Open WebUI and ComfyUI run in a Python environment that QuickAI creates with its own Python
   installation, so that your computer's Python is neither required nor modified. Unless you selected a Python
   installation in the engine's Python box in Settings, the first installation of each downloads that Python once

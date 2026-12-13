@@ -147,6 +147,26 @@ fn adapter_lines() -> Option<Vec<String>> {
     Some(Vec::new())
 }
 
+/// What the system calls each graphics card: the lines of the tool that name a vendor (`lspci -mm` on Linux, the
+/// adapters' names on Windows, `system_profiler` on macOS), asked once a run. Empty where it cannot be told (no
+/// `lspci` on a server's minimal image), which is not "no card". An engine's `runs_when` reads them as `gpu.names`
+/// (Strata's Intel engine needs an Arc card, which the vendor alone does not say).
+pub fn names() -> Vec<String> {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NAMES
+        .get_or_init(|| names_in(adapter_lines().unwrap_or_default()))
+        .clone()
+}
+
+/// `names` for what the tool said.
+fn names_in(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .filter(|line| classify(line).is_some())
+        .map(|line| line.trim().to_string())
+        .collect()
+}
+
 /// The vendors a machine has, from what the tool said and from the files the kernel keeps, below `root`
 /// (the real one is `/`; a test makes its own tree). A minimal server image has no `lspci`, and a container
 /// that is given a card has the driver's files and not the bus: neither is a reason to say the machine has

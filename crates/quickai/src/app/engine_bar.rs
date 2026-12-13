@@ -62,24 +62,44 @@ impl App {
         .is_file()
     }
 
+    /// Why the engine `id` cannot run on this computer, when its document says it cannot (`[engine] runs_when`, C238):
+    /// Strata needs a graphics card it supports. On another computer in use, that computer decides, so nothing is said.
+    pub(super) fn engine_cannot_run(&self, id: &str) -> Option<String> {
+        if self.remote_in_use().is_some() {
+            return None;
+        }
+        self.registry
+            .engine(id)
+            .and_then(|e| e.cannot_run_on(&self.host_facts))
+    }
+
     /// The items of the engine's menu (the sidebar's engine row, C203): each engine with whether it is ready, and Manage
-    /// engines, which opens Settings. What was chosen comes back.
+    /// engines, which opens Settings. What was chosen comes back. An engine that cannot run on this computer stays in
+    /// the list, greyed, with what it needs (decision D2 of C238); choosing it shows why, and the computers that can.
     pub(super) fn engine_menu_items(&mut self, ui: &mut egui::Ui) -> Option<EngineChoice> {
         let mut chosen = None;
         for (id, name, summary) in self.engine_choices() {
             let on = id == self.engine;
-            let ready = self.engine_ready(&id);
-            let said = match (on, ready) {
-                (true, true) => "In use",
-                (true, false) => "In use · Not installed",
-                (false, true) => "Ready",
-                (false, false) => "Not installed",
+            let cannot = self.engine_cannot_run(&id);
+            let ready = cannot.is_none() && self.engine_ready(&id);
+            let said = match (&cannot, on, ready) {
+                (Some(why), true, _) => format!("In use · {why}"),
+                (Some(why), false, _) => why.clone(),
+                (None, true, true) => "In use".to_string(),
+                (None, true, false) => "In use · Not installed".to_string(),
+                (None, false, true) => "Ready".to_string(),
+                (None, false, false) => "Not installed".to_string(),
             };
-            let row = engine_row(ui, &name, said, on, ready);
-            let row = if summary.is_empty() {
+            let row = engine_row(ui, &name, &said, on, ready, cannot.is_some());
+            let hover = match (&cannot, summary.is_empty()) {
+                (Some(why), true) => format!("{why} on this computer."),
+                (Some(why), false) => format!("{summary}\n\n{why} on this computer."),
+                (None, _) => summary.clone(),
+            };
+            let row = if hover.is_empty() {
                 row
             } else {
-                row.on_hover_text(summary.as_str())
+                row.on_hover_text(hover)
             };
             if row.clicked() && !on {
                 chosen = Some(EngineChoice::Engine(id));
@@ -166,8 +186,16 @@ pub(super) enum EngineChoice {
     Manage,
 }
 
-/// One engine of the menu: a tick when it is the one in use, its name, and under it whether it is ready.
-fn engine_row(ui: &mut egui::Ui, name: &str, said: &str, on: bool, ready: bool) -> egui::Response {
+/// One engine of the menu: a tick when it is the one in use, its name, and under it whether it is ready. `greyed`: it
+/// cannot run on this computer, and its name is drawn as faint as what is said under it.
+fn engine_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    said: &str,
+    on: bool,
+    ready: bool,
+    greyed: bool,
+) -> egui::Response {
     let p = theme::palette();
     let width = ui.available_width().clamp(240.0, 280.0);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 40.0), egui::Sense::click());
@@ -189,7 +217,10 @@ fn engine_row(ui: &mut egui::Ui, name: &str, said: &str, on: bool, ready: bool) 
             );
         }
         let font = egui::TextStyle::Button.resolve(ui.style());
-        let title = ui.painter().layout_no_wrap(name.to_string(), font, p.text);
+        let title_color = if greyed { p.faint } else { p.text };
+        let title = ui
+            .painter()
+            .layout_no_wrap(name.to_string(), font, title_color);
         let small = ui.painter().layout_no_wrap(
             said.to_string(),
             egui::TextStyle::Small.resolve(ui.style()),
@@ -198,7 +229,8 @@ fn engine_row(ui: &mut egui::Ui, name: &str, said: &str, on: bool, ready: bool) 
         let left = rect.left() + 30.0;
         let top = rect.center().y - (title.size().y + small.size().y + 1.0) / 2.0;
         let below = top + title.size().y + 1.0;
-        ui.painter().galley(egui::pos2(left, top), title, p.text);
+        ui.painter()
+            .galley(egui::pos2(left, top), title, title_color);
         ui.painter().galley(egui::pos2(left, below), small, p.muted);
     }
     response
@@ -388,6 +420,69 @@ mod tests {
         let comfy = under_sidebar_box(&found, "ComfyUI").expect("the menu, open again");
         click(&mut app, &ctx, 980.0, comfy.center());
         assert_eq!(app.engine, "comfyui");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// C238, decision D2: on a computer with no graphics card Strata supports, Strata stays in the menu of the engines,
+    /// greyed, with what it needs; choosing it shows why, with the ways round it, and no install. With a card it can use,
+    /// its page installs it as any engine's does.
+    #[test]
+    fn p3_e64_strata_is_greyed_where_it_cannot_run_and_its_page_says_why() {
+        let dir = scratch("eb-strata-greyed");
+        let mut app = app_in(&dir, "llamacpp");
+        app.binary = dir.join("llama-server");
+        std::fs::write(&app.binary, "").unwrap();
+        // a Linux computer with no card, whatever computer runs the test
+        app.host_facts.os = "linux".into();
+        app.host_facts.arch = "x86_64".into();
+        app.host_facts.gpu_vendors.clear();
+        app.host_facts.gpu_names.clear();
+        let ctx = egui::Context::default();
+        let found = settled(&mut app, &ctx, 980.0);
+        let engine = in_sidebar_box(&found, "llama.cpp").expect("the engine row");
+        click(&mut app, &ctx, 980.0, engine.center());
+        let found = settled(&mut app, &ctx, 980.0);
+        let strata = under_sidebar_box(&found, "Strata")
+            .unwrap_or_else(|| panic!("Strata is in the menu: {found:?}"));
+        assert!(
+            found
+                .iter()
+                .any(|(t, _)| t == "Needs a graphics card it supports"),
+            "what it needs is said under its name: {found:?}"
+        );
+        click(&mut app, &ctx, 980.0, strata.center());
+        assert_eq!(app.engine, "strata", "it can still be chosen");
+        let found = settled(&mut app, &ctx, 980.0);
+        assert!(
+            found
+                .iter()
+                .any(|(t, _)| t == "Strata cannot run on this computer"),
+            "{found:?}"
+        );
+        assert!(
+            !found.iter().any(|(t, _)| t.starts_with("Install Strata")),
+            "nothing is offered for download where it cannot run: {found:?}"
+        );
+        let back = found
+            .iter()
+            .find(|(t, _)| t == "Use llama.cpp instead")
+            .map(|(_, r)| *r)
+            .unwrap_or_else(|| panic!("the engine that is ready is offered: {found:?}"));
+        click(&mut app, &ctx, 980.0, back.center());
+        assert_eq!(app.engine, "llamacpp");
+
+        // with an NVIDIA card, Strata is an engine like the others: its page installs it
+        app.switch_engine("strata");
+        // switching reads the computer again: it is this one, with a card
+        app.host_facts.os = "linux".into();
+        app.host_facts.arch = "x86_64".into();
+        app.host_facts.gpu_vendors = vec!["nvidia".into()];
+        assert_eq!(app.engine_cannot_run("strata"), None);
+        let found = settled(&mut app, &ctx, 980.0);
+        assert!(
+            found.iter().any(|(t, _)| t == "Install Strata"),
+            "{found:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

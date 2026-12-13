@@ -313,6 +313,18 @@ Against the embedded registry. The plan is read as JSON, so the tests say what a
 | E27 | 3.7 | ready | `quickai plan --engine ollama --model NAME` explains an Ollama run (the environment, the warm-up by name) and runs empty without a model; an engine nobody has a document for is refused. | `cli.rs` |
 | E28 | 3.8 | ready | The embedded Ollama document can look up and install a build on every platform it has a file for: a look-up spec, an install spec (the executable named, `${data}/ollama` as the root, the smoke test that runs `--version`) — without one the Download button of the window does nothing. | `p3/engine.rs` |
 
+#### Strata as shipped (C238)
+
+Asked for on 2026-12-12 ("find out the possibility to incorporate https://github.com/Niko1221/Strata into quickai", then "we also need strata on the remotes"), decided the same day (the study is in `mockups/strata/` of the workspace; the decisions are C238's). Strata is driven through its own command line, `strata serve` runs a run config, and the engine needs a graphics card it supports (`[engine] runs_when`).
+
+| ID | WP | State | Case | Where |
+|---|---|---|---|---|
+| E60 | C238 | ready | The embedded set has a Strata engine that loads clean, MIT and not bundled, serving OpenAI's and Anthropic's APIs (decision D5); the document the application ships is the one the docs show. | `p3/strata.rs` |
+| E61 | C238 | ready | Strata runs on an NVIDIA card (Linux x86-64 and ARM64, Windows x86-64), an AMD card from RX 6000 on (gfx1030), or one whose architecture the system does not say (Windows), an Arc card on Linux, and a Mac with Apple silicon; it cannot run, and says that it needs a graphics card it supports, with no card, with Intel's graphics in the processor, with Arc on Windows, with an older AMD card, on a Mac with an Intel processor and on Windows on ARM; the other engines run everywhere. | `p3/strata.rs` |
+| E62 | C238 | ready | Of the files of a release, the command line of each system is chosen by its words (its own version is in its name), never an engine's package, and each of the tested release is pinned. | `p3/strata.rs` |
+| E63 | C238 | ready | A run config is served with `strata serve --profile <it> --host 127.0.0.1 --port <port> --output jsonl`, always started and never attached to, with its home, its XDG folders and each of its own folders below Strata's root, nothing in the person's home, downloads refused and the daily look at its feed off; it is ready when `/v1/models` answers. | `p3/strata.rs` |
+| E64 | C238 | ready | On a computer with no card it supports, Strata stays in the menu of the engines, greyed, with what it needs under its name; chosen, its page says that it cannot run here and offers the engine that is ready, and no install; with an NVIDIA card its page installs it. | `app/engine_bar.rs` |
+
 ### L. Finding the binary and asking its version (WP3.11)
 
 `exec.probe@1` against what the real `ollama --version` prints in both situations (A17), and the three locate strategies. **WP3.11 landed all of it:** the strategies are given the machine to look at (a directory standing for its disk, a system, an environment), so a test plays Windows or a Mac on Linux; the version probe is not yet asked by the application (WP3.7).
@@ -1109,7 +1121,7 @@ Phase 3 touches the supervisor, the installer, the feed and the proxy that llama
 | N04 | - | spec | Every `cfg` branch compiles for Windows and macOS: `quickai-core` is checked here for `x86_64-pc-windows-gnu`; the application crate by CI. | — |
 | N05 | - | spec | `cargo test --workspace` uses the network only in the tests that say so, and those pass when GitHub's anonymous allowance is used up (R08, the llama.cpp feed test). | — |
 
-**Counts** (`ready` / `red` / `manual` / `spec`): 789 / 0 / 20 / 5 (total 814). The test kit has 29 tests of its own and the Python fake
+**Counts** (`ready` / `red` / `manual` / `spec`): 794 / 0 / 20 / 5 (total 819). The test kit has 29 tests of its own and the Python fake
 22, none of them in the table (they are tests of the tests); the ready tests of the table are the ones that
 describe the application.
 

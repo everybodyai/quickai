@@ -111,6 +111,12 @@ pub static FUNCS: &[Func] = &[
         call: starts_with,
     },
     Func {
+        name: "any_matches",
+        params: &[Param::List, Param::Str],
+        ret: Ret::Bool,
+        call: any_matches,
+    },
+    Func {
         name: "is_url",
         params: &[Param::Str],
         ret: Ret::Bool,
@@ -290,6 +296,18 @@ fn starts_with(_: &Value, args: &[Value]) -> Result<Value, String> {
     Ok(Value::Bool(text(&args[0])?.starts_with(text(&args[1])?)))
 }
 
+/// Whether any text of the list matches the regular expression (`any_matches(gpu.targets, '^gfx11')`): what
+/// `has` is for one exact text, for a family of them. A list with no texts matches nothing.
+fn any_matches(_: &Value, args: &[Value]) -> Result<Value, String> {
+    let re = compile_regex(text(&args[1])?)?;
+    for item in list(&args[0])? {
+        if re.is_match(text(item)?) {
+            return Ok(Value::Bool(true));
+        }
+    }
+    Ok(Value::Bool(false))
+}
+
 /// Whether the text is an `http://` or `https://` address (the rule the model box uses).
 pub fn looks_like_url(input: &str) -> bool {
     let lower = input.trim().to_ascii_lowercase();
@@ -449,6 +467,25 @@ mod tests {
             call("starts_with", &["--mmproj".into(), "--".into()]),
             Ok(Value::Bool(true))
         );
+    }
+
+    #[test]
+    fn any_matches_asks_each_text_of_a_list() {
+        let targets: Value = vec!["gfx1030", "gfx1101"].into();
+        assert_eq!(
+            call("any_matches", &[targets.clone(), "^gfx11".into()]),
+            Ok(Value::Bool(true))
+        );
+        assert_eq!(
+            call("any_matches", &[targets, "^gfx12".into()]),
+            Ok(Value::Bool(false))
+        );
+        let none: Value = Vec::<&str>::new().into();
+        assert_eq!(
+            call("any_matches", &[none, ".*".into()]),
+            Ok(Value::Bool(false))
+        );
+        assert!(call("any_matches", &[vec!["x"].into(), "(".into()]).is_err());
     }
 
     #[test]

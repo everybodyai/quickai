@@ -469,7 +469,7 @@ mod tests {
         assert_eq!(code, 0, "{out}{err}");
         assert_eq!(
             out,
-            "config: 0 errors, 0 warnings; engines: llamacpp, ollama, comfyui; companions: openwebui\n"
+            "config: 0 errors, 0 warnings; engines: llamacpp, ollama, comfyui, strata; companions: openwebui\n"
         );
     }
 

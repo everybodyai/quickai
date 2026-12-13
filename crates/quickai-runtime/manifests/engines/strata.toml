@@ -1,0 +1,170 @@
+# Strata as data (C238): an engine for very large models, which it shares out across the graphics card, the memory
+# and the SSD. github.com/Niko1221/Strata, MIT. This is the document the application ships, and
+# docs/examples/engines/strata.toml has the same content (a test keeps them equal).
+#
+# Strata is driven through its own command line, `strata` (Strata's "control" package: the Terminal, with a Python of
+# its own), which is built to be driven by programs. QuickAI installs that package from Strata's releases, checked
+# against the pins below; the Terminal then installs the engine for the card from Strata's signed feed. A model is a
+# run config, a JSON file that Strata's setup writes once the model's files are there and prepared (decision D3 of
+# the study: QuickAI downloads the files, Strata prepares them), and `strata serve` runs it. The study and its
+# findings: mockups/strata/feasibility.html in the workspace; the decisions: docs/implementation-plan.md, C238.
+#
+# Strata runs only with a graphics card it has an engine for: NVIDIA (CUDA 12 or 13), AMD Radeon RX 6000 or newer
+# (HIP), Intel Arc on Linux (SYCL), Apple silicon (Metal), or NVIDIA's DGX Spark on Linux ARM64. No engine for the
+# processor alone is published, so on any other computer it is greyed in the engine selector (decision D2).
+schema = 1
+kind = "engine"
+id = "strata"
+requires = { primitives = ["locate.setting@1", "locate.installed@1", "exec.probe@1", "feed.github_release@1", "install.archive@1", "spawn@1", "probe.http@1"] }
+
+[engine]
+name = "Strata"
+server_name = "strata serve"
+summary = "Runs very large models by sharing each one out across the graphics card, the memory and the SSD."
+license = "MIT"
+bundled = false                 # downloaded on request, never shipped in a package
+homepage = "https://github.com/Niko1221/Strata"
+order = 35                      # after ComfyUI, and before Open WebUI, which is a companion of Ollama
+# What Strata itself contacts: its signed feed and its engine packages, on GitHub's releases, when an engine is
+# installed or updated at the person's request (`strata update`). Its server and its engine contact nothing; models
+# are downloaded by QuickAI (decision D3), from huggingface.co.
+egress = ["github.com", "*.githubusercontent.com"]
+# The vendor is not enough for AMD (an engine from RX 6000, gfx1030, on) and Intel (Arc cards only, on Linux): the
+# kernel's names of the AMD architectures and the card names the system gives say which. Where the system gives no
+# AMD architecture (Windows), Strata's own check (`strata update --check`) says it once its Terminal is installed.
+runs_when = """
+(os == 'macos' and arch == 'aarch64')
+or (has(gpu.vendors, 'nvidia') and ((os == 'linux' and (arch == 'x86_64' or arch == 'aarch64')) or (os == 'windows' and arch == 'x86_64')))
+or (has(gpu.vendors, 'amd') and arch == 'x86_64' and (os == 'linux' or os == 'windows') and (len(gpu.targets) == 0 or any_matches(gpu.targets, '^gfx1(03|1[0-9a-f]|2)')))
+or (has(gpu.vendors, 'intel') and os == 'linux' and arch == 'x86_64' and any_matches(gpu.names, '(?i)\\barc\\b'))
+"""
+cannot_run = "Needs a graphics card it supports"
+cannot_run_help = "Strata runs on a graphics card it has an engine for: NVIDIA (GeForce RTX 20 or newer), AMD Radeon RX 6000 or newer, Intel Arc on Linux, or Apple silicon. QuickAI found none on this computer, and Strata has no way to run on the processor alone."
+
+[provides]
+apis = ["openai.chat", "anthropic.messages"]
+# no `web_ui`: Strata serves a chat page at `/`, but it is Strata's own, with settings of its own that QuickAI keeps
+accepts = { formats = ["strata-run"] }       # a model is a run config Strata's setup wrote (`strata-<model>.json`)
+model_name_matters = false      # one model per server: a request may name any
+default_port = 8095             # `strata serve`'s own default
+
+[runtime]
+version = { exec = ["${binary}", "--version"], regex = '(\d+\.\d+\.\d+)', as = "version" }
+
+[locate]
+strategies = [
+  { use = "setting", field = "bin_override" },
+  { use = "installed", root = "${data}/strata/terminal", pick = "newest", binary = { linux = "bin/strata", macos = "bin/strata", windows = "bin/strata.cmd" } },
+]
+
+[acquire]
+root = "${data}/strata/terminal"
+feed = { use = "github_release", repo = "Niko1221/Strata", per_page = 10, show = 5, prereleases = false, digest = true }
+tested = { tag = "v0.2.30", date = "2026-12-12" }      # offered first; the digests below are the pins
+# The control package carries its own version (`strata-control-0.1.79-linux-x86_64.tar.gz` in the release v0.2.30),
+# so it is found by its words, not its name. The engine packages of the same release (`strata-q4-lite-…`) are for the
+# Terminal to choose, never a build of QuickAI's.
+assets = { by = "keywords", ext = [".tar.gz", ".zip"], exclude = ["q4-lite", "inkling", "hy4", "ling32", "engine", "appimage", "setup", "feed"], os = { linux = ["linux"], windows = ["windows"], macos = ["macos"] }, arch = { x86_64 = ["x86_64"], aarch64 = ["aarch64", "arm64"] }, label = "${tag}-${stem}" }
+install = { use = "archive", binary = { name = "strata", search_depth = 2, script = true }, chmod = true, verify = "digest", smoke = ["${binary}", "--version"] }
+
+[acquire.pins]                  # recorded 2026-12-13 from the GitHub API and the release's SHA256SUMS.txt (v0.2.30)
+"strata-control-0.1.79-linux-x86_64.tar.gz" = "sha256:f64712d2f998e2bbc224d7958eeff73ce8992126d00ec9a64d43a5da8b424997"
+"strata-control-0.1.79-linux-aarch64.tar.gz" = "sha256:17c6ddefab7b39f60c961d29d8831874ed29c215a476f05294fdf9818afa40f3"
+"strata-control-0.1.79-windows-x86_64.zip" = "sha256:4030f65db047f78a5eb07c308122b5744243692dd8a9a1df17ef3735d90ea4a5"
+"strata-control-0.1.77-macos-arm64.tar.gz" = "sha256:0bc5d71cad5a5a1ec324878bb16538413d9d5725e549c46a070baafdb90f7566"
+
+[launch]
+strategies = ["spawn"]
+
+[launch.spawn]
+program = "${runtime.binary}"
+# `--profile` takes a run config by its path (an absolute path counts as one). The server never downloads; QuickAI
+# waits for `/v1/models` rather than the ready file, as for every engine.
+args = ["serve", "--profile", "${model.main.path}", "--host", "127.0.0.1", "--port", "${listen_port}", "--output", "jsonl"]
+env = [
+  # Isolation (the person's rule: the engines are isolated from each other completely). The Terminal has no single
+  # root: it follows the home, the XDG folders (APPDATA and LOCALAPPDATA on Windows) and a variable for each of its
+  # own folders. All of them are below Strata's root, so nothing of it lands in the person's home, and its settings
+  # file is named, so that it does not rewrite the person's own.
+  { name = "HOME", value = "${data}/strata/home", locked = true },
+  { name = "USERPROFILE", value = "${data}/strata/home", locked = true },
+  { name = "XDG_CONFIG_HOME", value = "${data}/strata/config", locked = true },
+  { name = "XDG_DATA_HOME", value = "${data}/strata/data", locked = true },
+  { name = "XDG_STATE_HOME", value = "${data}/strata/state", locked = true },
+  { name = "XDG_CACHE_HOME", value = "${data}/strata/cache", locked = true },
+  { name = "APPDATA", value = "${data}/strata/config", locked = true },
+  { name = "LOCALAPPDATA", value = "${data}/strata/data", locked = true },
+  { name = "STRATA_COMPONENTS_DIR", value = "${data}/strata/components", locked = true },
+  { name = "STRATA_SETTINGS_FILE", value = "${data}/strata/config/strata/settings.json", locked = true },
+  { name = "STRATA_PROFILE_DIR", value = "${data}/strata/config/strata/profiles", locked = true },
+  { name = "STRATA_INSTALL_DIR", value = "${data}/strata/install", locked = true },
+  { name = "STRATA_DATA_DIR", value = "${data}/strata/data", locked = true },
+  # Nothing is fetched while it serves (it never does), and the monitor's daily look at the feed is off.
+  { name = "STRATA_NO_ACQUIRE", value = "1", locked = true },
+  { name = "STRATA_UPDATE_CHECK", value = "0", locked = true },
+  { name = "TMPDIR", value = "${data}/strata/cache/tmp" },
+  { name = "TEMP", value = "${data}/strata/cache/tmp" },
+  { name = "TMP", value = "${data}/strata/cache/tmp" },
+]
+mkdir = ["${data}/strata/home", "${data}/strata/config/strata/profiles", "${data}/strata/data", "${data}/strata/state", "${data}/strata/cache/tmp", "${data}/strata/components", "${data}/strata/install"]
+group = true                    # its engine is a child of the Python server
+# SIGTERM drains what is being answered (30 s at most, Strata's `--shutdown-timeout`), then the engine is unloaded
+stop = { policy = "graceful", grace = "35s", exit_grace = "5s" }
+
+[launch.ready]
+probe = { use = "http", path = "/v1/models", expect = 200 }
+timeout = "900s"                # a model of tens of gigabytes is read from the SSD before the first answer
+interval = "1s"
+on_timeout = "wait"
+
+# ---- settings form ---------------------------------------------------------------------------------------
+[[field]]
+id = "port"
+label = "Port"
+type = "port"
+default = 8095
+bind.port = "public"
+enabled_when = "not session.running"
+ui = { section = "primary", order = 10 }
+
+[[field]]
+id = "bin_override"
+label = "strata program"
+type = "runtime_path"
+ui = { section = "advanced", widget = "runtime_manager", order = 2 }
+
+# The model that was selected when the application last saved: the window selects it again.
+[[field]]
+id = "last_model"
+type = "hidden"
+
+# ---- models: the run configs Strata's setup wrote -----------------------------------------------------------
+[models]
+[[models.sources]]
+use = "scan_dir"
+path = "${data}/strata/install"
+ext = [".json"]
+writable = false                # written by Strata's setup once a model's files are prepared, never by hand
+
+[traffic]
+apis = ["openai.chat", "anthropic.messages"]
+
+[api_info]
+base_url = "http://127.0.0.1:${public_port}/v1"
+extra_urls = [ { label = "Anthropic API (Claude Code and similar tools)", url = "http://127.0.0.1:${public_port}" } ]
+api_key = { value = "none", note = "Strata doesn't require one." }
+model = { value = "${session.model_display}", note = "Strata serves one model; any name reaches it." }
+example = "openai.chat"
+
+[[diagnostic]]
+when = { log_matches = '(?i)address already in use' }
+hint = "Another program is using port ${field.port}. Pick another port under Change, Custom."
+action = "focus_field:port"
+
+[[diagnostic]]
+when = { log_matches = '(?i)no engine is installed|exit code 5' }
+hint = "Strata's engine for this graphics card is not installed. Install it again from Settings, Program."
+
+[[diagnostic]]
+when = { log_matches = '(?i)out of memory|cudaErrorMemoryAllocation|hipErrorOutOfMemory' }
+hint = "The model does not fit in the graphics card's memory with this context. Pick a smaller pack or a shorter context."

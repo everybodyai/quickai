@@ -67,6 +67,27 @@ pub struct Engine {
     /// What `doc.prerequisites` hold that is a condition or a duration, parsed: one for each, in the
     /// document's order.
     pub prerequisites: Vec<CompiledPrerequisite>,
+    /// `[engine] runs_when`, parsed: the computers the engine can run on; everywhere when `None`.
+    pub runs_when: Option<Expr>,
+}
+
+impl Engine {
+    /// Why the engine cannot run on a computer with `facts`, or `None` when it can: its `runs_when` does not hold
+    /// there. A condition that cannot be evaluated holds, so that no engine is greyed on a guess.
+    pub fn cannot_run_on(&self, facts: &crate::plan::HostFacts) -> Option<String> {
+        let when = self.runs_when.as_ref()?;
+        let context = crate::plan::resolve::base_context(&crate::plan::Selection::default(), facts);
+        match expr::eval(when, &context) {
+            Ok(v) if !v.truthy() => Some(
+                self.doc
+                    .engine
+                    .cannot_run
+                    .clone()
+                    .unwrap_or_else(|| "Cannot run on this computer".to_string()),
+            ),
+            _ => None,
+        }
+    }
 }
 
 /// A `[[prerequisite]]`'s condition and time limit, parsed and checked at load.
@@ -650,6 +671,20 @@ pub fn compile(
         .and_then(|a| compile_api_info(&mut c, &doc, a));
     let diagnostics = compile_diagnostics(&mut c, &doc, &doc.diagnostics);
     let prerequisites = compile_prerequisites(&mut c, &doc, known);
+    let runs_when = doc.engine.runs_when.as_ref().and_then(|text| {
+        c.expr(
+            &root.clone().key("engine").key("runs_when"),
+            text,
+            &schema(&doc, Site::Engine),
+            true,
+        )
+    });
+    if doc.engine.runs_when.is_some() && doc.engine.cannot_run.is_none() {
+        c.warn(
+            &root.clone().key("engine").key("cannot_run"),
+            "an engine with `runs_when` says what it needs in `cannot_run`, for where it cannot run",
+        );
+    }
 
     let failed = c.failed();
     let out = c.out;
@@ -673,6 +708,7 @@ pub fn compile(
             components,
             devices,
             prerequisites,
+            runs_when,
         }),
         out,
     )

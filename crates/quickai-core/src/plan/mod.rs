@@ -115,6 +115,9 @@ pub struct HostFacts {
     /// The architectures of the AMD GPUs the kernel driver reports (`gfx1031`), when it can be
     /// asked (Linux). Empty means it could not be told, not that there is no GPU.
     pub gpu_targets: Vec<String>,
+    /// What the system calls each graphics card (`NVIDIA GeForce RTX 4090`, a line of `lspci -mm` on Linux), when it
+    /// can be asked. Empty means it could not be told, not that there is no card.
+    pub gpu_names: Vec<String>,
     /// The engine's executable, when one was found.
     pub binary: Option<String>,
     pub runtime_build: Option<i64>,

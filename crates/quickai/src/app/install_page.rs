@@ -320,6 +320,11 @@ impl App {
             return;
         };
         let name = engine.doc.engine.name.clone();
+        if let Some(why) = self.engine_cannot_run(&self.engine) {
+            let help = engine.doc.engine.cannot_run_help.clone();
+            self.show_cannot_run(ui, &name, &why, help.as_deref());
+            return;
+        }
         let summary = engine.doc.engine.summary.clone();
         let repo = acquire::feed_repo_label(engine).unwrap_or_default();
         let from_source = acquire::builds_from_source(engine);
@@ -642,6 +647,87 @@ impl App {
             theme::alert(ui, Tone::Bad, |ui| {
                 ui.add(egui::Label::new(egui::RichText::new(why).color(p.bad)).wrap());
             });
+        }
+    }
+
+    /// The page of an engine that cannot run on this computer (C238, decision D2: Strata with no graphics card it
+    /// supports), in place of the one that installs it: what it needs, and the ways round it, another computer and the
+    /// engine that is ready. Nothing is offered for download here.
+    fn show_cannot_run(&mut self, ui: &mut egui::Ui, name: &str, why: &str, help: Option<&str>) {
+        let p = theme::palette();
+        ui.vertical_centered(|ui| {
+            ui.label(
+                egui::RichText::new(format!("{name} cannot run on this computer"))
+                    .size(22.0)
+                    .family(theme::semibold(ui))
+                    .color(p.text),
+            );
+            ui.add_space(2.0);
+            ui.label(egui::RichText::new(format!("{why}.")).color(p.muted));
+        });
+        ui.add_space(14.0);
+        let fallback = (self.engine != crate::settings::DEFAULT_ENGINE)
+            .then(|| self.registry.engine(crate::settings::DEFAULT_ENGINE))
+            .flatten()
+            .filter(|e| e.cannot_run_on(&self.host_facts).is_none())
+            .map(|e| (e.id.clone(), e.doc.engine.name.clone()));
+        let can_remote = self.can_run_remote();
+        let mut go_remote = false;
+        let mut go_fallback = false;
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if let Some(help) = help {
+                part(ui, true, |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(help).color(p.text)).wrap());
+                });
+            }
+            if can_remote {
+                part(ui, help.is_none(), |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    small_heading(ui, "Run it on a computer that can");
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::Label::new(theme::muted(format!(
+                                "QuickAI sets {name} up on another computer over SSH and brings its address here; \
+                                 nothing is installed on this one."
+                            )))
+                            .wrap(),
+                        );
+                    });
+                    ui.add_space(6.0);
+                    if theme::button_sized(ui, Role::Primary, true, "Choose a computer…", egui::vec2(0.0, 30.0))
+                        .clicked()
+                    {
+                        go_remote = true;
+                    }
+                });
+            }
+        });
+        if let Some((_, other)) = &fallback {
+            ui.add_space(8.0);
+            ui.vertical_centered(|ui| {
+                if theme::button_sized(
+                    ui,
+                    Role::Quiet,
+                    true,
+                    format!("Use {other} instead"),
+                    egui::vec2(0.0, 26.0),
+                )
+                .on_hover_text(format!("{other} runs on this computer."))
+                .clicked()
+                {
+                    go_fallback = true;
+                }
+            });
+        }
+        if go_remote {
+            self.open_computers();
+        }
+        if go_fallback {
+            if let Some((id, _)) = &fallback {
+                self.switch_engine(id);
+            }
         }
     }
 

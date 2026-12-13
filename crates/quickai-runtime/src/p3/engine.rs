@@ -136,10 +136,13 @@ fn p3_e01b_the_engines_are_listed_with_llamacpp_first_for_the_selector() {
     let registry = registry();
     // what a person can choose between: Open WebUI is a companion of Ollama's and is offered by its settings
     let ids: Vec<&str> = registry.selectable().map(|e| e.id.as_str()).collect();
-    assert_eq!(ids, ["llamacpp", "ollama", "comfyui"]);
+    assert_eq!(ids, ["llamacpp", "ollama", "comfyui", "strata"]);
     // every document there is, in the same order, has it last
     let all: Vec<&str> = registry.engines().map(|e| e.id.as_str()).collect();
-    assert_eq!(all, ["llamacpp", "ollama", "comfyui", "openwebui"]);
+    assert_eq!(
+        all,
+        ["llamacpp", "ollama", "comfyui", "strata", "openwebui"]
+    );
 }
 
 /// The sha256 of each Ollama v0.35.1 asset as `docs/engine-facts.md` records them.

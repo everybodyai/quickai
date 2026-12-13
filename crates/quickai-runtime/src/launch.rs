@@ -45,6 +45,8 @@ pub struct MachineFacts {
     pub gpu_known: bool,
     /// The architectures of the AMD GPUs the driver reports (`gfx1031`); empty when none, or not asked.
     pub gpu_targets: Vec<String>,
+    /// What the system calls each card (`crate::gpu::names`); empty when there is none, or it cannot be told.
+    pub gpu_names: Vec<String>,
 }
 
 impl MachineFacts {
@@ -61,6 +63,12 @@ impl MachineFacts {
                 crate::gpu::amd_targets()
             } else {
                 Vec::new()
+            },
+            // the tool is asked only on a machine that has a card, once a run
+            gpu_names: if gpus.is_empty() {
+                Vec::new()
+            } else {
+                crate::gpu::names()
             },
         }
     }
@@ -148,6 +156,7 @@ pub fn host_facts(binary: &Path, machine: MachineFacts, internal_port: Option<u1
         gpu_known: machine.gpu_known,
         gpu_vendors: machine.gpu_vendors,
         gpu_targets: machine.gpu_targets,
+        gpu_names: machine.gpu_names,
         binary: Some(binary.display().to_string()),
         data_dir: home.join(".quickai").display().to_string(),
         config_dir: directories::ProjectDirs::from("dev", "quickai", "quickai")

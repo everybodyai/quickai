@@ -171,6 +171,50 @@ curl ${api.base_url}/chat/completions \
   -d '{"model":"${api.model}","messages":[{"role":"user","content":[{"type":"text","text":"What is in this picture?"},{"type":"image_url","image_url":{"url":"data:image/png;base64,<BASE64>"}}]}]}'
 '''
 
+# ---- Anthropic's shape, which Strata serves beside OpenAI's -----------------------------------------------
+# Claude Code and other tools made for Anthropic's API send this. A reply streams as server-sent events, the text in
+# the `content_block_delta` events; a whole reply holds its text in the content blocks. The system prompt is a key of
+# its own, not a message.
+[[api]]
+id = "anthropic.messages"
+paths = ["/v1/messages"]
+capabilities = ["chat"]
+
+[api.decode]
+framing = ["sse", "json"]
+delta = ["/delta/text"]
+final = ["/content/0/text"]
+error = ["/error/message", "/error"]
+
+[api.decode.chat]
+messages = "/messages"
+role = "/role"
+content = "/content"
+skip_roles = ["system"]
+parts = { type = "/type", text = "/text" }
+
+[[api.examples]]
+label = "Anthropic"
+when = "true"
+curl = '''
+curl ${api.base_url}/messages \
+  -H "Content-Type: application/json" \
+  -H "anthropic-version: 2023-06-01" \
+  -d '{"model":"${api.model}","max_tokens":1024,"messages":[{"role":"user","content":"Hello"}]}'
+'''
+python = '''
+# pip install anthropic
+from anthropic import Anthropic
+
+client = Anthropic(base_url="${api.base_url}".removesuffix("/v1"), api_key="any")
+reply = client.messages.create(
+    model="${api.model}",
+    max_tokens=1024,
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(reply.content[0].text)
+'''
+
 [[api]]
 id = "openai.completions"
 paths = ["/v1/completions", "/completions"]

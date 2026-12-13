@@ -20,6 +20,9 @@ Who the engine is.
 | `order` | whole number | Where the engine stands in the engine selector, lowest first. Default 100; engines with the same number stand in the order of their ids. |
 | `companion_of` | text | The id of the engine this program goes with, for a program that is not an engine to choose but something that is started beside one (Open WebUI beside Ollama). It is not in the engine selector and is never the engine in use; the settings of the engine it goes with offer it, it is started when that engine is ready and stopped with it, and it is a run of its own: when it stops unasked, the engine's run goes on. In every other way it is an engine's document: it is installed, located, started and given settings as an engine is, and keeps everything in a root of its own. Its templates may ask about the engine it goes with: `${parent.port}`, `${parent.url}`, `${parent.id}`. |
 | `first_address_field` | text | For a companion: the id of a field of its own (of type `hidden`) that holds the address of the engine it goes with, as it was when the program was first started. A program that keeps the address it is first given in a database of its own and does not read it from its environment again goes on calling that one when the engine is somewhere else later. QuickAI writes the address down in this field at the first start, says in the log when a later start would give another, and says so in the notes of a configuration that would put the engine elsewhere. The field is the person's own and is never part of a configuration. |
+| `runs_when` | condition | The computers the engine can run on, over the context (`os`, `arch`, `gpu.vendors`, `gpu.targets`, `gpu.names`). Where it does not hold, the engine stays in the engine selector, greyed, with `cannot_run` beside it, and choosing it shows why and the computers that can instead of the page that installs it: for an engine that needs hardware a computer may not have (Strata needs a graphics card it supports). A condition that cannot be evaluated holds. Without it the engine runs everywhere. |
+| `cannot_run` | text | What the engine needs, in one line of the engine selector, where `runs_when` does not hold (`Needs a graphics card it supports`). |
+| `cannot_run_help` | text | The same at length, on the page shown where it cannot run: which computers can, in a sentence or two. |
 
 ## `[provides]`
 
@@ -698,7 +701,7 @@ The release's wheel is the build, for an application that is installed from the 
 | Key | Value | Meaning |
 |---|---|---|
 | `use` | `archive` | The kind of install. |
-| `binary` | `{ name, search_depth }` | The executable's file name without a platform suffix, and how many directory levels below the build's directory to look for it (default 4, at most 16). |
+| `binary` | `{ name, search_depth, script }` | The executable's file name without a platform suffix, and how many directory levels below the build's directory to look for it (default 4, at most 16). `script = true`: it is a launcher the archive carries, `name.cmd` on Windows and `name` elsewhere, and not a program, `name.exe` on Windows. |
 | `chmod` | bool | Mark the executable as executable (Unix). |
 | `verify` | `none` or `digest` | `digest`: compare the download with the sha256 the host lists for the file and the one this document pins before anything is unpacked; a build with neither is installed and said to be unchecked. Default `none`. |
 | `smoke` | list of text | A command that must succeed on the unpacked build before it counts as installed, starting with the executable: `["${binary}", "--version"]`. |
@@ -819,6 +822,7 @@ Conditions, defaults and templates are written in one small language (docs/archi
 | `data` | a string |
 | `exe_dir` | a string |
 | `gpu.known` | a bool |
+| `gpu.names` | a list of string |
 | `gpu.targets` | a list of string |
 | `gpu.vendors` | a list of string |
 | `home` | a string |

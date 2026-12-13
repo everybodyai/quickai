@@ -200,6 +200,7 @@ pub(crate) fn base_context(selection: &Selection, facts: &HostFacts) -> Value {
                 ("known", facts.gpu_known.into()),
                 ("vendors", facts.gpu_vendors.clone().into()),
                 ("targets", facts.gpu_targets.clone().into()),
+                ("names", facts.gpu_names.clone().into()),
             ]),
         ),
         (

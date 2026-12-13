@@ -96,6 +96,18 @@ pub struct EngineInfo {
     /// field at the first start, says in the log when a later start would give another, and says it in the
     /// notes of a configuration that would put the engine elsewhere.
     pub first_address_field: Option<String>,
+    /// The computers the engine can run on: a condition over the context (`os`, `arch`, `gpu.vendors`,
+    /// `gpu.targets`, `gpu.names`). Where it does not hold, the engine is greyed in the engine selector with
+    /// `cannot_run` beside it, and choosing it shows why and the computers that can, instead of an install
+    /// page: for an engine that needs hardware a computer may not have (Strata needs a graphics card it
+    /// supports). Without it the engine runs everywhere.
+    pub runs_when: Option<String>,
+    /// What the engine needs, said where `runs_when` does not hold (`Needs a graphics card it supports`): one line, in
+    /// the engine selector.
+    pub cannot_run: Option<String>,
+    /// The same at length, for the page shown instead of the install page where it cannot run: which computers can,
+    /// in a sentence or two.
+    pub cannot_run_help: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -569,6 +581,10 @@ pub struct BinarySpec {
     /// How many directory levels below the install directory to look.
     #[serde(default = "default_search_depth")]
     pub search_depth: u32,
+    /// The executable is a script that the archive carries as a launcher, `name.cmd` on Windows and `name`
+    /// elsewhere (Strata's `bin/strata`), and not a program, `name.exe` on Windows. Default false.
+    #[serde(default)]
+    pub script: bool,
 }
 
 fn default_search_depth() -> u32 {

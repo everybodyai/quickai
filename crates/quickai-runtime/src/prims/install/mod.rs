@@ -176,7 +176,11 @@ impl InstallSpec {
                 let binary = binary.as_ref()?;
                 Some(InstallSpec {
                     root,
-                    binary: binary_file_name(&binary.name),
+                    binary: if binary.script {
+                        launcher_file_name(&binary.name)
+                    } else {
+                        binary_file_name(&binary.name)
+                    },
                     search_depth: binary.search_depth,
                     chmod: *chmod,
                     fallback_label: format!("{}-build", binary.name),

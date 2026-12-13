@@ -56,6 +56,7 @@ pub fn schema(engine: &EngineDoc, site: Site) -> Type {
                 ("known", Type::Bool),
                 ("vendors", Type::list_of(Type::Str)),
                 ("targets", Type::list_of(Type::Str)),
+                ("names", Type::list_of(Type::Str)),
             ]),
         ),
         (
