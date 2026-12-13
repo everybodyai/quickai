@@ -27,11 +27,38 @@ use crate::runtime::process::{without_package_loader_env, Daemon};
 /// How many of the last lines a failure quotes.
 const TAIL: usize = 12;
 
-/// What a preparation that finished left: the command it was given (after the executable) and what it named.
+/// What a preparation that finished left: the command it was given (after the executable), what it named, and the
+/// SHA-256 of what it named then. Two configurations of one pack (a context of 64K and one of 256K) are prepared into
+/// the same run config: the one prepared last changed it, so the other is prepared again before it runs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Record {
     pub args: Vec<String>,
     pub result: PathBuf,
+    #[serde(default)]
+    pub sha256: Option<String>,
+}
+
+/// The SHA-256 of a small file, in hex.
+fn sha256_of(path: &Path) -> Option<String> {
+    use sha2::Digest;
+    let bytes = std::fs::read(path).ok()?;
+    Some(
+        sha2::Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
+}
+
+impl Record {
+    /// Whether what it named is there as it was left.
+    fn still_there(&self) -> bool {
+        self.result.is_file()
+            && self
+                .sha256
+                .as_ref()
+                .is_none_or(|sum| sha256_of(&self.result).as_ref() == Some(sum))
+    }
 }
 
 /// Where the record of the preparation of `configuration` for `engine` is kept.
@@ -51,11 +78,11 @@ pub fn prepared(
 ) -> Option<PathBuf> {
     let text = std::fs::read_to_string(record_path(data_dir, engine, configuration)).ok()?;
     let record: Record = serde_json::from_str(&text).ok()?;
-    (record.args == args && record.result.is_file()).then_some(record.result)
+    (record.args == args && record.still_there()).then_some(record.result)
 }
 
-/// What the engine runs for `configuration` from an earlier preparation, whatever it was given then: for a page that
-/// says whether a pack was prepared at all.
+/// What the engine runs for `configuration` from an earlier preparation, whatever it was given then and whatever was
+/// prepared into it since: for a page that says whether a pack was prepared at all.
 pub fn prepared_once(data_dir: &Path, engine: &str, configuration: &str) -> Option<PathBuf> {
     let text = std::fs::read_to_string(record_path(data_dir, engine, configuration)).ok()?;
     let record: Record = serde_json::from_str(&text).ok()?;
@@ -255,6 +282,7 @@ pub fn run(
         run.configuration,
         &Record {
             args: step.args.clone(),
+            sha256: sha256_of(&result),
             result: result.clone(),
         },
     )?;

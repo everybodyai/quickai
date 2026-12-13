@@ -1310,8 +1310,14 @@ fn p3_e74_a_pack_is_prepared_by_strata_s_setup_with_quickai_s_service_of_files()
             &data_dir,
             "--source",
             "huggingface",
+            "--context",
+            "131072",
+            "--vision",
+            "yes",
             "--mtp",
             "on",
+            "--vram-reserve-mib",
+            "700",
         ]
     );
     assert_eq!(command.unset, ["STRATA_NO_ACQUIRE"]);
@@ -1491,8 +1497,12 @@ fn p3_e74_a_pack_is_prepared_by_strata_s_setup_with_quickai_s_service_of_files()
     std::fs::write(
         &record,
         serde_json::to_string(&crate::prepare::Record {
-            args,
+            args: args.clone(),
             result: config.clone(),
+            sha256: Some(format!(
+                "{:x}",
+                <sha2::Sha256 as sha2::Digest>::digest(b"{}")
+            )),
         })
         .unwrap(),
     )
@@ -1500,12 +1510,18 @@ fn p3_e74_a_pack_is_prepared_by_strata_s_setup_with_quickai_s_service_of_files()
     let (_, events) = check_pack(&plan_root, &id, &[]);
     let kinds: Vec<String> = plan_steps(&events).iter().map(|s| s.kind.clone()).collect();
     assert_eq!(kinds, ["install", "fetch", "fetch", "fetch", "start"]);
+    // another configuration of the pack was prepared into the same run config since: prepared again
+    std::fs::write(&config, "{\"other\": true}").unwrap();
+    let (_, events) = check_pack(&plan_root, &id, &[]);
+    assert!(plan_steps(&events).iter().any(|s| s.kind == "prepare"));
+    std::fs::write(&config, "{}").unwrap();
     // another context than it was prepared with: prepared again
     std::fs::write(
         &record,
         serde_json::to_string(&crate::prepare::Record {
             args: vec!["install".into()],
             result: config,
+            sha256: None,
         })
         .unwrap(),
     )
@@ -1514,6 +1530,85 @@ fn p3_e74_a_pack_is_prepared_by_strata_s_setup_with_quickai_s_service_of_files()
     assert!(plan_steps(&events).iter().any(|s| s.kind == "prepare"));
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&plan_root);
+}
+
+/// E76 (C238 S4): How it runs for Strata is what its setup is given. The context is one of Strata's lengths, the
+/// pictures one of its readers, the draft layer and the room left on the card two switches; each is a word of
+/// `strata install`, so that a change prepares the model again; and the document says how Strata shares a model out,
+/// for the panel to say in place of the choice of cards.
+#[test]
+fn p3_e76_how_it_runs_for_strata_is_what_its_setup_is_given() {
+    use quickai_core::value::Value;
+    let registry = registry();
+    let engine = strata(&registry);
+    let id = format!("strata-{FAMILY}-compact");
+    let pack = crate::configurations::entry(&registry, &id).expect("the pack");
+    let facts = computer("linux", "x86_64", &["nvidia"], &[], &[]);
+    let values: BTreeMap<String, Value> = pack.configuration.values.clone();
+    let after = |command: &quickai_core::models::PrepareCommand, flag: &str| -> String {
+        let at = command.args.iter().position(|a| a == flag).expect(flag);
+        command.args[at + 1].clone()
+    };
+    // Strata's own defaults, except the draft layer, which is asked for by name (Auto leaves it unbuilt)
+    let plain = quickai_core::models::prepare_command(engine, &values, &facts).unwrap();
+    assert_eq!(after(&plain, "--context"), "131072");
+    assert_eq!(after(&plain, "--vision"), "yes");
+    assert_eq!(after(&plain, "--mtp"), "on");
+    assert_eq!(after(&plain, "--vram-reserve-mib"), "700");
+    // the person's choices on How it runs
+    let mut chosen = values.clone();
+    chosen.insert("strata.context".into(), Value::from("262144"));
+    chosen.insert("strata.pictures".into(), Value::from("no"));
+    chosen.insert("strata.guess".into(), Value::Bool(false));
+    chosen.insert("strata.leave_room".into(), Value::Bool(true));
+    let changed = quickai_core::models::prepare_command(engine, &chosen, &facts).unwrap();
+    assert_eq!(after(&changed, "--context"), "262144");
+    assert_eq!(after(&changed, "--vision"), "no");
+    assert_eq!(after(&changed, "--mtp"), "off");
+    assert_eq!(after(&changed, "--vram-reserve-mib"), "3072");
+    assert_ne!(plain.args, changed.args, "another command: prepared again");
+
+    // the fields: Context is a choice of lengths, shown by their words; the rest are Extras
+    let field = |id: &str| {
+        engine
+            .doc
+            .fields
+            .iter()
+            .find(|f| f.id == id)
+            .unwrap_or_else(|| panic!("{id}"))
+    };
+    let context = field("context");
+    assert_eq!(context.ui.widget.as_deref(), Some("lengths"));
+    assert_eq!(context.ui.section.as_deref(), Some("primary"));
+    assert_eq!(
+        context.options,
+        ["8192", "32768", "65536", "131072", "262144", "524288", "1048576"]
+    );
+    assert_eq!(
+        context.ui.labels,
+        ["8K", "32K", "64K", "128K", "256K", "512K", "1M"]
+    );
+    assert_eq!(
+        field("pictures").ui.labels,
+        ["Auto", "Card", "Processor", "Off"]
+    );
+    for id in ["pictures", "guess", "leave_room"] {
+        assert_eq!(field(id).ui.section.as_deref(), Some("extras"), "{id}");
+    }
+    // a configuration carries them, so that a computer QuickAI sets up runs the pack as it runs here
+    for id in ["context", "pictures", "guess", "leave_room"] {
+        assert_eq!(
+            field(id).share,
+            Some(quickai_core::doc::engine::Share::Yes),
+            "{id}"
+        );
+    }
+    assert!(engine
+        .doc
+        .engine
+        .graphics_note
+        .as_deref()
+        .is_some_and(|n| n.starts_with("Strata shares the model out by itself")));
 }
 
 #[cfg(unix)]

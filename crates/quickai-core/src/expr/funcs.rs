@@ -51,6 +51,8 @@ pub enum Ret {
     Str,
     /// An int when every number argument is an int, otherwise a float.
     Num,
+    /// The type of the second argument when the third has the same, otherwise any (`choose`).
+    Pick,
 }
 
 impl Ret {
@@ -68,6 +70,10 @@ impl Ret {
                     Type::Float
                 }
             }
+            Ret::Pick => match (args.get(1), args.get(2)) {
+                (Some(a), Some(b)) if a == b => a.clone(),
+                _ => Type::Any,
+            },
         }
     }
 }
@@ -157,6 +163,12 @@ pub static FUNCS: &[Func] = &[
         params: &[Param::Num, Param::Num, Param::Num],
         ret: Ret::Num,
         call: clamp,
+    },
+    Func {
+        name: "choose",
+        params: &[Param::Bool, Param::Any, Param::Any],
+        ret: Ret::Pick,
+        call: choose,
     },
     Func {
         name: "recommend_ctx_size",
@@ -393,6 +405,16 @@ fn clamp(_: &Value, args: &[Value]) -> Result<Value, String> {
     })
 }
 
+/// `choose(condition, a, b)`: `a` where the condition holds, `b` where it does not, for a word of a command that follows
+/// a switch (`--mtp ${choose(field.guess, 'on', 'off')}`). Both are worked out; only one is given.
+fn choose(_: &Value, args: &[Value]) -> Result<Value, String> {
+    Ok(if args[0].truthy() {
+        args[1].clone()
+    } else {
+        args[2].clone()
+    })
+}
+
 fn recommend_ctx_size(_: &Value, args: &[Value]) -> Result<Value, String> {
     let size = number(&args[0])?.as_f64().unwrap_or(0.0).max(0.0) as u64;
     let ram = number(&args[1])?.as_f64().unwrap_or(0.0).max(0.0) as u64;
@@ -440,6 +462,30 @@ mod tests {
 
     fn call(name: &str, args: &[Value]) -> Result<Value, String> {
         (find(name).unwrap().call)(&Value::Null, args)
+    }
+
+    #[test]
+    fn choose_gives_the_first_where_the_condition_holds_and_the_second_where_it_does_not() {
+        let call3 = |c: Value| call("choose", &[c, "on".into(), "off".into()]);
+        assert_eq!(call3(Value::Bool(true)), Ok("on".into()));
+        assert_eq!(call3(Value::Bool(false)), Ok("off".into()));
+        // a switch nobody has set yet reads as off
+        assert_eq!(call3(Value::Null), Ok("off".into()));
+        assert_eq!(
+            call(
+                "choose",
+                &[Value::Bool(true), 3072i64.into(), 700i64.into()]
+            ),
+            Ok(Value::Int(3072))
+        );
+        assert_eq!(
+            Ret::Pick.to_type(&[Type::Bool, Type::Int, Type::Int]),
+            Type::Int
+        );
+        assert_eq!(
+            Ret::Pick.to_type(&[Type::Bool, Type::Int, Type::Str]),
+            Type::Any
+        );
     }
 
     #[test]

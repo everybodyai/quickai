@@ -158,6 +158,29 @@ pub fn names() -> Vec<String> {
         .clone()
 }
 
+/// What a person calls the card a line of `names` is about: the device of an `lspci -mm` line, by the words in its
+/// brackets when it has them (`AD102 [GeForce RTX 4090]`: `GeForce RTX 4090`), what follows `Chipset Model:` on a
+/// Mac, and the line itself otherwise (an adapter's name on Windows).
+pub fn card_name(line: &str) -> String {
+    let line = line.trim();
+    // lspci -mm: slot "class" "vendor" "device" -rXX "subsystem vendor" "subsystem device"
+    let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+    let device = if quoted.len() >= 3 {
+        quoted[2]
+    } else if let Some((_, model)) = line.split_once("Chipset Model:") {
+        model
+    } else {
+        line
+    };
+    let device = device.trim();
+    device
+        .rsplit_once('[')
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map_or(device, |(inside, _)| inside)
+        .trim()
+        .to_string()
+}
+
 /// `names` for what the tool said.
 fn names_in(lines: Vec<String>) -> Vec<String> {
     lines
@@ -329,6 +352,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_card_is_called_by_its_own_name() {
+        assert_eq!(
+            card_name(
+                r#"01:00.0 "VGA compatible controller" "NVIDIA Corporation" "AD102 [GeForce RTX 4090]" -ra1 "Micro-Star International Co., Ltd. [MSI]" "Device 5105""#
+            ),
+            "GeForce RTX 4090"
+        );
+        assert_eq!(
+            card_name(
+                r#"03:00.0 "VGA compatible controller" "Advanced Micro Devices, Inc. [AMD/ATI]" "Navi 31 [Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M]" -rc8 "" ""#
+            ),
+            "Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M"
+        );
+        assert_eq!(
+            card_name("NVIDIA GeForce RTX 4070"),
+            "NVIDIA GeForce RTX 4070"
+        );
+        assert_eq!(
+            card_name("      Chipset Model: Apple M3 Max"),
+            "Apple M3 Max"
+        );
     }
 
     /// O40: a rented server often has no `lspci` (pciutils is not in a minimal image), and a machine whose

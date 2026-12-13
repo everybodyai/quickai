@@ -23,6 +23,7 @@ Who the engine is.
 | `runs_when` | condition | The computers the engine can run on, over the context (`os`, `arch`, `gpu.vendors`, `gpu.targets`, `gpu.names`). Where it does not hold, the engine stays in the engine selector, greyed, with `cannot_run` beside it, and choosing it shows why and the computers that can instead of the page that installs it: for an engine that needs hardware a computer may not have (Strata needs a graphics card it supports). A condition that cannot be evaluated holds. Without it the engine runs everywhere. |
 | `cannot_run` | text | What the engine needs, in one line of the engine selector, where `runs_when` does not hold (`Needs a graphics card it supports`). |
 | `cannot_run_help` | text | The same at length, on the page shown where it cannot run: which computers can, in a sentence or two. |
+| `graphics_note` | text | For an engine that shares a model out across the graphics card, the memory and the drive by itself (Strata): how it does, in a sentence that How it runs says in place of the choice of cards. |
 
 ## `[provides]`
 
@@ -250,9 +251,10 @@ How the window shows a field.
 |---|---|---|
 | `section` | text | Where it goes: `primary` (the row under the model), `advanced` (inside Settings), or a section of your own. Default `advanced`. |
 | `order` | whole number | Its place in the section, lowest first; those without come last. |
-| `widget` | text | A widget other than the type's usual one: `runtime_manager` (for a `runtime_path`), `mcp_servers` (for a `text` field with `bind.mcp`: the list of MCP servers, on a page of the Settings of its own) or `button` (a field that holds nothing, usually of type `hidden`: it is drawn as a button with the field's `label`, pressed only while `enabled_when` holds). Another name is an error when the document loads. |
+| `widget` | text | A widget other than the type's usual one: `runtime_manager` (for a `runtime_path`), `mcp_servers` (for a `text` field with `bind.mcp`: the list of MCP servers, on a page of the Settings of its own), `lengths` (for a `choice` of context lengths in tokens, of an engine that prepares its models: How it runs shows it as Context, a box for each length) or `button` (a field that holds nothing, usually of type `hidden`: it is drawn as a button with the field's `label`, pressed only while `enabled_when` holds). Another name is an error when the document loads. |
 | `hint` | text | Greyed text shown in an empty text box. A number with a hint is a box that can be empty (the hint says what empty means), not a drag box. |
 | `action` | text | What a click on a `button` makes the application do, as `verb` or `verb:what` (`open:settings`). A button needs one and nothing else has one. |
+| `labels` | list of text | The words a `choice` field's options are shown by, one for each, in the same order (`["Auto", "Card", "Processor", "Off"]`); without them the options are shown as they are. |
 
 ## `[models]`
 

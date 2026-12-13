@@ -177,9 +177,11 @@ impl App {
     }
 
     /// What the speed of the models of the list is guessed from, worked out once for the list (it builds the engine's
-    /// form): whether the graphics card is used, `None` while they run on another computer, of which nothing is guessed.
+    /// form): whether the graphics card is used, `None` while they run on another computer, of which nothing is guessed,
+    /// and for an engine that prepares its models.
     pub(super) fn speed_basis(&self) -> Option<bool> {
-        self.remote_in_use().is_none().then(|| self.gpu_offload())
+        // a model an engine prepared (Strata's) is not guessed from its size: the engine shares it out by its own measure
+        (self.remote_in_use().is_none() && !self.engine_prepares()).then(|| self.gpu_offload())
     }
 
     /// How fast `m` should be on this computer, from `offload` (`speed_basis`); `None` when nothing is guessed.
@@ -387,6 +389,12 @@ impl App {
 
     /// The page of a first run (no models yet): the box that adds a model, with the models that suit this computer.
     fn show_first_run_page(&mut self, ui: &mut egui::Ui, state: ServerState, _active: bool) {
+        // an engine with a list of its own (Strata): the list is the way to a first model; a file of one's own is not one
+        // it runs (C238 S4)
+        if self.has_engine_list() && self.engine_prepares() {
+            self.show_catalog_page(ui);
+            return;
+        }
         // an engine that lists its models (Ollama) has none to show until it runs: its row, with Start, is over the box (one
         // whose Ollama has models already lists them once started), and its tabs under it, the log first: what it said when
         // it stopped before it was ready is there

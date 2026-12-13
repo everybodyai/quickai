@@ -323,7 +323,10 @@ pack from where they are and fetches, through QuickAI's downloader, with the Hug
 any other file Strata asks for (the tokenizer of Strata's builds, the 31 tensors of the draft layer of Unsloth's builds), keeping those under
 `<data>/prepared/strata/fetched`; its lines say in the log what it gave and fetched. The run config Strata names in its last line is the model
 `up` then runs, and it is kept with the command in `<data>/prepared/strata/<configuration>.json`: the next run with the same values has no step,
-and one with others (`--set strata.download_source=modelscope`) prepares again.
+and one with others (`--set strata.download_source=modelscope`) prepares again. How the model runs is also what the
+setup is given (C238 S4): `strata.context` (`8192` to `1048576`, `131072` by default), `strata.pictures` (`yes`, `gpu`,
+`cpu`, `no`), `strata.guess` (the draft layer, `true` by default) and `strata.leave_room` (3 GB of the card left free
+instead of 700 MB, `false` by default); `--set strata.context=262144` prepares the pack again with that context.
 
 A file from outside that names a source is reviewed before anything is downloaded from it: `quickai-headless` stops with code 3, shows the full source
 (the repository, the file within it and the revision, or the address) and how to approve it (`--accept-review`), and nothing is downloaded or

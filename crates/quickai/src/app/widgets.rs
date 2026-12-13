@@ -173,10 +173,10 @@ fn combo(ui: &mut egui::Ui, field: &FormField) -> Option<Reply> {
     let current = field.value.as_str().unwrap_or_default().to_string();
     let mut chosen = current.clone();
     egui::ComboBox::from_id_salt(&field.key)
-        .selected_text(&current)
+        .selected_text(field.option_label(&current))
         .show_ui(ui, |ui| {
             for option in &field.options {
-                ui.selectable_value(&mut chosen, option.clone(), option);
+                ui.selectable_value(&mut chosen, option.clone(), field.option_label(option));
             }
         });
     // what is wrong with the choice is said under it; in a row (the controls of the main window) it is said under the
@@ -342,6 +342,7 @@ mod tests {
             range,
             step,
             options: vec!["a".into(), "b".into()],
+            labels: Vec::new(),
             applies: Applies::OnStart,
             persist: Persist::Global,
             legacy_key: None,
@@ -894,7 +895,7 @@ mod tests {
 
     #[test]
     fn the_widgets_a_document_may_name_are_the_ones_the_loader_is_told_about() {
-        assert_eq!(NAMED, ["runtime_manager", "button", "mcp_servers"]);
+        assert_eq!(NAMED, ["runtime_manager", "button", "mcp_servers", "lengths"]);
         let known = crate::prims::known();
         let told: Vec<&str> = known
             .widget_names()
@@ -902,6 +903,6 @@ mod tests {
             .iter()
             .map(String::as_str)
             .collect();
-        assert_eq!(told, ["button", "mcp_servers", "runtime_manager"]);
+        assert_eq!(told, ["button", "lengths", "mcp_servers", "runtime_manager"]);
     }
 }

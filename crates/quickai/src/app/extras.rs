@@ -351,7 +351,7 @@ impl App {
     /// nothing, "none".
     pub(super) fn extras_summary(&self) -> String {
         let (args, env) = self.extra_pieces();
-        let mut said = Vec::new();
+        let mut said = self.extras_fields_summary();
         if self.projector_of_selected().is_some() {
             said.push(if self.projector_on() {
                 "projector".to_string()
@@ -426,7 +426,8 @@ impl App {
         let has_env = self.engine_has_field(EXTRA_ENV);
         let projector = self.projector_of_selected();
         let mode = self.mode_of_selected();
-        if !has_args && !has_env && projector.is_none() && mode.is_none() {
+        let fields = !self.extras_fields().is_empty();
+        if !has_args && !has_env && projector.is_none() && mode.is_none() && !fields {
             return;
         }
         let enabled = !self.settings_locked();
@@ -463,6 +464,10 @@ impl App {
         }
         if !open {
             return;
+        }
+        // the fields of the engine's own extras (Strata's pictures, draft layer and room on the card, C238 S4)
+        if fields {
+            self.show_extras_fields(ui, INDENT);
         }
         // the projector: a switch, its size, and its file under it
         if let Some((name, path, bytes)) = &projector {

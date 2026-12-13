@@ -65,6 +65,7 @@ mod phones;
 mod placement;
 mod port_taken;
 mod prepare;
+mod prepared_panel;
 #[cfg(feature = "remote-setup")]
 mod remote_models;
 #[cfg(feature = "remote-setup")]
@@ -706,7 +707,8 @@ impl App {
 
     fn refresh_recommendation(&mut self) {
         // what this computer's memory says is nothing to go by for models that run on another one
-        self.recommended_filename = if self.remote_in_use().is_some() {
+        // nor is it for an engine that prepares its models: their fit is the engine's own measure (Strata, C238 S4)
+        self.recommended_filename = if self.remote_in_use().is_some() || self.engine_prepares() {
             None
         } else {
             hardware::recommend(&self.models, self.total_ram_bytes, self.gpu_offload())
@@ -791,6 +793,7 @@ impl App {
                 .collect();
             crate::models::say_modes(&mut models, &labels);
         }
+        self.name_prepared(&mut models);
         models
     }
 

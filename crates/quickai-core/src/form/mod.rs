@@ -80,9 +80,22 @@ pub struct FormField {
     pub range: Option<(f64, f64)>,
     pub step: Option<f64>,
     pub options: Vec<String>,
+    /// The words the options are shown by, one for each (`ui.labels`); empty: the options as they are.
+    pub labels: Vec<String>,
     pub applies: Applies,
     pub persist: Persist,
     pub legacy_key: Option<String>,
+}
+
+impl FormField {
+    /// The words an option of a choice is shown by: its label, or the option itself.
+    pub fn option_label<'a>(&'a self, option: &'a str) -> &'a str {
+        self.options
+            .iter()
+            .position(|o| o == option)
+            .and_then(|i| self.labels.get(i))
+            .map_or(option, String::as_str)
+    }
 }
 
 /// A change to make to a selection.
@@ -212,6 +225,7 @@ impl FormModel {
                     range: doc.range,
                     step: doc.step,
                     options: doc.options.clone(),
+                    labels: doc.ui.labels.clone(),
                     applies: doc.applies,
                     persist: doc.persist,
                     legacy_key: doc.legacy_key.clone(),

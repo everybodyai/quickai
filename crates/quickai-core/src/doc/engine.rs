@@ -108,6 +108,9 @@ pub struct EngineInfo {
     /// The same at length, for the page shown instead of the install page where it cannot run: which computers can,
     /// in a sentence or two.
     pub cannot_run_help: Option<String>,
+    /// For an engine that shares a model out across the graphics card, the memory and the drive by itself (Strata):
+    /// how it does, in a sentence that How it runs says in place of the choice of cards (C238 S4).
+    pub graphics_note: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1558,6 +1561,10 @@ pub struct FieldUi {
     pub hint: Option<String>,
     /// What a click on a `button` makes the application do (`open:settings`).
     pub action: Option<String>,
+    /// The words a `choice` field's options are shown by, one for each, in the same order (`Auto`, `Card`); without
+    /// them the options are shown as they are.
+    #[serde(default)]
+    pub labels: Vec<String>,
 }
 
 /// A cross-field check: `check` must hold, or `message` is the field's error.

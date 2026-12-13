@@ -923,6 +923,7 @@ mod tests {
             serde_json::to_string(&quickai_runtime::prepare::Record {
                 args,
                 result: config.clone(),
+                sha256: None,
             })
             .unwrap(),
         )

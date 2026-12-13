@@ -1122,6 +1122,14 @@ impl App {
             self.show_computer_there(ui, meters);
             return;
         }
+        // a pack of an engine's list: what it takes by the engine's own measure (Strata, C238 S4)
+        if self.engine_prepares() {
+            if let Some(fit) = self.pack_fit() {
+                let card = self.card_for_fit(ui.ctx());
+                self.show_pack_foot(ui, fit, card);
+                return;
+            }
+        }
         let p = theme::palette();
         let speed = self.speed();
         super::inspector::section_head(

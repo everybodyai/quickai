@@ -568,7 +568,12 @@ impl App {
                         .show(ui, |ui| {
                             ui.label(egui::RichText::new("No models yet").color(p.faint));
                             if !self.needs_install() && ui.link("Add your first model").clicked() {
-                                self.open_add_model();
+                                // an engine with a list of its own: that list (Strata's, C238 S4)
+                                if self.has_engine_list() && self.engine_prepares() {
+                                    self.open_catalog();
+                                } else {
+                                    self.open_add_model();
+                                }
                             }
                         });
                     return;

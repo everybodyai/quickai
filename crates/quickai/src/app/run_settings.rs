@@ -130,6 +130,12 @@ impl App {
     /// Whether the panel shows the engine's field `id`: with the grid, the context and the graphics (the port and the
     /// rest of its primary fields are on the Settings' page of how it starts, C212); without it, every primary field.
     pub(super) fn panel_shows_field(&self, id: &str) -> bool {
+        // an engine with lengths (Strata): the panel shows them, and the port is on the Settings' page (C238 S4)
+        if self.remote_in_use().is_none() && self.engine_prepares() {
+            if let Some(field) = self.lengths_field() {
+                return id == field.id;
+            }
+        }
         if self.context_field().is_none() || self.remote_in_use().is_some() {
             return true;
         }
@@ -338,6 +344,13 @@ impl App {
         // the configuration first: it is what the rest belongs to
         self.show_configuration_section(ui);
         ui.add_space(6.0);
+        // an engine that prepares its models has How it runs of its own fields (Strata, C238 S4)
+        if self.remote_in_use().is_none() && self.engine_prepares() {
+            if let Some(field) = self.lengths_field() {
+                self.show_prepared_panel(ui, &field);
+                return;
+            }
+        }
         if !grid {
             ui.add_space(8.0);
             self.show_controls(ui);
@@ -589,19 +602,19 @@ impl App {
 }
 
 /// A box of the grid.
-struct Cell {
-    text: String,
-    fit: Option<Fit>,
+pub(super) struct Cell {
+    pub text: String,
+    pub fit: Option<Fit>,
     /// Past what the model takes: dashed, and not chosen.
-    off: bool,
+    pub off: bool,
     /// The suggested length: a short line under its words.
-    marked: bool,
-    hover: String,
+    pub marked: bool,
+    pub hover: String,
 }
 
 /// The grid: four boxes a row, the lit one in the accent, a dot at the top right of each that says where it fits. What
 /// was clicked comes back.
-fn length_grid(
+pub(super) fn length_grid(
     ui: &mut egui::Ui,
     cells: &[Cell],
     lit: Option<usize>,

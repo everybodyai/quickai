@@ -1266,6 +1266,13 @@ fn check_widget(
             );
         }
     }
+    if field.ui.widget.as_deref() == Some("lengths") && field.ty != FieldType::Choice {
+        c.error_hint(
+            &ui.clone().key("widget"),
+            format!("`lengths` shows a choice, and `{}` is not one", field.id),
+            "type = \"choice\", options = [\"8192\", \"32768\"]",
+        );
+    }
     match (field.ui.widget.as_deref(), field.ui.action.as_deref()) {
         (Some("button"), None) => c.error_hint(
             &ui.clone().key("widget"),
@@ -1309,7 +1316,40 @@ fn check_options(c: &mut Checker, at: &DocPath, field: &crate::doc::engine::Fiel
                 "`options` applies to `choice` fields; it has no effect here",
             );
         }
+        if !field.ui.labels.is_empty() {
+            c.warn(
+                &at.clone().key("ui").key("labels"),
+                "`labels` applies to `choice` fields; it has no effect here",
+            );
+        }
         return;
+    }
+    if !field.ui.labels.is_empty() && field.ui.labels.len() != field.options.len() {
+        c.error_hint(
+            &at.clone().key("ui").key("labels"),
+            format!(
+                "the choice `{}` has {} options and {} labels",
+                field.id,
+                field.options.len(),
+                field.ui.labels.len()
+            ),
+            "give one label for each option, in the same order",
+        );
+    }
+    if field.ui.widget.as_deref() == Some("lengths")
+        && field
+            .options
+            .iter()
+            .any(|o| o.parse::<u64>().map_or(true, |n| n == 0))
+    {
+        c.error_hint(
+            &at.clone().key("options"),
+            format!(
+                "the lengths of `{}` are not all whole numbers of tokens",
+                field.id
+            ),
+            "options = [\"8192\", \"32768\"]",
+        );
     }
     if field.options.is_empty() {
         c.error_hint(
