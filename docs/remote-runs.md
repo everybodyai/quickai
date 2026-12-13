@@ -208,7 +208,7 @@ internet. Its models in the sidebar have Copy path and Delete…, and this compu
 ## 4. Every release carries the headless program for every system
 
 Each package of the window (the Windows zip, the macOS disk image, the AppImage and the Linux tar.gz) carries a
-`remote/` folder: `quickai-headless` for Linux x86_64, for macOS (universal) and for Windows x86_64, with their SHA-256. They
+`remote/` folder: `quickai-headless` for Linux x86_64 and ARM64, for macOS (universal) and for Windows x86_64, with their SHA-256. They
 are small beside the model (today 4.6 MB and 8.4 MB as tarballs, against about 1 GB), and they mean a server needs no
 access to GitHub to get QuickAI, and always gets the version of the window that drives it.
 
@@ -220,7 +220,7 @@ asks of the packages:
 - **The macOS program is built on a Mac**, apart from the others. The packaging takes it from where that build puts
   it, and a package made without it stops with a sentence that says where to put it; a flag builds one without it,
   for a test only.
-- **Linux on ARM** (rented ARM servers, Jetson) is not built today; it is a target to add later.
+- **Linux on ARM64** (a DGX Spark, rented ARM servers, a Jetson) is built since C238 (decision D6, for Strata on a DGX Spark), cross-built as the x86_64 program is, in an image of the same glibc (2.31). 32-bit ARM is not built: QuickAI says it has no headless program for that computer.
 
 ## 5. Modules
 

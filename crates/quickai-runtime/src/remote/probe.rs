@@ -59,6 +59,8 @@ impl Computer {
     pub fn package_file(&self) -> Option<&'static str> {
         match (self.system, self.arch.as_str()) {
             (System::Linux, "x86_64") => Some("quickai-headless-linux-x86_64"),
+            // a DGX Spark, a rented ARM server, a Jetson (C238, decision D6)
+            (System::Linux, "aarch64") => Some("quickai-headless-linux-aarch64"),
             (System::Macos, _) => Some("quickai-headless-macos-universal"),
             (System::Windows, "x86_64") => Some("quickai-headless-windows-x86_64.exe"),
             _ => None,
@@ -219,7 +221,9 @@ mod tests {
         assert_eq!(mac.package_file(), Some("quickai-headless-macos-universal"));
 
         let arm = read_posix(&["Linux aarch64", "/home/pi", "none"]).unwrap();
-        assert_eq!(arm.package_file(), None, "no build for Linux on ARM yet");
+        assert_eq!(arm.package_file(), Some("quickai-headless-linux-aarch64"));
+        let arm32 = read_posix(&["Linux armv7l", "/home/pi", "none"]).unwrap();
+        assert_eq!(arm32.package_file(), None, "no build for 32-bit ARM");
         assert_eq!(read_posix(&["'uname' is not recognized"]), None);
     }
 
