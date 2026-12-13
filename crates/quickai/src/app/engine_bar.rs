@@ -433,10 +433,14 @@ mod tests {
         app.binary = dir.join("llama-server");
         std::fs::write(&app.binary, "").unwrap();
         // a Linux computer with no card, whatever computer runs the test
-        app.host_facts.os = "linux".into();
-        app.host_facts.arch = "x86_64".into();
-        app.host_facts.gpu_vendors.clear();
-        app.host_facts.gpu_names.clear();
+        fn no_card(app: &mut App) {
+            app.host_facts.os = "linux".into();
+            app.host_facts.arch = "x86_64".into();
+            app.host_facts.gpu_vendors.clear();
+            app.host_facts.gpu_targets.clear();
+            app.host_facts.gpu_names.clear();
+        }
+        no_card(&mut app);
         let ctx = egui::Context::default();
         let found = settled(&mut app, &ctx, 980.0);
         let engine = in_sidebar_box(&found, "llama.cpp").expect("the engine row");
@@ -452,6 +456,8 @@ mod tests {
         );
         click(&mut app, &ctx, 980.0, strata.center());
         assert_eq!(app.engine, "strata", "it can still be chosen");
+        // choosing an engine reads the computer again, and on an Apple silicon Mac Strata can run
+        no_card(&mut app);
         let found = settled(&mut app, &ctx, 980.0);
         assert!(
             found
