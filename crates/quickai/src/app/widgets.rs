@@ -895,7 +895,10 @@ mod tests {
 
     #[test]
     fn the_widgets_a_document_may_name_are_the_ones_the_loader_is_told_about() {
-        assert_eq!(NAMED, ["runtime_manager", "button", "mcp_servers", "lengths"]);
+        assert_eq!(
+            NAMED,
+            ["runtime_manager", "button", "mcp_servers", "lengths"]
+        );
         let known = crate::prims::known();
         let told: Vec<&str> = known
             .widget_names()
@@ -903,6 +906,9 @@ mod tests {
             .iter()
             .map(String::as_str)
             .collect();
-        assert_eq!(told, ["button", "lengths", "mcp_servers", "runtime_manager"]);
+        assert_eq!(
+            told,
+            ["button", "lengths", "mcp_servers", "runtime_manager"]
+        );
     }
 }

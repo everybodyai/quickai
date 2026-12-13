@@ -576,10 +576,16 @@ impl App {
         let id = self.configs.active.clone();
         let name = self.selected_configuration_name();
         let installed = self.installed_now();
-        let captured = match self.kept_pick() {
+        let mut captured = match self.kept_pick() {
             Some(there) => self.captured_with_model(&installed, &there.kept, &there.name),
             None => self.captured_now(&installed),
         };
+        // a pack of an engine that prepares its models (Strata's) is its files, which the run there downloads and
+        // prepares as the pack says, and not the small file it was prepared into here (C238 S5)
+        if let Some(pack) = self.pack_in_use() {
+            captured.configuration.models = pack.models;
+            captured.configuration.meta.fit = pack.meta.fit;
+        }
         let (text, _) = crate::configurations::export_captured(
             &self.registry,
             captured,
@@ -917,5 +923,66 @@ mod tests {
             Some(&true),
             "with the answers"
         );
+    }
+
+    /// E78 (C238 S5): a pack of Strata's in use, prepared here, runs on a computer QuickAI sets up as the pack: the
+    /// configuration sent there names the pack's files, with where each comes from, its commit and its SHA-256, and the
+    /// values of How it runs, and not the run config it was prepared into here, which is this computer's.
+    #[test]
+    fn p3_e78_a_pack_is_sent_to_another_computer_as_its_files_and_its_values() {
+        let dir = crate::testkit::scratch("p3_e78");
+        let mut settings = Settings::default();
+        settings.set_chosen_engine("strata");
+        let mut app = App::build_in(
+            settings,
+            build_registry(&ConfigDirs::default()),
+            64 * 1024 * 1024 * 1024,
+            vec![crate::gpu::GpuVendor::Nvidia],
+            Some(dir.join("settings.json")),
+            Some(dir.join("data").display().to_string()),
+        );
+        let id = "strata-qwen4-35b-a3b-compact";
+        app.choose_configuration(id);
+        assert_eq!(app.configs.active, id);
+        let entry = quickai_runtime::configurations::entry(&app.registry, id).unwrap();
+        let first = app.prepare_command_for(&entry.configuration).unwrap();
+        let data = std::path::PathBuf::from(&app.host_facts.data_dir);
+        let config = data.join("strata/install/strata-qwen4-35b-a3b-compact.json");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(&config, "{}").unwrap();
+        let record = quickai_runtime::prepare::record_path(&data, "strata", id);
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        std::fs::write(
+            &record,
+            serde_json::to_string(&quickai_runtime::prepare::Record {
+                args: first.args,
+                result: config.clone(),
+                sha256: None,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        app.select_prepared(&config);
+        app.values.set("context", "262144");
+
+        let (name, text) = app.selected_configuration_text();
+        assert_eq!(name, "Qwen4 35B A3B Compact");
+        assert!(
+            !text.contains("strata-qwen4-35b-a3b-compact.json"),
+            "{text}"
+        );
+        for pick in &entry.configuration.models {
+            let quickai_core::profile::ModelSource::File { name } = &pick.source else {
+                unreachable!()
+            };
+            assert!(text.contains(&format!("file = \"{name}\"")), "{name}");
+            assert!(text.contains(pick.sha256.as_deref().unwrap()), "{name}");
+            assert!(text.contains(pick.revision.as_deref().unwrap()), "{name}");
+        }
+        assert!(text.contains("from = \"huggingface:strata-engine/Qwen4-35B-A3B-Strata\""));
+        assert!(text.contains("context = \"262144\""));
+        assert!(text.contains("family = \"qwen4-35b-a3b\"") && text.contains("pack = \"Compact\""));
+        assert!(text.contains("fit = { card_gb = 17.6"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

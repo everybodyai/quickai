@@ -164,8 +164,17 @@ impl App {
         }
     }
 
-    /// The name of the largest graphics card: as the list of devices names it, else as the system does.
+    /// The name of the largest graphics card of the computer shown: as the list of devices names it, else as the system
+    /// does.
     fn card_name(&self) -> Option<String> {
+        // a computer QuickAI sets up: the cards it said it has
+        if self.setup_in_use().is_some() {
+            return self
+                .cards_there()
+                .into_iter()
+                .max_by_key(|d| d.total_bytes)
+                .map(|d| d.name);
+        }
         if let super::graphics::Devices::Known { list, .. } = &self.devices {
             if let Some(card) = list
                 .iter()
@@ -309,6 +318,18 @@ impl App {
         }
     }
 
+    /// The configuration in use, when it is one of the list of an engine that prepares its models (a pack of Strata's).
+    #[cfg(feature = "remote-setup")]
+    pub(super) fn pack_in_use(&self) -> Option<quickai_core::profile::Configuration> {
+        if !self.engine_prepares() {
+            return None;
+        }
+        quickai_runtime::configurations::listed(&self.registry, &self.engine)
+            .into_iter()
+            .find(|e| e.id == self.configs.active)
+            .map(|e| e.configuration)
+    }
+
     /// What the pack in use takes of this computer by the engine's own measure, for the foot: its figures, and the
     /// computer's card and memory. `None` for a model that is not one of the engine's list.
     pub(super) fn pack_fit(&self) -> Option<quickai_core::profile::Fit> {
@@ -340,14 +361,19 @@ impl App {
         use quickai_core::profile::Lives;
         let p = theme::palette();
         let name = self.engine_name();
-        let lives = fit.lives(self.total_ram_bytes, card);
+        let ram = self.ram_for_fit();
+        let lives = fit.lives(ram, card);
+        // this computer, or the one QuickAI sets up (the mockup's Studio)
+        let computer = self
+            .setup_in_use()
+            .map_or_else(|| "This computer".to_string(), |s| s.name.clone());
         let at = fit
             .context
             .map_or(String::new(), |n| format!(" at a context of {}K", n / 1024));
         super::inspector::section_head(
             ui,
             Icon::Computer,
-            "This computer",
+            &computer,
             Some(&format!(
                 "What the model takes of the graphics card and of the memory{at}, by {name}'s own measure. A longer \
                  context takes more; what does not fit, {name} reads from the drive while it runs, which is slower."
@@ -389,7 +415,7 @@ impl App {
                 context: 0,
                 work: 0,
             },
-            self.total_ram_bytes,
+            ram,
         );
     }
 }

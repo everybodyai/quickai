@@ -801,6 +801,30 @@ struct Wanted {
     named: Option<String>,
 }
 
+/// Whether a file a configuration names is one of a configuration of the engine's own list, as that list has it: the
+/// same name, from the same repository and path at the same commit, of the same size and SHA-256. Such a file is
+/// fetched from where the list says without asking, as a file of the recommended list is.
+fn vouched_by_list(
+    registry: &Registry,
+    engine: &Engine,
+    pick: &quickai_core::profile::ModelPick,
+) -> bool {
+    if pick.url.is_some() || pick.sha256.is_none() || pick.revision.is_none() {
+        return false;
+    }
+    crate::configurations::listed(registry, &engine.id)
+        .iter()
+        .flat_map(|e| e.configuration.models.iter())
+        .any(|listed| {
+            listed.source == pick.source
+                && listed.from == pick.from
+                && listed.path == pick.path
+                && listed.revision == pick.revision
+                && listed.size == pick.size
+                && listed.sha256 == pick.sha256
+        })
+}
+
 /// The downloads the models of the configuration are, for an engine that keeps its models as files. A file
 /// from outside that names a place to fetch from asks first, unless the person has said where to get the file
 /// from themselves.
@@ -908,7 +932,10 @@ fn wanted_downloads(
                                 quickai_core::models::chosen_mirror(engine, &ctx.applied.set, repo)
                                     .is_some()
                             });
-                    let named = (pick.from.is_some() || pick.url.is_some()).then(|| {
+                    // a file of a configuration of the engine's own list (a pack of Strata's, sent by the window to the
+                    // computer it sets up, C238 S5) is vouched for by that list, as one of the recommended list is
+                    let vouched = vouched_by_list(ctx.registry, engine, pick);
+                    let named = (!vouched && (pick.from.is_some() || pick.url.is_some())).then(|| {
                         if on_mirror {
                             download.files[0].url.clone()
                         } else {
@@ -1003,6 +1030,24 @@ pub(super) fn make(ctx: &Ctx<'_>) -> Result<Plan, Failure> {
         )
     })?;
     let key = |field: &str| format!("{}.{field}", engine.id);
+    // an engine that needs what this computer has not (Strata: a graphics card it supports) is not installed here at
+    // all: the run stops before anything is done, with what it needs (C238 S5, decision D2)
+    if let Some(needs_what) = engine.cannot_run_on(ctx.facts) {
+        // the line of the engine selector, in a sentence: "it needs a graphics card it supports"
+        let mut words = needs_what.chars();
+        let needs_what: String = words
+            .next()
+            .map(|first| first.to_lowercase().chain(words).collect())
+            .unwrap_or_default();
+        let mut message = format!(
+            "{} cannot run on this computer: it {needs_what}.",
+            engine.doc.engine.name
+        );
+        if let Some(help) = &engine.doc.engine.cannot_run_help {
+            message = format!("{message} {help}");
+        }
+        return Err(Failure::new(FailureKind::Computer, message));
+    }
 
     let mut values = ctx.applied.set.clone();
     if let Some(port) = ctx.options.port {

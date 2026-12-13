@@ -1611,7 +1611,123 @@ fn p3_e76_how_it_runs_for_strata_is_what_its_setup_is_given() {
         .is_some_and(|n| n.starts_with("Strata shares the model out by itself")));
 }
 
-#[cfg(unix)]
+/// A check of `target` (a configuration's id or file) on a computer with these cards, whatever comes of it.
+fn check_on(
+    root: &Path,
+    target: &str,
+    gpus: Vec<crate::gpu::GpuVendor>,
+) -> (crate::provision::Outcome, Vec<crate::provision::Event>) {
+    use crate::provision::{FetchWord, Options, Request};
+    let request = Request {
+        dirs: ConfigDirs {
+            user: Some(root.join("config")),
+            data: Some(root.join("data")),
+            ..ConfigDirs::default()
+        },
+        target: target.to_string(),
+        options: Options {
+            dry_run: true,
+            gpus: Some(gpus),
+            fetch: vec![FetchWord {
+                key: "huggingface_endpoint".into(),
+                value: quickai_core::profile::environment::Secret::new("http://127.0.0.1:9"),
+                origin: "--hf-endpoint".into(),
+            }],
+            ..Options::default()
+        },
+    };
+    let events = std::sync::Mutex::new(Vec::new());
+    let outcome = crate::provision::up(
+        &request,
+        &mut |e| events.lock().unwrap().push(e),
+        &Default::default(),
+    );
+    (outcome, events.into_inner().unwrap())
+}
+
+/// E79 (C238 S5): a pack the window sends to a computer it sets up is planned there as the pack it is. Its files are
+/// vouched for by Strata's list on that computer, file for file (the same name, repository, path, commit, size and
+/// SHA-256), so they are fetched with no question and then prepared by Strata's setup there, with the How it runs
+/// values the file carries; a file of it that differs from the list is asked about, as any file from outside is; and on
+/// a computer without a card Strata supports, nothing is installed: the run stops with Strata's own reason.
+#[test]
+fn p3_e79_a_pack_sent_to_another_computer_is_planned_there_as_the_pack() {
+    use crate::gpu::GpuVendor;
+    use crate::provision::{FailureKind, Outcome};
+    let root = crate::testkit::scratch("e79");
+    let id = format!("strata-{FAMILY}-compact");
+    let pack = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("manifests/profiles/strata/{id}.toml")),
+    )
+    .unwrap();
+    // what the window sends: the pack's files, with the values of How it runs
+    let sent = root.join("sent.toml");
+    let text = pack.replace(
+        "[values.strata]\n",
+        "[values.strata]\ncontext = \"262144\"\nguess = false\n",
+    );
+    assert_ne!(text, pack);
+    std::fs::write(&sent, &text).unwrap();
+    let (outcome, events) = check_on(&root, &sent.display().to_string(), vec![GpuVendor::Nvidia]);
+    let planned = match &outcome {
+        Outcome::Planned => true,
+        Outcome::Failed(f) => matches!(f.lack, Some(crate::provision::Lack::Room { .. })),
+        _ => false,
+    };
+    assert!(planned, "{outcome:?}");
+    let kinds: Vec<String> = plan_steps(&events).iter().map(|s| s.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        ["install", "fetch", "fetch", "fetch", "fetch", "prepare", "start"]
+    );
+    let prepare = plan_steps(&events)
+        .into_iter()
+        .find(|s| s.kind == "prepare")
+        .unwrap();
+    assert!(prepare.text.contains(&id), "{}", prepare.text);
+
+    // one file that is not as Strata's list has it: asked about
+    let tampered = root.join("tampered.toml");
+    std::fs::write(
+        &tampered,
+        text.replacen(
+            "sha256 = \"8719b8a8062958b26345759020c6f72317ef1a1acd83df2387ca032cf226cbf7\"",
+            "sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"",
+            1,
+        ),
+    )
+    .unwrap();
+    let (outcome, _) = check_on(
+        &root,
+        &tampered.display().to_string(),
+        vec![GpuVendor::Nvidia],
+    );
+    match outcome {
+        Outcome::Failed(f) => assert_eq!(f.kind, FailureKind::Asks, "{}", f.message),
+        other => panic!("{other:?}"),
+    }
+
+    // no card Strata supports: it stops before anything, with why
+    let (outcome, events) = check_on(&root, &sent.display().to_string(), Vec::new());
+    match outcome {
+        Outcome::Failed(f) => {
+            assert_eq!(f.kind, FailureKind::Computer);
+            assert!(
+                f.message.starts_with(
+                    "Strata cannot run on this computer: it needs a graphics card it supports."
+                ),
+                "{}",
+                f.message
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!events
+        .iter()
+        .any(|e| matches!(e, crate::provision::Event::Plan { .. })));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn plan_steps(events: &[crate::provision::Event]) -> Vec<crate::provision::StepInfo> {
     events
         .iter()

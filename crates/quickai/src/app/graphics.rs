@@ -1118,17 +1118,18 @@ impl App {
     /// for the memory, each with the model, its context and llama.cpp's work.
     /// The meters take at most `meters` high, and scroll beyond it (many cards, a short window).
     pub(super) fn show_this_computer(&mut self, ui: &mut egui::Ui, meters: f32) {
-        if self.setup_in_use().is_some() {
-            self.show_computer_there(ui, meters);
-            return;
-        }
-        // a pack of an engine's list: what it takes by the engine's own measure (Strata, C238 S4)
+        // a pack of an engine's list: what it takes by the engine's own measure, here or on the computer QuickAI sets up
+        // (Strata, C238 S4 and S5)
         if self.engine_prepares() {
             if let Some(fit) = self.pack_fit() {
                 let card = self.card_for_fit(ui.ctx());
                 self.show_pack_foot(ui, fit, card);
                 return;
             }
+        }
+        if self.setup_in_use().is_some() {
+            self.show_computer_there(ui, meters);
+            return;
         }
         let p = theme::palette();
         let speed = self.speed();
