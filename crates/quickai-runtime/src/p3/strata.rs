@@ -1980,7 +1980,10 @@ fn p3_e79_a_pack_sent_to_another_computer_is_planned_there_as_the_pack() {
         other => panic!("{other:?}"),
     }
 
-    // no card Strata supports: it stops before anything, with why
+    // no card Strata supports: it stops before anything, with why (a Mac of Apple silicon is a card of its own)
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        return;
+    }
     let (outcome, events) = check_on(&root, &sent.display().to_string(), Vec::new());
     match outcome {
         Outcome::Failed(f) => {

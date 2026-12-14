@@ -7,6 +7,27 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// A file of `len` bytes that takes no room: a hole from its start to its end, for a test that wants a model's size and
+/// not its contents. On Windows only a file marked as one that has holes may have any: the runner's disk filled up with
+/// the 26 GB of a pack (2026-12-13).
+pub fn hollow(path: &std::path::Path, len: u64) {
+    let file = std::fs::File::create(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    #[cfg(windows)]
+    {
+        let marked = std::process::Command::new("fsutil")
+            .args(["sparse", "setflag"])
+            .arg(path)
+            .output();
+        assert!(
+            marked.as_ref().is_ok_and(|o| o.status.success()),
+            "{} could not be marked: {marked:?}",
+            path.display()
+        );
+    }
+    file.set_len(len)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+}
+
 pub struct FileServer {
     base: String,
     hits: Arc<AtomicUsize>,

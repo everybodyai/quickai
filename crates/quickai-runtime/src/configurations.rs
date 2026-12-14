@@ -2328,10 +2328,7 @@ for = "openwebui"
             let ModelSource::File { name } = &pick.source else {
                 unreachable!()
             };
-            std::fs::File::create(family.join(name))
-                .unwrap()
-                .set_len(pick.size.unwrap())
-                .unwrap();
+            crate::testkit::files::hollow(&family.join(name), pick.size.unwrap());
         }
         let ModelSource::File { name: first_name } = &first.source else {
             unreachable!()
@@ -2378,10 +2375,7 @@ for = "openwebui"
             family.join(first_name),
         )
         .unwrap();
-        std::fs::File::create(family.join(first_name))
-            .unwrap()
-            .set_len(first.size.unwrap())
-            .unwrap();
+        crate::testkit::files::hollow(&family.join(first_name), first.size.unwrap());
         assert_eq!(ids(&review_with(&own)), Vec::<&str>::new());
         // in QuickAI's own folder, none of them is: the main file, then the others by name
         let elsewhere = review_with(&none);
@@ -2418,10 +2412,8 @@ for = "openwebui"
             for pick in &pack.configuration.models {
                 let folder = dir.join("mine").join(pick.into.as_deref().unwrap_or(""));
                 std::fs::create_dir_all(&folder).unwrap();
-                std::fs::File::create(folder.join(pick.source.label()))
-                    .unwrap()
-                    .set_len(pick.size.unwrap())
-                    .unwrap();
+                let file = folder.join(pick.source.label());
+                crate::testkit::files::hollow(&file, pick.size.unwrap());
             }
         }
         let models = models_here(

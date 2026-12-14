@@ -913,8 +913,7 @@ mod tests {
         let omni = speech_model("omnilingual").unwrap();
         let folder = user.join("omnilingual-asr-300m-v2");
         std::fs::create_dir_all(&folder).unwrap();
-        let model = std::fs::File::create(folder.join("model.int8.onnx")).unwrap();
-        model.set_len(omni.files[0].bytes).unwrap();
+        crate::testkit::files::hollow(&folder.join("model.int8.onnx"), omni.files[0].bytes);
         assert_eq!(
             omni.found_in(&bundled, &user),
             None,

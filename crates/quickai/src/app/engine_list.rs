@@ -940,8 +940,7 @@ mod tests {
                 unreachable!()
             };
             if !but.contains(&name.as_str()) {
-                let file = std::fs::File::create(folder.join(name)).unwrap();
-                file.set_len(pick.size.unwrap()).unwrap();
+                crate::testkit::files::hollow(&folder.join(name), pick.size.unwrap());
             }
         }
     }
