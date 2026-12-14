@@ -39,9 +39,9 @@ What QuickAI does not do, or does less well than you may expect. The application
   Arc on Linux, or Apple silicon. It cannot run on the processor alone.
 - **Pictures with Inkling 2 Mini on an AMD card.** Strata's engine for AMD uses only one thread of the processor to
   read a picture. On one computer, a single screenshot took 700 seconds, with the processor about 5% busy. QuickAI
-  therefore has the graphics card read pictures when it finds an AMD card (Pictures: Auto), which takes about 1 GB of its
-  memory. If the card has no room for this, the processor reads the picture, slowly. Pictures can also be set to
-  Card, Processor or Off under How it runs.
+  therefore has the graphics card read pictures when it finds an AMD card (Pictures: Auto), which was clearly faster on
+  that computer and takes about 1 GB of the card's memory. If the card has no room for this, the processor reads the
+  picture, slowly. Pictures can also be set to Card, Processor or Off under How it runs.
 - **Large pictures are made smaller.** When Inkling 2 Mini reads them, pictures above 0.8 megapixels are usually reduced
   to that size first, so small print can be misread.
 - **Qwen4 on an AMD card reads no pictures.** Strata leaves pictures off for it there.

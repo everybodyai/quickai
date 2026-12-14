@@ -312,6 +312,8 @@ impl App {
             ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
         }
         let builder = theme::own_window(ABOUT_TITLE, [560.0, 600.0], [400.0, 300.0]);
+        // each tab is scrolled by itself: one left at its end does not open the next there
+        let read = |tab: AboutTab| ("about_text", tab as u8);
         ctx.show_viewport_immediate(id, builder, |ui, class| {
             let text = |ui: &mut egui::Ui| {
                         match tab.get() {
@@ -403,7 +405,10 @@ impl App {
                 let scroll = (ui.ctx().content_rect().height() - 112.0).clamp(160.0, 480.0);
                 tab_row(ui, &tab);
                 ui.add_space(6.0);
-                egui::ScrollArea::vertical().max_height(scroll).show(ui, text);
+                egui::ScrollArea::vertical()
+                    .id_salt(read(tab.get()))
+                    .max_height(scroll)
+                    .show(ui, text);
                 ui.add_space(10.0);
                 if ui.button("Close").clicked() {
                     close = true;
@@ -426,6 +431,7 @@ impl App {
                     .frame(theme::page_frame())
                     .show(ui, |ui| {
                         egui::ScrollArea::vertical()
+                            .id_salt(read(tab.get()))
                             .auto_shrink([false, false])
                             .show(ui, text);
                     });
