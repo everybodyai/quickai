@@ -9,6 +9,7 @@
 - [lookup-and-bundles.md](lookup-and-bundles.md): how **Look up online** ranks results, and bundles such as a vision model with its projector
 - [comfyui.md](comfyui.md): generating images and video with ComfyUI
 - [openwebui.md](openwebui.md): Open WebUI, a chat interface for Ollama
+- [limitations.md](limitations.md): what QuickAI does not do, or does less well than you may expect
 - [development.md](development.md): building, running and testing QuickAI from source
 
 ## Reference

@@ -1410,7 +1410,13 @@ pub enum Span {
 
 /// One line of text with its spans, in the size and colour given; the part of it that is `lit` (the sentence being
 /// read aloud, C216) has a background.
-fn show_spans(ui: &mut egui::Ui, text: &str, size: Option<f32>, strong: bool, lit: Option<&str>) {
+pub(super) fn show_spans(
+    ui: &mut egui::Ui,
+    text: &str,
+    size: Option<f32>,
+    strong: bool,
+    lit: Option<&str>,
+) {
     let p = theme::palette();
     let mut job = egui::text::LayoutJob::default();
     let body = egui::TextStyle::Body.resolve(ui.style());

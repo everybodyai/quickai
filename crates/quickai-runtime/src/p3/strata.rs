@@ -1779,6 +1779,95 @@ fn p3_e76_how_it_runs_for_strata_is_what_its_setup_is_given() {
         .is_some_and(|n| n.starts_with("Strata shares the model out by itself")));
 }
 
+/// E83 (C240): where the pictures of Inkling 2 Mini are read follows the choice of *Pictures* and the card. Strata's
+/// server drops the option its setup writes, so the choice goes to the engine as a variable: Card and Processor as chosen,
+/// and Auto is the card on a computer with an AMD card, whose engine would read a picture with one thread of the
+/// processor. Elsewhere Auto says nothing, and Strata's own rule decides. A picture the card reads keeps Strata's limit of
+/// 0.8 megapixels, since one that finds no room there goes to the processor; a Mac, whose memory is shared, has none.
+#[test]
+fn p3_e83_the_pictures_of_inkling_are_read_where_the_choice_and_the_card_say() {
+    use quickai_core::value::Value;
+    let registry = registry();
+    let engine = strata(&registry);
+    let model = ModelInfo {
+        id: "strata-inkling-2-mini-sq-15".into(),
+        display: "strata-inkling-2-mini-sq-15".into(),
+        path: "/data/strata/install/strata-inkling-2-mini-sq-15.json".into(),
+        size_bytes: 0,
+    };
+    let started = |facts: &HostFacts, pictures: Option<&str>| -> (Option<String>, Option<String>) {
+        let mut selection = Selection::new("strata").with_model(model.clone());
+        if let Some(choice) = pictures {
+            selection = selection.set("strata.pictures", choice);
+        }
+        let p = plan(&registry, &selection, facts)
+            .unwrap_or_else(|e| panic!("the planner refused: {e:#?}"));
+        let p = serde_json::to_value(&p).unwrap();
+        let set = |name: &str| {
+            let values: Vec<String> = p["units"][0]["start"][0]["env"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["name"] == name)
+                .map(|e| e["mode"]["value"].as_str().unwrap().to_string())
+                .collect();
+            assert!(values.len() < 2, "{name} is said twice: {values:?}");
+            values.into_iter().next()
+        };
+        (
+            set("STRATA_INK_VISION_READER"),
+            set("STRATA_INKLING_IMAGE_MAX_MP"),
+        )
+    };
+    let said = |reader: Option<&str>, size: Option<&str>| {
+        (reader.map(String::from), size.map(String::from))
+    };
+    let amd = computer("linux", "x86_64", &["amd"], &["gfx1201"], &[]);
+    let amd_beside_intel = computer("linux", "x86_64", &["amd", "intel"], &["gfx1201"], &[]);
+    let nvidia = computer("linux", "x86_64", &["nvidia"], &[], &[]);
+    // the graphics of an AMD processor beside an NVIDIA card: Strata runs on the NVIDIA card
+    let nvidia_beside_amd = computer("linux", "x86_64", &["amd", "nvidia"], &[], &[]);
+    let mac = computer("macos", "aarch64", &["apple"], &[], &[]);
+    for (facts, pictures, wanted) in [
+        (&amd, None, said(Some("gpu"), Some("0.8"))),
+        (&amd, Some("yes"), said(Some("gpu"), Some("0.8"))),
+        (&amd_beside_intel, None, said(Some("gpu"), Some("0.8"))),
+        (&amd, Some("gpu"), said(Some("gpu"), Some("0.8"))),
+        (&amd, Some("cpu"), said(Some("cpu"), None)),
+        (&amd, Some("no"), said(None, None)),
+        (&nvidia, None, said(None, None)),
+        (&nvidia_beside_amd, None, said(None, None)),
+        (&nvidia, Some("gpu"), said(Some("gpu"), Some("0.8"))),
+        (&nvidia, Some("cpu"), said(Some("cpu"), None)),
+        (&mac, None, said(None, None)),
+        (&mac, Some("gpu"), said(Some("gpu"), None)),
+    ] {
+        assert_eq!(
+            started(facts, pictures),
+            wanted,
+            "{:?} {pictures:?}",
+            facts.gpu_vendors
+        );
+    }
+
+    // Strata's setup is told the same, so that the run config agrees once Strata's server passes the option on; only for
+    // this family, whose reader is in the engine
+    let vision = |facts: &HostFacts, family: &str, pictures: &str| -> String {
+        let mut values: BTreeMap<String, Value> = BTreeMap::new();
+        values.insert("strata.family".into(), Value::from(family));
+        values.insert("strata.pack".into(), Value::from("SQ-15"));
+        values.insert("strata.pictures".into(), Value::from(pictures));
+        let command = quickai_core::models::prepare_command(engine, &values, facts).unwrap();
+        let at = command.args.iter().position(|a| a == "--vision").unwrap();
+        command.args[at + 1].clone()
+    };
+    assert_eq!(vision(&amd, "inkling-2-mini", "yes"), "gpu");
+    assert_eq!(vision(&amd, "inkling-2-mini", "cpu"), "cpu");
+    assert_eq!(vision(&amd, "inkling-2-mini", "no"), "no");
+    assert_eq!(vision(&amd, FAMILY, "yes"), "yes");
+    assert_eq!(vision(&nvidia, "inkling-2-mini", "yes"), "yes");
+}
+
 /// E81: Strata keeps the conversations of Inkling 2 Mini on the drive unless its run config says not to, so the setup
 /// file QuickAI writes says it there once Strata's setup has written the run config: none by default, up to 8 GB when the
 /// person turns *Keep conversations on disk* on. It is another preparation, it is asked about when a file from elsewhere

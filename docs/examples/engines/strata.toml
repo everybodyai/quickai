@@ -110,6 +110,14 @@ env = [
   # Nothing is fetched while it serves (it never does), and the monitor's daily look at the feed is off.
   { name = "STRATA_NO_ACQUIRE", value = "1", locked = true },
   { name = "STRATA_UPDATE_CHECK", value = "0", locked = true },
+  # The part of Inkling 2 Mini that reads pictures (C240). Strata's rule is the processor below 24 GB, and its engines for
+  # AMD are built without OpenMP: one thread, 700 s for one screenshot on the first computer that tried it. So Auto is the
+  # card there. The variable and not `--vision-reader` alone, since `strata serve` 0.1.79 drops that option
+  # (github.com/Niko1221/Strata/issues/7327), which left Card and Processor without effect. The size is the one Strata
+  # itself allows its processor reader: it has none for the card, and a picture the card has no room for goes to the processor.
+  { name = "STRATA_INK_VISION_READER", value = "cpu", when = "field.pictures == 'cpu'" },
+  { name = "STRATA_INK_VISION_READER", value = "gpu", when = "field.pictures == 'gpu' or (field.pictures == 'yes' and has(gpu.vendors, 'amd') and not has(gpu.vendors, 'nvidia'))" },
+  { name = "STRATA_INKLING_IMAGE_MAX_MP", value = "0.8", when = "os != 'macos' and (field.pictures == 'gpu' or (field.pictures == 'yes' and has(gpu.vendors, 'amd') and not has(gpu.vendors, 'nvidia')))" },
   { name = "TMPDIR", value = "${data}/strata/cache/tmp" },
   { name = "TEMP", value = "${data}/strata/cache/tmp" },
   { name = "TMP", value = "${data}/strata/cache/tmp" },
@@ -188,7 +196,7 @@ label = "Pictures"
 type = "choice"
 options = ["yes", "gpu", "cpu", "no"]
 default = "yes"
-help = "Whether the model reads pictures, and where the part that reads them runs. Auto: Strata's choice for this computer (the processor with a graphics card of less than 24 GB, the card from 24 GB). Card or Processor: there. Off: text only, which leaves more of the card for the model. A change prepares the model again."
+help = "Whether the model reads pictures, and where the part that reads them runs. Auto: Strata's choice for this computer (the processor with a graphics card of less than 24 GB, the card from 24 GB), except that an AMD card reads the pictures of Inkling 2 Mini itself, since Strata reads them there with one thread of the processor, which takes minutes. Card or Processor: there. Off: text only, which leaves more of the card for the model. A change prepares the model again."
 share = "yes"
 applies = "spawn_only"
 enabled_when = "not session.running"
@@ -312,7 +320,7 @@ field = "download_source"
 # configs: the few lines written there run the setup of the Terminal whose Python runs them.
 [models.prepare]
 label = "Strata prepares the files"
-exec = ["${binary}", "install", "--family", "${field.family}", "--model", "${field.pack}", "--yes", "--no-start", "--output", "jsonl", "--models-dir", "${field.models_dir}", "--data-dir", "${data}/strata/data", "--source", "${field.download_source}", "--context", "${min(int(field.context), field.longest)}", "--vision", "${field.pictures}", "--mtp", "${choose(field.guess, 'on', 'off')}", "--vram-reserve-mib", "${choose(field.leave_room, 3072, 700)}"]
+exec = ["${binary}", "install", "--family", "${field.family}", "--model", "${field.pack}", "--yes", "--no-start", "--output", "jsonl", "--models-dir", "${field.models_dir}", "--data-dir", "${data}/strata/data", "--source", "${field.download_source}", "--context", "${min(int(field.context), field.longest)}", "--vision", "${choose(field.pictures == 'yes' and field.family == 'inkling-2-mini' and has(gpu.vendors, 'amd') and not has(gpu.vendors, 'nvidia'), 'gpu', field.pictures)}", "--mtp", "${choose(field.guess, 'on', 'off')}", "--vram-reserve-mib", "${choose(field.leave_room, 3072, 700)}"]
 env = [ { name = "STRATA_FEED_MODELS", value = "0" }, { name = "QUICKAI_CONVERSATIONS_GB", value = "${choose(field.keep_conversations, 8, 0)}" } ]
 unset = ["STRATA_NO_ACQUIRE"]
 hub = [

@@ -1,4 +1,5 @@
-//! The ℹ About window: usage, privacy, disclaimer and licences, and on a tab of its own the companies EverybodyAI works with.
+//! The ℹ About window: usage, privacy, disclaimer and licences, and on tabs of their own what QuickAI does not do or does
+//! less well (docs/limitations.md) and the companies EverybodyAI works with.
 
 use std::cell::Cell;
 
@@ -15,12 +16,60 @@ pub(super) fn about_viewport() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("quickai_about")
 }
 
-/// The tabs of About: QuickAI itself, and its partners.
+/// The tabs of About: QuickAI itself, its limitations, and its partners.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum AboutTab {
     #[default]
     About,
+    Limitations,
     Partners,
+}
+
+/// What the Limitations tab shows: the document of the repository, so that the two say the same.
+const LIMITATIONS: &str = include_str!("../../../../docs/limitations.md");
+
+/// A part of the Limitations tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Part {
+    Section(String),
+    Point(String),
+}
+
+/// The sections of `document` and the points under each, a point's lines joined into one. What stands before the first
+/// section is about the document itself and is left out.
+fn parts(document: &str) -> Vec<Part> {
+    let mut parts = Vec::new();
+    for line in document.lines() {
+        if let Some(title) = line.strip_prefix("## ") {
+            parts.push(Part::Section(title.trim().to_string()));
+        } else if let Some(point) = line.strip_prefix("- ") {
+            parts.push(Part::Point(point.trim().to_string()));
+        } else if let (Some(Part::Point(point)), Some(rest)) =
+            (parts.last_mut(), line.strip_prefix("  "))
+        {
+            point.push(' ');
+            point.push_str(rest.trim());
+        }
+    }
+    parts
+}
+
+/// The Limitations tab.
+fn show_limitations(ui: &mut egui::Ui) {
+    ui.spacing_mut().item_spacing.y = 2.0;
+    ui.label("What QuickAI does not do, or does less well than you may expect.");
+    for part in parts(LIMITATIONS) {
+        match part {
+            Part::Section(title) => {
+                ui.add_space(10.0);
+                ui.label(egui::RichText::new(title).strong());
+            }
+            Part::Point(text) => {
+                ui.add_space(2.0);
+                super::chat::show_spans(ui, &format!("• {text}"), None, false, None);
+            }
+        }
+    }
 }
 
 /// A company EverybodyAI works with: its name, its site, what it does, and its icon (a PNG of assets/partners).
@@ -41,7 +90,11 @@ const PARTNERS: &[Partner] = &[Partner {
 /// The row of About's tabs, as the dock under the page has its own.
 fn tab_row(ui: &mut egui::Ui, tab: &Cell<AboutTab>) {
     ui.horizontal(|ui| {
-        for (which, label) in [(AboutTab::About, "About"), (AboutTab::Partners, "Partners")] {
+        for (which, label) in [
+            (AboutTab::About, "About"),
+            (AboutTab::Limitations, "Limitations"),
+            (AboutTab::Partners, "Partners"),
+        ] {
             if super::shell::dock_tab(ui, label, tab.get() == which).clicked() {
                 tab.set(which);
             }
@@ -261,9 +314,16 @@ impl App {
         let builder = theme::own_window(ABOUT_TITLE, [560.0, 600.0], [400.0, 300.0]);
         ctx.show_viewport_immediate(id, builder, |ui, class| {
             let text = |ui: &mut egui::Ui| {
-                        if tab.get() == AboutTab::Partners {
-                            self.show_partners(ui);
-                            return;
+                        match tab.get() {
+                            AboutTab::About => {}
+                            AboutTab::Limitations => {
+                                show_limitations(ui);
+                                return;
+                            }
+                            AboutTab::Partners => {
+                                self.show_partners(ui);
+                                return;
+                            }
                         }
                         // paragraphs, close together: it is text, and the sections have the space between them
                         ui.spacing_mut().item_spacing.y = 2.0;
@@ -380,7 +440,50 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::Carried;
+    use super::{parts, Carried, Part, LIMITATIONS};
+
+    /// The Limitations tab shows every section and every point of docs/limitations.md, each whole: a line of the document
+    /// that is neither would be left out of the window without a word.
+    #[test]
+    fn the_limitations_of_the_document_are_all_in_the_window() {
+        let shown = parts(LIMITATIONS);
+        let sections = shown
+            .iter()
+            .filter(|p| matches!(p, Part::Section(_)))
+            .count();
+        assert!(sections >= 4, "{sections}");
+        assert!(matches!(shown[0], Part::Section(_)), "{:?}", shown[0]);
+        let words = |text: &str| {
+            text.split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        let (_, listed) = LIMITATIONS.split_once("\n## ").expect("a section");
+        let of_document: Vec<String> = words(listed)
+            .into_iter()
+            .filter(|w| w != "-" && w != "##")
+            .collect();
+        let of_window: Vec<String> = shown
+            .iter()
+            .flat_map(|p| match p {
+                Part::Section(t) | Part::Point(t) => words(t),
+            })
+            .collect();
+        assert_eq!(of_document, of_window);
+        for part in &shown {
+            if let Part::Point(text) = part {
+                assert!(
+                    text.starts_with("**"),
+                    "a point begins with its subject: {text}"
+                );
+                assert!(!text.contains("]("), "the window has no links here: {text}");
+            }
+        }
+        // nothing under a section without a point
+        assert!(!shown
+            .windows(2)
+            .any(|w| matches!(w, [Part::Section(_), Part::Section(_)])));
+    }
 
     #[test]
     fn about_says_what_this_package_carries() {

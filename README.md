@@ -285,7 +285,7 @@ every phone that connected.
 | **Open WebUI** | A full-featured chat interface for Ollama | Settings → Open WebUI, with Ollama selected; offline by default |
 
 Support for Strata is experimental: QuickAI's side of it is tested with a stand-in for Strata and with Strata's own
-setup, and we have not yet run a model with it on a supported graphics card. If you try it, please
+setup, and on a graphics card it has so far run one model (Inkling 2 Mini, on an AMD card). If you try it, please
 [tell us what you find](https://github.com/everybodyai/quickai/issues).
 
 Every engine QuickAI installs resides under `~/.quickai`, starts on `127.0.0.1` only, and has its own outbound
@@ -305,6 +305,18 @@ quickai-headless up    vision-chat.toml   # do it, start it, stay until Ctrl-C
 
 It listens on the loopback interface only; connect to it through an SSH tunnel. See
 [docs/headless.md](docs/headless.md).
+
+## Limitations
+
+[docs/limitations.md](docs/limitations.md) lists what QuickAI does not do, or does less well than you may expect; the
+application shows the same list under **About › Limitations**. In short:
+
+- AI models can be wrong. Do not rely on them for medical, legal, financial or other safety-critical decisions.
+- QuickAI runs one model at a time on this computer, and does not look for new versions of itself.
+- Voice and Strata are experimental. The wake word can be missed, and it does not verify who is speaking.
+- Strata's engine for AMD cards reads pictures with one thread of the processor for Inkling 2 Mini, which took 700
+  seconds for one screenshot. QuickAI therefore has an AMD card read them; **Pictures**, under **How it runs**, changes
+  this.
 
 ## Privacy
 
