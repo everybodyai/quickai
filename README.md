@@ -284,8 +284,8 @@ every phone that connected.
 | **Strata** (experimental) | Very large models (Qwen4 35B A3B, Qwen3.8 Flash Next, Inkling 2 Mini, Hy4 Flash and others) on one graphics card: it keeps the parts used most on the card, the rest in memory, and reads what does not fit from the drive | Choose **Strata** in the engine menu, then **Install Strata**; then **Get** a model on **Models for Strata**, which Strata's own setup prepares. It needs a graphics card it supports (NVIDIA on Linux or Windows, AMD Radeon RX 6000 or newer, Intel Arc on Linux, Apple silicon); elsewhere it is greyed in the menu |
 | **Open WebUI** | A full-featured chat interface for Ollama | Settings → Open WebUI, with Ollama selected; offline by default |
 
-Support for Strata is experimental: QuickAI's side of it is tested with a stand-in for Strata, and has not yet been
-run with Strata itself on a supported graphics card. If you try it, please
+Support for Strata is experimental: QuickAI's side of it is tested with a stand-in for Strata and with Strata's own
+setup, and we have not yet run a model with it on a supported graphics card. If you try it, please
 [tell us what you find](https://github.com/everybodyai/quickai/issues).
 
 Every engine QuickAI installs resides under `~/.quickai`, starts on `127.0.0.1` only, and has its own outbound
