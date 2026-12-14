@@ -209,29 +209,34 @@ fn p3_b24_a_big_file_comes_in_pieces_over_more_connections_while_that_makes_it_f
 
 #[test]
 fn p3_b25_on_a_line_that_one_connection_fills_no_more_connections_are_added() {
-    let hub = RangeServer::start();
+    // what a second connection brings is measured over a moment, and on a busy computer (CI's) a moment can be wrong:
+    // one time of three is enough
     let data = bytes(3 * 1024 * KIB, 2);
-    hub.add("thin.gguf", Served::new(data.clone()));
-    hub.limit_total(Some(1536));
-    let dir = crate::testkit::scratch("b25");
-    let ran = run(
-        one_file(hub.url("thin.gguf"), "thin.gguf", &data),
-        &dir,
-        with(8),
-        |_, _| {},
-    );
-    assert_eq!(
-        ran.outcome.as_deref(),
-        Ok("thin.gguf"),
-        "{:?}",
-        ran.statuses
-    );
-    // a second connection did not make it faster, so no third was added (a fourth at most, by the noise of a window)
-    assert!(
-        hub.peak() <= 3,
-        "{} connections on a line one connection fills",
-        hub.peak()
-    );
+    let mut peaks = Vec::new();
+    for _ in 0..3 {
+        let hub = RangeServer::start();
+        hub.add("thin.gguf", Served::new(data.clone()));
+        hub.limit_total(Some(1536));
+        let dir = crate::testkit::scratch("b25");
+        let ran = run(
+            one_file(hub.url("thin.gguf"), "thin.gguf", &data),
+            &dir,
+            with(8),
+            |_, _| {},
+        );
+        assert_eq!(
+            ran.outcome.as_deref(),
+            Ok("thin.gguf"),
+            "{:?}",
+            ran.statuses
+        );
+        // a second connection did not make it faster, so no third was added (a fourth at most, by the noise of a window)
+        if hub.peak() <= 3 {
+            return;
+        }
+        peaks.push(hub.peak());
+    }
+    panic!("{peaks:?} connections on a line one connection fills");
 }
 
 #[test]
@@ -394,7 +399,10 @@ fn p3_b29_a_busy_server_is_waited_for_as_long_as_it_asks() {
     );
 }
 
+// Windows looks for `localhost`, the store of this test, for about 2 s at each request: longer than an address that is
+// to run out during a short test can live
 #[test]
+#[cfg_attr(windows, ignore = "localhost is 2 s away on Windows")]
 fn p3_b30_a_signed_address_is_asked_for_once_and_again_before_it_runs_out_and_the_login_never_goes_to_the_store(
 ) {
     let hub = RangeServer::start();
@@ -402,7 +410,6 @@ fn p3_b30_a_signed_address_is_asked_for_once_and_again_before_it_runs_out_and_th
     hub.add(
         "signed.gguf",
         Served {
-            // longer than it takes to reach the store: `localhost` is 2 s away on Windows, which tries ::1 first
             signed_for: Some(Duration::from_secs(5)),
             per_connection_kbps: Some(320),
             ..Served::new(data.clone())
