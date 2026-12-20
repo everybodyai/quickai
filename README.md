@@ -18,6 +18,7 @@
   <a href="https://everybodyai.dev/quickai">Website</a> ·
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
+  <a href="https://snapcraft.io/quickai">Snap Store</a> ·
   <a href="docs/README.md">Docs</a>
 </p>
 
@@ -68,8 +69,19 @@ computer; it goes online only for what you ask of it, such as downloads and the 
 > QuickAI for Windows (zip) and Linux (AppImage and tar.gz) is available on the
 > [Releases](https://github.com/everybodyai/quickai/releases) page; macOS (a single disk image for Apple silicon and
 > Intel Macs) is coming soon. Packages for the AUR,
-> Homebrew, Snap, Scoop, Chocolatey and the Microsoft Store will follow; to be notified when they are available, sign
+> Homebrew, Scoop, Chocolatey and the Microsoft Store will follow; to be notified when they are available, sign
 > up at [everybodyai.dev](https://everybodyai.dev/quickai). You can also [build it from source](#build-from-source).
+
+On Linux (x86_64), the application alone is also on the [Snap Store](https://snapcraft.io/quickai):
+
+<a href="https://snapcraft.io/quickai"><img src="https://snapcraft.io/en/dark/install.svg" alt="Get it from the Snap Store"></a>
+
+```sh
+sudo snap install quickai
+```
+
+To use [remote computers](#run-models-on-another-computer) from the snap, also run `sudo snap connect quickai:ssh-keys`;
+to use the microphone, `sudo snap connect quickai:audio-record`.
 
 Two downloads are available for each platform:
 
