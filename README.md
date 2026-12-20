@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/everybodyai/quickai/actions/workflows/ci.yml"><img src="https://github.com/everybodyai/quickai/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-246E37" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20soon-0E1611" alt="Platforms: Linux and Windows; macOS coming soon">
+  <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%28untested%29-0E1611" alt="Platforms: Linux, Windows and macOS (not yet tried on a real Mac)">
 </p>
 
 <p align="center">
@@ -41,7 +41,7 @@ computer; it goes online only for what you ask of it, such as downloads and the 
   only when you choose an action that requires it. [PRIVACY.md](PRIVACY.md) lists every host it can contact, and why.
 - **Ready to use.** The packages whose names end in `-with-llamacpp-bonsai2-4b` include llama.cpp, Bonsai 2 4B
   (ternary weights, 1.2 GB) and a speech model, so your first chat requires no download. The application-only
-  package is about 30 MB and downloads these components when you request them.
+  package is about 40 MB (65 MB for macOS) and downloads these components when you request them.
 - **Voice (experimental).** Once you enable voice in **Settings → Voice**, the microphone in the chat transcribes
   what you say in any of 135 languages, **Read aloud** reads answers with one of 206 voices for 98 languages, each
   downloaded on request (Kokoro, Piper, Meta's MMS and others), or with one of your own, and hands-free mode lets you
@@ -66,9 +66,10 @@ computer; it goes online only for what you ask of it, such as downloads and the 
 
 ## Install
 
-> QuickAI for Windows (zip) and Linux (AppImage and tar.gz) is available on the
-> [Releases](https://github.com/everybodyai/quickai/releases) page; macOS (a single disk image for Apple silicon and
-> Intel Macs) is coming soon. Packages for the AUR,
+> QuickAI for Windows (zip), Linux (AppImage and tar.gz) and macOS (a single disk image for Apple silicon and Intel
+> Macs) is available on the [Releases](https://github.com/everybodyai/quickai/releases) page. **The Mac app is new and
+> has not yet been tried on a real Mac**; please [tell us](https://github.com/everybodyai/quickai/issues) what works
+> and what does not. Packages for the AUR,
 > Homebrew, Scoop, Chocolatey and the Microsoft Store will follow; to be notified when they are available, sign
 > up at [everybodyai.dev](https://everybodyai.dev/quickai). You can also [build it from source](#build-from-source).
 
@@ -83,9 +84,10 @@ sudo snap install quickai
 To use [remote computers](#run-models-on-another-computer) from the snap, also run `sudo snap connect quickai:ssh-keys`;
 to use the microphone, `sudo snap connect quickai:audio-record`.
 
-Two downloads are available for each platform:
+Two downloads are available for Windows and for Linux. For macOS there is only the application alone so far; the
+bundled download is coming soon.
 
-- **Application only** (about 30 MB). QuickAI offers a llama.cpp build suited to your graphics card and a model to
+- **Application only** (about 40 MB; 65 MB for macOS). QuickAI offers a llama.cpp build suited to your graphics card and a model to
   download, and downloads the speech model the first time you use the microphone.
 - **With llama.cpp, Bonsai 2 4B and the speech model** (file names end in `-with-llamacpp-bonsai2-4b`, about 1 GB).
   Ready to run, with nothing to download first.
@@ -93,9 +95,15 @@ Two downloads are available for each platform:
 System requirements: Linux with glibc 2.34 or newer (Ubuntu 22.04 and later); Windows 10 or 11; macOS 13.3 (Ventura)
 or later, with Metal on Apple silicon.
 
-On macOS, once its disk image is available, drag QuickAI to the Applications folder. Until the app is notarized by Apple, macOS blocks it the first time
-it is opened: choose **Done**, then click **Open Anyway** in **System Settings → Privacy & Security**. This is required
-only once.
+On macOS, open the disk image, drag QuickAI to the Applications folder, then open it. The app is not signed with an
+Apple Developer ID or notarized, so macOS says it cannot check it for malicious software. Continue only if you downloaded
+it from the Releases page or [QuickAI's website](https://quickai.everybodyai.dev).
+
+- **macOS 15 and later:** choose **Done** (not Move to Trash), open **System Settings → Privacy & Security** and click
+  **Open Anyway**.
+- **macOS 13 and 14:** Control-click QuickAI in Applications, choose **Open**, then **Open** again.
+- If macOS still refuses, or says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/QuickAI.app`
+  in Terminal.
 
 ## Quick start
 
