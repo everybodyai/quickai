@@ -222,11 +222,12 @@ this, the application ensures that:
 - the installation and every wait run on threads whose events the window only reads.
 
 If it happens nonetheless, a thread that checks the window once per second **while something is running** (an
-installation, a download, a deletion or a search) writes to `~/.quickai/ui-stalls.log` if no frame has been drawn for
+installation, a download, a deletion or a search), and while another window of QuickAI is open or closed in the last
+ten seconds, writes to `~/.quickai/ui-stalls.log` if no frame has been drawn for
 five seconds: when it happened, for how long, what the window's thread was waiting in (its state, the kernel function it
 is sleeping in, the system call), the state of memory and swap, and how much of the last ten seconds any process spent
 waiting for memory or for the disk. When the window responds again, the file records when, and the log pane notes that
-the window had stopped responding. The record is designed to stay on this computer. A window with nothing running draws
+the window had stopped responding. The record is designed to stay on this computer. Otherwise an idle window draws
 nothing and is not monitored, and neither is a window that is covered or minimized: the toolkit does not paint a window
 that nobody can see, which is not a stall.
 

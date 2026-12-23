@@ -1194,6 +1194,8 @@ mod tests {
             "the recommended models are a page of the main window: {main}"
         );
 
+        assert_eq!(app.watched_now(), Some("another window of QuickAI"));
+
         // Escape in Add a model closes it and nothing else; in the recommended models, the same
         display
             .borrow_mut()
@@ -1216,6 +1218,8 @@ mod tests {
         );
         frame(&mut app);
         assert!(display.borrow().windows.is_empty(), "closed, none is drawn");
+        // and the watcher of a window that stops answering goes on watching: a freeze as one closes leaves a record
+        assert_eq!(app.watched_now(), Some("another window of QuickAI"));
 
         // asked for again while open, it comes to the front
         app.open_add_model();

@@ -2,8 +2,8 @@
 //!
 //! A window drawn by one thread stops answering when that thread waits for something that does not come:
 //! the disk, the display server, a lock. While something runs that the window is showing (an install, a
-//! download), a thread of its own looks at the window once a second. If no frame has been drawn for a few
-//! seconds it writes down what the window's thread was waiting in and how the machine's memory and disk
+//! download), or a window of its own is open or has just closed, a thread of its own looks at the window once
+//! a second. If no frame has been drawn for a few seconds it writes down what the window's thread was waiting in and how the machine's memory and disk
 //! were doing, and later when the window answered again, so that a freeze that cannot be seen again on
 //! purpose still says what it was. Nothing is sent anywhere: the record is a file in the data directory.
 
@@ -24,6 +24,18 @@ pub const LIMIT: Duration = Duration::from_secs(5);
 pub const TICK: Duration = Duration::from_secs(1);
 /// How big the record may grow before its older half is dropped.
 const MAX_RECORD: u64 = 200_000;
+
+/// What is watched when nothing runs: a window of its own that is open, or closed a moment ago.
+pub const OTHER_WINDOW: &str = "another window of QuickAI";
+
+/// What the window was doing, as the record and the log say it after *while*.
+fn going_on(running: &str) -> String {
+    if running == OTHER_WINDOW {
+        format!("{running} was open or closing")
+    } else {
+        format!("{running} was running")
+    }
+}
 
 struct Shared {
     began: Instant,
@@ -179,9 +191,10 @@ fn look(
                 append(
                     record,
                     &format!(
-                        "{} · the window has not answered for {} while {running} was running\n{}",
+                        "{} · the window has not answered for {} while {}\n{}",
                         utc(now_epoch()),
                         format_duration(since_beat),
+                        going_on(running),
                         describe(&said)
                     ),
                 );
@@ -208,8 +221,9 @@ fn look(
                 }
                 if let Ok(mut notices) = shared.notices.lock() {
                     notices.push(format!(
-                        "[quickai] The window did not answer for {} while {running} was running. What the machine was doing is written in {}.",
+                        "[quickai] The window did not answer for {} while {}. What the machine was doing is written in {}.",
                         format_duration(stalled),
+                        going_on(was_running),
                         record.display()
                     ));
                 }
