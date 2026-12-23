@@ -3357,6 +3357,7 @@ dependencies = [
  "image",
  "libc",
  "memmap2",
+ "pollster 1.0.1",
  "qrcode",
  "quickai-core",
  "quickai-runtime",

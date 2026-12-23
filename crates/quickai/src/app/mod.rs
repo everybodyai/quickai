@@ -38,6 +38,7 @@ mod configurations_window;
 mod confirm_delete;
 mod controls;
 mod diagnostics;
+mod dialogs;
 mod engine;
 mod engine_bar;
 mod engine_list;
@@ -1164,6 +1165,8 @@ impl eframe::App for App {
         self.follow_the_run();
 
         self.show_window(ui);
+        // a chat export whose chooser has answered
+        self.finish_chat_export(ui.ctx());
         // the card over the microphone (the speech model, a microphone that does not work)
         self.show_talk_card(ui.ctx());
         // a conversation the wake word started, on top while the window is behind others (C231, M1)

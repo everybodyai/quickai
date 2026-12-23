@@ -447,6 +447,8 @@ pub struct Chat {
     pub max_tokens: Option<u32>,
     /// The window of the chat's options is open (C208: a window of its own, as Settings and Help are).
     pub show_instructions: bool,
+    /// The conversation as Markdown, while the chooser that asks where to write it is open.
+    pub exporting: Option<String>,
     /// The conversation is kept on this computer (the person's choice, in the settings), under this id once it has
     /// a message.
     pub keep: bool,
@@ -587,6 +589,8 @@ impl Chat {
             temperature: self.temperature,
             max_tokens: self.max_tokens,
             show_instructions: self.show_instructions,
+            // the export still waits for where to write the conversation it took
+            exporting: self.exporting.take(),
             keep: self.keep,
             kept: std::mem::take(&mut self.kept),
             sent: std::mem::take(&mut self.sent),
@@ -2831,8 +2835,12 @@ impl App {
         self.reload_kept_chats();
     }
 
-    /// Writes the conversation as Markdown where the person says.
-    fn export_chat(&mut self) {
+    /// Writes the conversation, as it is now, as Markdown where the person says: asks where, and
+    /// `finish_chat_export` writes it once they have said.
+    fn export_chat(&mut self, ctx: &egui::Context) {
+        if self.chat.exporting.is_some() {
+            return;
+        }
         let turns: Vec<SavedTurn> = self.chat.turns.iter().map(saved_turn).collect();
         let chat = SavedChat {
             id: String::new(),
@@ -2847,17 +2855,27 @@ impl App {
             summary: self.saved_summary(),
         };
         let name = format!("{}.md", crate::remote::slug(&chat.title));
-        if let Some(path) = rfd::FileDialog::new()
+        let dialog = rfd::AsyncFileDialog::new()
             .add_filter("Markdown", &["md"])
-            .set_file_name(name)
-            .save_file()
-        {
-            match std::fs::write(&path, chats::markdown(&chat)) {
-                Ok(()) => self.push_log(format!("Chat exported to {}", path.display())),
-                Err(e) => {
-                    self.chat.error = Some(format!("Could not write {}: {e}", path.display()))
-                }
-            }
+            .set_file_name(name);
+        self.chat.exporting = Some(chats::markdown(&chat));
+        super::dialogs::ask(ctx, "export_chat", Some(super::dialogs::save(dialog)));
+    }
+
+    /// Every frame, while an export waits for its chooser: writes the file where the person said.
+    pub(super) fn finish_chat_export(&mut self, ctx: &egui::Context) {
+        if self.chat.exporting.is_none() {
+            return;
+        }
+        let Some(picked) = super::dialogs::ask(ctx, "export_chat", None) else {
+            return;
+        };
+        let (Some(text), Some(path)) = (self.chat.exporting.take(), picked.path()) else {
+            return;
+        };
+        match std::fs::write(&path, text) {
+            Ok(()) => self.push_log(format!("Chat exported to {}", path.display())),
+            Err(e) => self.chat.error = Some(format!("Could not write {}: {e}", path.display())),
         }
     }
 
@@ -3016,7 +3034,7 @@ impl App {
         .on_hover_text("Save this conversation as a Markdown file.");
         if export.clicked() && can_export {
             ui.close();
-            self.export_chat();
+            self.export_chat(ui.ctx());
         }
     }
 
@@ -3763,19 +3781,22 @@ impl App {
         self.show_hands_free(ui.ctx(), chat_rect);
         // the wake word's chip at the top right (C231, S2)
         self.show_wake_chip(ui.ctx(), chat_rect);
-        if attach {
-            if let Some(paths) = rfd::FileDialog::new()
-                .add_filter(
-                    "Pictures and text",
-                    &[
-                        "png", "jpg", "jpeg", "webp", "gif", "txt", "md", "csv", "json", "log",
-                    ],
-                )
-                .add_filter("Any file", &["*"])
-                .pick_files()
-            {
-                self.give(given::Source::Files(paths), ui.ctx());
-            }
+        let chooser = attach.then(|| {
+            super::dialogs::files(
+                rfd::AsyncFileDialog::new()
+                    .add_filter(
+                        "Pictures and text",
+                        &[
+                            "png", "jpg", "jpeg", "webp", "gif", "txt", "md", "csv", "json", "log",
+                        ],
+                    )
+                    .add_filter("Any file", &["*"]),
+            )
+        });
+        if let Some(super::dialogs::Picked::Paths(paths)) =
+            super::dialogs::ask(ui.ctx(), "attach", chooser)
+        {
+            self.give(given::Source::Files(paths), ui.ctx());
         }
     }
 

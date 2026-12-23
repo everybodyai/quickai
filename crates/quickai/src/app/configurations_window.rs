@@ -1033,14 +1033,16 @@ impl App {
         if modal.should_close() {
             cancel = true;
         }
-        if browse {
-            if let Some(path) = rfd::FileDialog::new()
-                .set_file_name(format!("{}.toml", dialog.id))
-                .save_file()
-            {
-                dialog.path = path.display().to_string();
-                dialog.replace = true;
-            }
+        let chooser = browse.then(|| {
+            super::dialogs::save(
+                rfd::AsyncFileDialog::new().set_file_name(format!("{}.toml", dialog.id)),
+            )
+        });
+        if let Some(path) =
+            super::dialogs::ask(ctx, "export_configuration", chooser).and_then(|p| p.path())
+        {
+            dialog.path = path.display().to_string();
+            dialog.replace = true;
         }
         if write {
             if let Ok((text, _)) = &preview {
@@ -1272,11 +1274,12 @@ impl App {
         if modal.should_close() {
             cancel = true;
         }
-        if browse {
-            if let Some(path) = rfd::FileDialog::new().pick_file() {
-                dialog.path = path.display().to_string();
-                read = true;
-            }
+        let chooser = browse.then(|| super::dialogs::file(rfd::AsyncFileDialog::new()));
+        if let Some(path) =
+            super::dialogs::ask(ctx, "import_configuration", chooser).and_then(|p| p.path())
+        {
+            dialog.path = path.display().to_string();
+            read = true;
         }
         if read {
             self.read_for_import(&mut dialog);

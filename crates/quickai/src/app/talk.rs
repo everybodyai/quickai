@@ -2999,10 +2999,15 @@ impl App {
                         Some("The folder of the voice, with its .onnx model and tokens.txt."),
                         None,
                         |ui| {
-                            if ui.button("Choose…").clicked() {
-                                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                                    text = dir.to_string_lossy().into_owned();
-                                }
+                            let chooser = ui
+                                .button("Choose…")
+                                .clicked()
+                                .then(|| super::dialogs::folder(rfd::AsyncFileDialog::new()));
+                            if let Some(dir) =
+                                super::dialogs::ask(ui.ctx(), "voice_folder", chooser)
+                                    .and_then(|p| p.path())
+                            {
+                                text = dir.to_string_lossy().into_owned();
                             }
                             ui.add(
                                 egui::TextEdit::singleline(&mut text)

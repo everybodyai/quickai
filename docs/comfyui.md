@@ -210,6 +210,9 @@ hand in order to continue (on 2026-10-08 a user had to: see *If the window stops
 A window drawn by a single thread stops responding when that thread waits for something that never arrives. To avoid
 this, the application ensures that:
 
+- a **file chooser is never waited for during a frame**: it is asked for on the window's thread and waited for on a
+  thread of its own (`app/dialogs.rs`). Waited for in the frame, no window of QuickAI answered the desktop while it
+  was open;
 - the **disk is never read during a frame**: the list of builds and interrupted installations (a ComfyUI build has
   65,000 files, and summing their sizes previously took 140 ms in every frame in which the section was drawn) is read by
   a dedicated thread, one scan at a time, and again only when an installation or deletion ends or the section is

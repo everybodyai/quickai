@@ -541,13 +541,13 @@ impl App {
         if open {
             super::workbench::open_folder(&self.models_dir);
         }
-        if choose {
-            if let Some(dir) = rfd::FileDialog::new()
-                .set_directory(&self.models_dir)
-                .pick_folder()
-            {
-                self.apply_models_dir(dir);
-            }
+        let chooser = choose.then(|| {
+            super::dialogs::folder(rfd::AsyncFileDialog::new().set_directory(&self.models_dir))
+        });
+        if let Some(dir) =
+            super::dialogs::ask(ui.ctx(), "settings_models_folder", chooser).and_then(|p| p.path())
+        {
+            self.apply_models_dir(dir);
         }
         ui.add_space(4.0);
         let edit = ui.add(

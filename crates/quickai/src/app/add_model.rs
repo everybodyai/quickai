@@ -195,14 +195,14 @@ impl App {
                     }
                 });
             });
-        if browse {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("GGUF model", &["gguf"])
-                .pick_file()
-            {
-                self.model_input = path.display().to_string();
-                submit = true;
-            }
+        let chooser = browse.then(|| {
+            super::dialogs::file(rfd::AsyncFileDialog::new().add_filter("GGUF model", &["gguf"]))
+        });
+        if let Some(path) =
+            super::dialogs::ask(ui.ctx(), "add_model_file", chooser).and_then(|p| p.path())
+        {
+            self.model_input = path.display().to_string();
+            submit = true;
         }
         if submit && !self.model_input.trim().is_empty() {
             if named {
