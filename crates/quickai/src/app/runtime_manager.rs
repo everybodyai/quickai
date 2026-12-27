@@ -957,10 +957,15 @@ impl App {
                             .desired_width(ui.available_width() - 34.0)
                             .hint_text(field.hint.clone().unwrap_or_default()),
                     );
-                    if ui.button("...").on_hover_text(&texts.browse_help).clicked() {
-                        if let Some(path) = rfd::FileDialog::new().pick_file() {
-                            self.runtime.input = path.display().to_string();
-                        }
+                    let chooser = ui
+                        .button("...")
+                        .on_hover_text(&texts.browse_help)
+                        .clicked()
+                        .then(|| super::dialogs::file(rfd::AsyncFileDialog::new()));
+                    if let Some(path) = super::dialogs::ask(ui.ctx(), "runtime_program", chooser)
+                        .and_then(|p| p.path())
+                    {
+                        self.runtime.input = path.display().to_string();
                     }
                 });
                 // under the box, so that the box is right under its name

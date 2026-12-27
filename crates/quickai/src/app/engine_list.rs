@@ -864,6 +864,7 @@ impl App {
                 self.start_preparing(&id, false, ui.ctx());
             }
         }
+        let mut own_folder = false;
         match asked {
             Some(Asked::Prepare(id)) => self.start_preparing(&id, false, ui.ctx()),
             Some(Asked::CancelPreparing) => self.cancel_preparing(),
@@ -883,14 +884,8 @@ impl App {
                 }
             }
             Some(Asked::Cancel) => self.cancel_download(),
-            Some(Asked::OwnFolder) => {
-                if let Some(dir) = rfd::FileDialog::new()
-                    .set_directory(&self.models_dir)
-                    .pick_folder()
-                {
-                    self.use_models_dir(dir, true);
-                }
-            }
+            // its chooser is opened below
+            Some(Asked::OwnFolder) => own_folder = true,
             Some(Asked::Source(field, value)) => {
                 self.values.set(&field, value);
                 self.save_settings();
@@ -900,6 +895,14 @@ impl App {
                 self.view = super::MainView::Model;
             }
             None => {}
+        }
+        let chooser = own_folder.then(|| {
+            super::dialogs::folder(rfd::AsyncFileDialog::new().set_directory(&self.models_dir))
+        });
+        if let Some(dir) =
+            super::dialogs::ask(ui.ctx(), "catalog_models_folder", chooser).and_then(|p| p.path())
+        {
+            self.use_models_dir(dir, true);
         }
     }
 }

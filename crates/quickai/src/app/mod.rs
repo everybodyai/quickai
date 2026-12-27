@@ -38,6 +38,7 @@ mod configurations_window;
 mod confirm_delete;
 mod controls;
 mod diagnostics;
+mod dialogs;
 mod engine;
 mod engine_bar;
 mod engine_list;
@@ -227,6 +228,8 @@ pub struct App {
     pending_delete: Option<PendingDelete>,
     /// Each frame beats, and a thread looks at how long ago (see `stall.rs`).
     heartbeat: stall::Heartbeat,
+    /// When a window of its own was last open: the watcher goes on watching a while after one closes.
+    window_open_at: Option<std::time::Instant>,
     /// Problem reports (C202): what broke waits here to be shown, for the person to post if they want.
     reports: report::ReportsUi,
     /// The program that goes with the engine in use (Open WebUI beside Ollama), if the engine has one:
@@ -469,6 +472,31 @@ impl App {
         }
     }
 
+    /// What the watcher watches the window for: what is running, or else a window of its own that is open or was
+    /// closed a moment ago. A window that stops answering as another closes would otherwise leave no record: nothing
+    /// is running then.
+    fn watched_now(&mut self) -> Option<&'static str> {
+        /// How long after a window closed it is still watched.
+        const AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+        let open = self.add_model_open
+            || self.show_settings
+            || self.show_configurations
+            || self.help.open
+            || self.show_about
+            || self.details_of.is_some()
+            || self.chat.show_instructions
+            || self.remote.show_window
+            || !self.reports.waiting.is_empty();
+        if open {
+            self.window_open_at = Some(std::time::Instant::now());
+        }
+        self.running_now().or_else(|| {
+            self.window_open_at
+                .filter(|at| at.elapsed() < AFTER)
+                .map(|_| stall::OTHER_WINDOW)
+        })
+    }
+
     /// The application's state for these settings and documents. `settings_path` is where they are
     /// written (`None`: where `settings.json` is kept); the machine is what the caller found out
     /// about it.
@@ -560,6 +588,7 @@ impl App {
             runtime: RuntimeManager::default(),
             pending_delete: None,
             heartbeat: stall::Heartbeat::new(),
+            window_open_at: None,
             reports: report::ReportsUi::default(),
             companion: None,
             in_companion: false,
@@ -1116,7 +1145,8 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.heartbeat.beat(self.running_now());
+        let watched = self.watched_now();
+        self.heartbeat.beat(watched);
         for notice in self.heartbeat.take_notices() {
             self.push_log(notice);
         }
@@ -1164,6 +1194,8 @@ impl eframe::App for App {
         self.follow_the_run();
 
         self.show_window(ui);
+        // a chat export whose chooser has answered
+        self.finish_chat_export(ui.ctx());
         // the card over the microphone (the speech model, a microphone that does not work)
         self.show_talk_card(ui.ctx());
         // a conversation the wake word started, on top while the window is behind others (C231, M1)

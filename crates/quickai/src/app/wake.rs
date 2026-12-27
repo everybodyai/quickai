@@ -2154,24 +2154,26 @@ impl App {
                     delete = true;
                 }
             });
-            if save {
+            let chooser = save.then(|| {
                 let name = format!(
                     "wake-try-{}.wav",
                     word.to_lowercase()
                         .replace(|c: char| !c.is_ascii_alphanumeric(), "-")
                 );
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_file_name(&name)
-                    .add_filter("WAV", &["wav"])
-                    .save_file()
-                {
-                    let saved =
-                        wake_try::save_as(&path, &done.t, &word, done.threshold, &done.marks);
-                    self.talk.wake.trial.note = Some(match saved {
-                        Ok(()) => format!("Saved: {}", path.display()),
-                        Err(why) => format!("It could not be saved: {why}"),
-                    });
-                }
+                super::dialogs::save(
+                    rfd::AsyncFileDialog::new()
+                        .set_file_name(&name)
+                        .add_filter("WAV", &["wav"]),
+                )
+            });
+            if let Some(path) =
+                super::dialogs::ask(ui.ctx(), "wake_recording", chooser).and_then(|p| p.path())
+            {
+                let saved = wake_try::save_as(&path, &done.t, &word, done.threshold, &done.marks);
+                self.talk.wake.trial.note = Some(match saved {
+                    Ok(()) => format!("Saved: {}", path.display()),
+                    Err(why) => format!("It could not be saved: {why}"),
+                });
             }
             // the words marked are kept as recordings of the person's voice; what was not marked checks what is learnt
             if marks_changed {
@@ -2415,6 +2417,8 @@ mod tests {
         );
         app.talk.settings.wake.enabled = true;
         app.talk.settings.wake.tones = false;
+        // nothing reads aloud, also on a computer that has the default voice
+        app.talk.can_read = false;
         app
     }
 
@@ -3094,6 +3098,8 @@ mod tests {
                 assert!(app.talk.wake.spare.take().is_some());
             } else {
                 app.check_written(Ok("Something else entirely.".into()), &ctx);
+                // forgotten: written so a second time, it would be the word said again
+                app.talk.wake.rejected = None;
             }
             assert!(app.chat.turns.is_empty() && app.talk.hands_free.is_none());
         }

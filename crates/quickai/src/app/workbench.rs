@@ -858,17 +858,20 @@ impl App {
                         .hint_text("link to a file, or search by name...")
                         .desired_width(box_width),
                 );
-                if ui
+                let chooser = ui
                     .button("...")
                     .on_hover_text("Browse for a model file on this computer")
                     .clicked()
+                    .then(|| {
+                        super::dialogs::file(
+                            rfd::AsyncFileDialog::new()
+                                .add_filter("Model file", &["gguf", "safetensors", "sft"]),
+                        )
+                    });
+                if let Some(path) = super::dialogs::ask(ui.ctx(), "workbench_file", chooser)
+                    .and_then(|p| p.path())
                 {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Model file", &["gguf", "safetensors", "sft"])
-                        .pick_file()
-                    {
-                        self.model_input = path.display().to_string();
-                    }
+                    self.model_input = path.display().to_string();
                 }
                 ui.label("Into:").on_hover_text(
                     "The folder of the models folder a file given by a link or a path is kept in. \

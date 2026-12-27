@@ -20,9 +20,9 @@ use eframe::egui;
 use quickai_core::registry::Engine;
 use quickai_core::value::Value;
 
+use super::dialogs::Picked;
 use super::icons::{self, Icon};
 use super::theme::{self, Role, Tone};
-use super::widgets::Picked;
 use super::App;
 use crate::models::ModelEntry;
 use crate::remote::{self, Checked, RemoteSpec, SshHost, Tunnel, Way};
@@ -51,7 +51,7 @@ pub struct RemoteState {
     /// The program that makes tunnels (`ssh`; a test's stand-in).
     pub(super) ssh: PathBuf,
     /// The window that keeps the computers is open.
-    show_window: bool,
+    pub(super) show_window: bool,
     /// It was asked for again while open: it comes to the front.
     raise_window: bool,
     /// The computer being added or changed in that window (`None`: none is).
@@ -1511,18 +1511,21 @@ fn key_row(ui: &mut egui::Ui, form: &mut RemoteForm, keys: &[PathBuf]) {
         })
         .response
         .on_hover_text("A key of ~/.ssh, or another file");
-        if browse {
-            match browse_key(&form.identity) {
-                Picked::File(path) => form.identity = path.display().to_string(),
-                Picked::NoDialog => {
-                    form.problem = Some(
-                        "No file dialog could open: this computer has no desktop portal and no zenity to show one. \
-                         Type the key's path in the box."
-                            .into(),
-                    )
+        let chooser = browse.then(|| browse_key(&form.identity));
+        match super::dialogs::ask(ui.ctx(), "key_file", chooser) {
+            Some(picked @ Picked::Paths(_)) => {
+                if let Some(path) = picked.path() {
+                    form.identity = path.display().to_string();
                 }
-                Picked::Closed => {}
             }
+            Some(Picked::NoDialog) => {
+                form.problem = Some(
+                    "No file dialog could open: this computer has no desktop portal and no zenity to show one. \
+                     Type the key's path in the box."
+                        .into(),
+                )
+            }
+            Some(Picked::Closed) | None => {}
         }
     });
     ui.end_row();
@@ -1530,8 +1533,8 @@ fn key_row(ui: &mut egui::Ui, form: &mut RemoteForm, keys: &[PathBuf]) {
 
 /// A native dialog for a key file, opened in the folder of the one given, else in `~/.ssh` (a hidden folder, which a
 /// dialog does not show).
-fn browse_key(given: &str) -> Picked {
-    let mut dialog = rfd::FileDialog::new().set_title("Key file");
+fn browse_key(given: &str) -> super::dialogs::Chooser {
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("Key file");
     let folder = std::path::Path::new(given.trim())
         .parent()
         .filter(|dir| dir.is_dir())
@@ -1540,7 +1543,7 @@ fn browse_key(given: &str) -> Picked {
     if let Some(dir) = folder {
         dialog = dialog.set_directory(dir);
     }
-    super::widgets::pick_file(dialog)
+    super::dialogs::file(dialog)
 }
 
 /// Whether `engine` can run on another computer: its document can attach to one that is already running, and says

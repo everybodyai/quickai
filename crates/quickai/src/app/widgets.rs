@@ -42,9 +42,10 @@ pub(super) fn problem_color() -> egui::Color32 {
 /// Rows a box of key-value lines shows before it scrolls.
 const KV_ROWS: usize = 4;
 
-/// How a path picker's browse button asks for a path, given the kind of path wanted and what is in
-/// the box now: a native dialog in the application, a stand-in in a test.
-pub type Browse<'a> = &'a mut dyn FnMut(FieldType, &str) -> Option<String>;
+/// How a path picker's browse button asks for a path: a native chooser in the application, a stand-in in a test.
+/// Called in every frame the field is drawn, with the kind of path wanted, the field's key, what is in the box now and
+/// whether the button was just clicked; it answers when there is a path (a chooser does in a later frame).
+pub type Browse<'a> = &'a mut dyn FnMut(&egui::Ui, FieldType, &str, &str, bool) -> Option<String>;
 
 /// Draws the widget for the field: the one its document names, else the one its type has.
 pub fn show(ui: &mut egui::Ui, field: &FormField) -> Option<Reply> {
@@ -233,10 +234,9 @@ pub fn path_picker(ui: &mut egui::Ui, field: &FormField, browse: Browse) -> Opti
     ui.horizontal(|ui| {
         // the button first, from the right: the box takes what is left
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Browse…").clicked() {
-                if let Some(path) = browse(field.ty, &text) {
-                    reply = set(Value::Str(path));
-                }
+            let clicked = ui.button("Browse…").clicked();
+            if let Some(path) = browse(ui, field.ty, &field.key, &text, clicked) {
+                reply = set(Value::Str(path));
             }
             let mut edit =
                 egui::TextEdit::singleline(&mut text).desired_width(ui.available_width());
@@ -251,40 +251,31 @@ pub fn path_picker(ui: &mut egui::Ui, field: &FormField, browse: Browse) -> Opti
     reply
 }
 
-/// What a native file dialog gave: a file, nothing (the person closed it), or no dialog at all.
-pub(super) enum Picked {
-    File(std::path::PathBuf),
-    Closed,
-    NoDialog,
-}
-
-/// The file `dialog` picks. rfd says nothing when it could show no dialog (on Linux it asks the
-/// desktop's portal, else runs zenity, and a computer can have neither), and a dialog a person
-/// closes was open for longer than a moment: no file at once is no dialog.
-pub(super) fn pick_file(dialog: rfd::FileDialog) -> Picked {
-    let asked = std::time::Instant::now();
-    match dialog.pick_file() {
-        Some(path) => Picked::File(path),
-        None if asked.elapsed() < std::time::Duration::from_millis(500) => Picked::NoDialog,
-        None => Picked::Closed,
-    }
-}
-
 /// A native dialog for a folder or a file, opened where the box already points when it points
 /// somewhere that exists.
-fn native_browse(ty: FieldType, current: &str) -> Option<String> {
-    let mut dialog = rfd::FileDialog::new();
-    let at = Path::new(current);
-    let start = if at.is_dir() { Some(at) } else { at.parent() };
-    if let Some(dir) = start.filter(|d| d.is_dir()) {
-        dialog = dialog.set_directory(dir);
-    }
-    let picked = if ty == FieldType::Dir {
-        dialog.pick_folder()
-    } else {
-        dialog.pick_file()
-    };
-    picked.map(|path| path.to_string_lossy().into_owned())
+fn native_browse(
+    ui: &egui::Ui,
+    ty: FieldType,
+    key: &str,
+    current: &str,
+    clicked: bool,
+) -> Option<String> {
+    let chooser = clicked.then(|| {
+        let mut dialog = rfd::AsyncFileDialog::new();
+        let at = Path::new(current);
+        let start = if at.is_dir() { Some(at) } else { at.parent() };
+        if let Some(dir) = start.filter(|d| d.is_dir()) {
+            dialog = dialog.set_directory(dir);
+        }
+        if ty == FieldType::Dir {
+            super::dialogs::folder(dialog)
+        } else {
+            super::dialogs::file(dialog)
+        }
+    });
+    super::dialogs::ask(ui.ctx(), ui.id().with(key), chooser)
+        .and_then(|picked| picked.path())
+        .map(|path| path.to_string_lossy().into_owned())
 }
 
 /// A button for a field that holds nothing: its label, its help as hover text, and a click hands
@@ -453,10 +444,14 @@ mod tests {
                     let mut child = ui.new_child(
                         egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()),
                     );
-                    let mut browse = |ty: FieldType, now: &str| {
-                        asked.push((ty, now.to_string()));
-                        picks.clone()
-                    };
+                    let mut browse =
+                        |_: &egui::Ui, ty: FieldType, _: &str, now: &str, clicked: bool| {
+                            if !clicked {
+                                return None;
+                            }
+                            asked.push((ty, now.to_string()));
+                            picks.clone()
+                        };
                     out = Some(widget(&mut child, field, &mut browse));
                     rect = child.min_rect();
                 });
