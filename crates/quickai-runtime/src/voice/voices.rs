@@ -309,15 +309,15 @@ macro_rules! mms_pack {
 /// knows the language better), and each keeps its own licence, which Settings shows: a licence that limits
 /// commercial use has an (i) mark with its terms. A voice whose licence could not be found is not offered.
 #[rustfmt::skip]
-pub static VOICE_PACKS: [VoicePack; 142] = [
+pub static VOICE_PACKS: [VoicePack; 141] = [
     VoicePack {
         id: "kokoro",
         name: "Kokoro",
         about: "natural voices for English, Chinese, Hindi, Spanish, French, Italian and Portuguese",
         source: PackSource::Archive {
             archive: "kokoro-multi-lang-v1_0.tar.bz2",
-            bytes: 349_886_476,
-            sha256: "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4",
+            bytes: 349_894_751,
+            sha256: "554078e536e7f426be00f3bda601307dbc26b3baa3607af962abe61fe167c25c",
         },
         folder: "kokoro-multi-lang-v1_0",
         model: "model.onnx",
@@ -335,8 +335,8 @@ pub static VOICE_PACKS: [VoicePack; 142] = [
         about: "the same voices in a third of the size; slower on most processors",
         source: PackSource::Archive {
             archive: "kokoro-int8-multi-lang-v1_0.tar.bz2",
-            bytes: 132_353_410,
-            sha256: "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653",
+            bytes: 132_371_493,
+            sha256: "986f8279096a8feeba7debbb229c9d878cb52caed46ad53279b2a0557bf121d7",
         },
         folder: "kokoro-int8-multi-lang-v1_0",
         model: "model.int8.onnx",
@@ -461,7 +461,6 @@ pub static VOICE_PACKS: [VoicePack; 142] = [
     archive_pack!("polish-darkman", "Piper", "pl", "", "vits-piper-pl_PL-darkman-medium", "pl_PL-darkman-medium.onnx", 67_215_635, "444727aa46eb6db645a2bc88fe73868e4bd7596b7f56ca39fad5ef53c41210d4", "CC0-1.0", ["Darkman" Man]),
     archive_pack!("polish-gosia", "Piper", "pl", "", "vits-piper-pl_PL-gosia-medium", "pl_PL-gosia-medium.onnx", 67_211_182, "75bd34dcbdc4dd98d763954756b4b34b4208100497c836381542e4d73dcefa9c", "CC0-1.0", ["Gosia" Woman]),
     archive_pack!("polish-mc-speech", "Piper", "pl", "", "vits-piper-pl_PL-mc_speech-medium", "pl_PL-mc_speech-medium.onnx", 67_234_285, "6252744660fb9d2e4c93589b88d8d738df5003b0c651e52ed1202539aed77649", "CC0-1.0", ["MC Speech" Unsaid]),
-    archive_pack!("polish-bass", "Piper", "pl", "", "vits-piper-pl_PL-bass-high", "pl_PL-bass-high.onnx", 115_576_949, "6640efabebff64f6ad066fa2b048b091961d63c2f5abf75eaebe81ddeeaea1e6", "Apache-2.0", ["Bass" Man]),
     archive_pack!("portuguese-faber", "Piper", "pt", "Brazil", "vits-piper-pt_BR-faber-medium", "pt_BR-faber-medium.onnx", 67_183_065, "7add3f923ad6bc25ca8a192805fd1a64d1b3893e4611c4a9719545a825039a83", "CC0-1.0", ["Faber" Unsaid]),
     archive_pack!("portuguese-cadu", "Piper", "pt", "Brazil", "vits-piper-pt_BR-cadu-medium", "pt_BR-cadu-medium.onnx", 67_207_562, "aba78157d4b89acc17ddef15a70f4b2474f4c189d4de6035002ac7fec9d5d303", "CC0-1.0", ["Cadu" Man]),
     archive_pack!("portuguese-jeff", "Piper", "pt", "Brazil", "vits-piper-pt_BR-jeff-medium", "pt_BR-jeff-medium.onnx", 67_207_052, "da4c870fc7b20600c74261b3e1dd1c816da2ce063e18c46e1f2cd86dea88f3f0", "CC0-1.0", ["Jeff" Man]),
