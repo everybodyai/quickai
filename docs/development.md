@@ -72,7 +72,7 @@ Settings are stored as JSON in the operating system's configuration folder (`~/.
 
 ## Checks
 
-CI runs these checks on Linux, Windows and macOS (`.github/workflows/ci.yml`). Run them before opening a pull request:
+CI runs these checks on Linux and Windows (`.github/workflows/ci.yml`); macOS is only built, for a release. Run them before opening a pull request:
 
 ```bash
 cargo fmt --all -- --check
