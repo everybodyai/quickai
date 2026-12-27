@@ -69,9 +69,10 @@ computer; it goes online only for what you ask of it, such as downloads and the 
 > QuickAI for Windows (zip), Linux (AppImage and tar.gz) and macOS (a single disk image for Apple silicon and Intel
 > Macs) is available on the [Releases](https://github.com/everybodyai/quickai/releases) page. **The Mac app is new and
 > has not yet been tried on a real Mac**; please [tell us](https://github.com/everybodyai/quickai/issues) what works
-> and what does not. Packages for the AUR,
-> Homebrew, Scoop, Chocolatey and the Microsoft Store will follow; to be notified when they are available, sign
-> up at [everybodyai.dev](https://everybodyai.dev/quickai). You can also [build it from source](#build-from-source).
+> and what does not. It is also available through [Homebrew](https://github.com/everybodyai/homebrew-quickai) and
+> [Scoop](https://github.com/everybodyai/scoop-quickai). Packages for the AUR, Chocolatey and the Microsoft Store will
+> follow; to be notified when they are available, sign up at [everybodyai.dev](https://everybodyai.dev/quickai). You can
+> also [build it from source](#build-from-source).
 
 On Linux (x86_64), the application alone is also on the [Snap Store](https://snapcraft.io/quickai):
 
@@ -84,6 +85,10 @@ sudo snap install quickai
 To use [remote computers](#run-models-on-another-computer) from the snap, also run `sudo snap connect quickai:ssh-keys`;
 to use the microphone, `sudo snap connect quickai:audio-record`.
 
+> **Windows:** running models needs Microsoft's Visual C++ runtime. Many PCs already have it. If you see
+> "VCRUNTIME140.dll was not found", or a model does not start, install
+> [Microsoft's Visual C++ runtime (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe), then open QuickAI again.
+
 Two downloads are available for Windows and for Linux. For macOS there is only the application alone so far; the
 bundled download is coming soon.
 
@@ -92,8 +97,8 @@ bundled download is coming soon.
 - **With llama.cpp, Bonsai 2 4B and the speech model** (file names end in `-with-llamacpp-bonsai2-4b`, about 1 GB).
   Ready to run, with nothing to download first.
 
-System requirements: Linux with glibc 2.34 or newer (Ubuntu 22.04 and later); Windows 10 or 11; macOS 13.3 (Ventura)
-or later, with Metal on Apple silicon.
+System requirements: Linux with glibc 2.34 or newer (Ubuntu 22.04 and later); Windows 10 or 11, with
+Microsoft's Visual C++ runtime to run models; macOS 13.3 (Ventura) or later, with Metal on Apple silicon.
 
 On macOS, open the disk image, drag QuickAI to the Applications folder, then open it. The app is not signed with an
 Apple Developer ID or notarized, so macOS says it cannot check it for malicious software. Continue only if you downloaded
