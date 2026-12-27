@@ -222,7 +222,7 @@ A daemon owns GPU memory and a runner process: Stop, closing the window and kill
 | K07d | 3.5 | ready | With no appimage and no snap nothing changes which is how llama.cpp stays as it was. | `core/tests/p3_pure.rs` |
 | K08 | 3.5 | ready | Every spawn carries `CREATE_NO_WINDOW` on Windows: the flag set is a pure function, tested on every platform; that no console window opens is A8, observed on Windows. | `runtime/process.rs` |
 | K09 | 3.5 | ready | Windows: the daemon is in a Job Object with `KILL_ON_JOB_CLOSE`: a child that spawns a child, and neither survives Stop or the end of the application (a `cfg(windows)` test, run by CI). | `runtime/process.rs` |
-| K10 | 3.5 | ready | macOS: no parent-death signal exists, so the daemon is stopped by Stop and by the exit path only; the stop path is the Linux one (CI compiles and runs it). | `p3/session.rs` |
+| K10 | 3.5 | ready | macOS: no parent-death signal exists, so the daemon is stopped by Stop and by the exit path only; the stop path is the Linux one (the Mac build of a release compiles it; nothing is tested on a Mac). | `p3/session.rs` |
 | K11 | 3.8 | ready | A program that leads no process group of its own (llama-server) follows the application when it is killed, as the daemon of K05 does: on Linux the kernel signals every program the application started, with a group or without (found by the GUI tests). | `p3/session.rs` |
 
 ### D. Reading Ollama's traffic (WP3.6)
@@ -1156,7 +1156,7 @@ Phase 3 touches the supervisor, the installer, the feed and the proxy that llama
 | N01 | - | spec | The llama.cpp goldens are unchanged: `launch_matrix.json`, `settings_default.json`, `settings_populated.json`, `form_llamacpp.json`, `ui_texts.json`; the real-spawn proof still matches the matrix. | — |
 | N02 | - | spec | The 25 pixel snapshots are identical to the untouched baseline except the Settings states, which differ only by the added Engine row (reviewed by a diff of the regions). | — |
 | N03 | - | spec | The default GUI run still has the baseline result (202 tests: 194 passed, 8 skipped), and the 47 pending cases pass once their tag is removed. | — |
-| N04 | - | spec | Every `cfg` branch compiles for Windows and macOS: `quickai-core` is checked here for `x86_64-pc-windows-gnu`; the application crate by CI. | — |
+| N04 | - | spec | Every `cfg` branch compiles for Windows and macOS: `quickai-core` is checked here for `x86_64-pc-windows-gnu`; the application crate by CI for Windows and by a release's build for macOS. | — |
 | N05 | - | spec | `cargo test --workspace` uses the network only in the tests that say so, and those pass when GitHub's anonymous allowance is used up (R08, the llama.cpp feed test). | — |
 
 **Counts** (`ready` / `red` / `manual` / `spec`): 832 / 0 / 20 / 5 (total 857). The test kit has 29 tests of its own and the Python fake
