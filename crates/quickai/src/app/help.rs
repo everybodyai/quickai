@@ -397,13 +397,14 @@ const PAGES: &[Page] = &[
                 "**Language** is the language you speak. Its list shows English first, then the most widely spoken \
                  languages and the languages of each part of the world; type a few letters of a language's name, in \
                  English or in the language itself, to find it. Whisper recognizes 100 of its 135 languages, and \
-                 **Omnilingual** all of them: when you select a language, Settings names the most accurate speech \
-                 model for it.",
+                 **Omnilingual** all of them: when you select a language, Settings suggests a more accurate speech \
+                 model where there is one.",
             ),
             step(
                 "On first use, QuickAI downloads its speech recognition model (82 MB), unless your package already \
                  includes it. In **Speech model** you can choose a larger Whisper model, which handles accents and \
-                 background noise better, or **Omnilingual**, which is more accurate for Urdu, Arabic, Persian and \
+                 background noise better, **Parakeet Ultra**, which is more accurate and quicker for English and \
+                 24 other European languages, or **Omnilingual**, which is more accurate for Urdu, Arabic, Persian and \
                  most Indian languages.",
             ),
             step(

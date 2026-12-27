@@ -2,7 +2,7 @@
 //! Voice lists them by region, with the most widely spoken first, so that a language is found in two clicks or by
 //! typing a few letters of its name in English or in itself.
 //!
-//! Whisper hears 100 of them (`Language::whisper`); Omnilingual hears them all.
+//! Whisper hears 100 of them (`Language::whisper`), Parakeet 25 (`parakeet_hears`); Omnilingual hears them all.
 
 /// A part of the world: a group of the lists of languages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -270,6 +270,17 @@ pub fn language(code: &str) -> Option<&'static Language> {
 /// The name of the language of `code`, or the code.
 pub fn name(code: &str) -> &str {
     language(code).map_or(code, |l| l.name)
+}
+
+/// The languages Parakeet writes (its card: 25 languages of Europe). It takes another language for one of these.
+pub const PARAKEET: [&str; 25] = [
+    "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt",
+    "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk",
+];
+
+/// Parakeet hears the language of `code`.
+pub fn parakeet_hears(code: &str) -> bool {
+    PARAKEET.contains(&code)
 }
 
 /// whisper hears the language of `code` (told it, it writes that language; Omnilingual hears every language here).

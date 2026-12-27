@@ -29,7 +29,8 @@ use crate::jobs::Job;
 use crate::paths;
 use crate::voice::languages::{self, LANGUAGES};
 use crate::voice::settings::{
-    speech_model, suggestion, SpeechEngine, SpeechModel, SpeechSource, VoiceSettings, SPEECH_MODELS,
+    speech_model, suggestion, suggestion_words, SpeechEngine, SpeechModel, SpeechSource,
+    VoiceSettings, SPEECH_MODELS,
 };
 use crate::voice::settings::{Reader, MAX_PAUSE_MS, MIN_PAUSE_MS};
 use crate::voice::speak::{self, Speaker, Spoken};
@@ -433,13 +434,14 @@ pub(super) const CAN_HEAR: bool = cfg!(feature = "voice");
 /// What came of unpacking a download, on its thread.
 type Unpacked = Receiver<Result<(), String>>;
 
-/// `model` can write down here: its files are on this computer, and, for Omnilingual, the voice program that runs it
-/// (downloaded with it). quickai-whisper, which the packages carry, is not asked for: its absence is said on its own.
+/// `model` can write down here: its files are on this computer, and, for Omnilingual and Parakeet, the voice program
+/// that runs it (downloaded with it). quickai-whisper, which the packages carry, is not asked for: its absence is said on its own.
 fn speech_ready(model: &SpeechModel) -> bool {
     model
         .found_in(&paths::bundled_speech_dir(), &paths::user_speech_dir())
         .is_some()
-        && (model.engine == SpeechEngine::Whisper || voices::program().is_some())
+        && (model.engine == SpeechEngine::Whisper
+            || crate::voice::transcribe::program_for(model.engine).is_some())
 }
 
 impl App {
@@ -669,7 +671,7 @@ impl App {
                 }
             }
             // the program that writes down what was said with whisper (quickai-whisper), which the packages carry next to
-            // the app; Omnilingual's (quickai-voice) is downloaded with its model. Settings › Voice › Try it records and
+            // the app; the others' (quickai-voice) is downloaded with the model. Settings › Voice › Try it records and
             // plays back without either: only writing it down needs them, and says so
             if purpose != Purpose::Test
                 && self.speech_model_now().engine == SpeechEngine::Whisper
@@ -1526,7 +1528,7 @@ impl App {
                 place: place.clone(),
             })
             .collect();
-        // Omnilingual and the wake word are run by quickai-voice: it comes too when it is not here, and is unpacked once
+        // Omnilingual, Parakeet and the wake word are run by quickai-voice: it comes too when it is not here, and is unpacked once
         // it has
         if model.engine != SpeechEngine::Whisper && !voices::program_current() {
             let Some(asset) = VOICE_PROGRAM.here() else {
@@ -2703,10 +2705,14 @@ impl App {
                 .as_deref()
                 .map_or("Tell it from what is said", languages::name)
                 .to_string();
-            let language_about = if self.speech_model_now().engine == SpeechEngine::Omnilingual {
-                "What you speak in, for the Whisper models: Omnilingual tells it from what is said."
-            } else {
-                "What you speak in. Told from what is said, it can mistake a short sentence."
+            let language_about = match self.speech_model_now().engine {
+                SpeechEngine::Omnilingual => {
+                    "What you speak in, for the Whisper models: Omnilingual tells it from what is said."
+                }
+                SpeechEngine::Parakeet => {
+                    "What you speak in, for the Whisper models: Parakeet tells it from what is said."
+                }
+                _ => "What you speak in. Told from what is said, it can mistake a short sentence.",
             };
             // every language Whisper or Omnilingual hears, by the part of the world it is spoken in
             let heard: Vec<&'static languages::Language> = LANGUAGES.iter().collect();
@@ -2744,8 +2750,8 @@ impl App {
                 }
             });
             // a model more accurate for the language chosen than the one in use (SUGGESTED: Omnilingual for Urdu and
-            // most languages of India, Omnilingual large for Arabic and Persian, Whisper small for Hindi), or the one
-            // that hears a language Whisper does not know
+            // most languages of India, Omnilingual large for Arabic and Persian, Whisper small for Hindi; Parakeet for
+            // the 25 it knows), or the one that hears a language the one in use does not know
             let better = self
                 .talk
                 .settings
@@ -2754,21 +2760,7 @@ impl App {
                 .and_then(|code| Some((code, suggestion(code, self.speech_model_now())?)));
             if let Some((code, better)) = better {
                 ui.add_space(2.0);
-                let why = if languages::whisper_hears(code) {
-                    format!(
-                        "For {}, {} ({}) is the most accurate speech model QuickAI offers.",
-                        languages::name(code),
-                        better.name,
-                        better.size_words()
-                    )
-                } else {
-                    format!(
-                        "Whisper does not know {}: {} ({}) hears it.",
-                        languages::name(code),
-                        better.name,
-                        better.size_words()
-                    )
-                };
+                let why = suggestion_words(code, self.speech_model_now(), better);
                 ui.label(theme::muted(why).small());
                 ui.add_space(4.0);
                 if theme::button_sized(

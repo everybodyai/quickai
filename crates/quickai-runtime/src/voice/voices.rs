@@ -1105,7 +1105,8 @@ pub struct ProgramAsset {
 /// The release of quickai-voice QuickAI downloads (everybodyai/quickai-voice, GPL-3.0: it is a program of its own,
 /// started by QuickAI, as llama.cpp's server is). 0.3.0 or later: Omnilingual needs its `--hear`, the wake word its
 /// `--wake`; 0.4.0 says what it plays (`monitor`), so the microphone's cleaner takes the answer back out;
-/// 0.5.0 spells what the wake word's model hears (`spell`), so QuickAI learns how a person says the word (C234).
+/// 0.5.0 spells what the wake word's model hears (`spell`), so QuickAI learns how a person says the word (C234);
+/// 0.6.0 hears with Parakeet (`HEARS_PARAKEET`, C241).
 pub struct VoiceProgram {
     pub version: &'static str,
     pub linux: Option<ProgramAsset>,
@@ -1114,21 +1115,21 @@ pub struct VoiceProgram {
 }
 
 pub const VOICE_PROGRAM: VoiceProgram = VoiceProgram {
-    version: "0.5.0",
+    version: "0.6.0",
     linux: Some(ProgramAsset {
-        archive: "quickai-voice-0.5.0-linux-x86_64.tar.gz",
-        bytes: 10_973_452,
-        sha256: "6150580fee7bc966d145806b68beb9d87503d654860ffa62ff8a43a25667305e",
+        archive: "quickai-voice-0.6.0-linux-x86_64.tar.gz",
+        bytes: 10_977_425,
+        sha256: "81af29e34dc62593cda815b7bf283b8063ffce714f0bc33647b1fff18f3fe845",
     }),
     windows: Some(ProgramAsset {
-        archive: "quickai-voice-0.5.0-windows-x86_64.zip",
-        bytes: 8_552_257,
-        sha256: "bf2e7bb45b5e51b4f5a8eb5c0b2ab0ccc2f4e96f8a599a1bce0379b01fbc32d1",
+        archive: "quickai-voice-0.6.0-windows-x86_64.zip",
+        bytes: 8_553_298,
+        sha256: "a406c971d841b9eee0db2d6576cabd7d17da9868011893bc25b1d49501827bf9",
     }),
     macos: Some(ProgramAsset {
-        archive: "quickai-voice-0.5.0-macos-universal.tar.gz",
-        bytes: 20_851_258,
-        sha256: "790ef68297a6da5150f145604cbfe31f6bba592700d13c25b78b8a182da89199",
+        archive: "quickai-voice-0.6.0-macos-universal.tar.gz",
+        bytes: 20_851_501,
+        sha256: "7b40cbf76346f1650afc75888c170792afba816922ef8b129cb3e2dae9a1353b",
     }),
 };
 
@@ -1354,10 +1355,21 @@ fn program_name() -> String {
 /// (the archive's folder, or the folder itself), else next to the app; else, until that release is downloaded, an
 /// older one still there (0.3.0 or later), so that QuickAI updated does not lose its voice, nor its wake word.
 pub fn program() -> Option<PathBuf> {
+    program_since(OLDEST_KEPT)
+}
+
+/// The release that writes down with Parakeet (`--hear` with `--encoder`).
+pub const HEARS_PARAKEET: (u64, u64, u64) = (0, 6, 0);
+
+/// quickai-voice where `program` looks for it, no older than `oldest`: an older release has not what is asked of it. One
+/// named by `QUICKAI_VOICE_BIN` is taken as it is.
+pub fn program_since(oldest: (u64, u64, u64)) -> Option<PathBuf> {
     if let Some(named) = std::env::var_os("QUICKAI_VOICE_BIN") {
         return Some(PathBuf::from(named)).filter(|p| p.is_file());
     }
-    current_program().or_else(|| older_program(&voice_dir().join("bin")))
+    current_program()
+        .filter(|_| version_of(VOICE_PROGRAM.version).is_some_and(|v| v >= oldest))
+        .or_else(|| older_program(&voice_dir().join("bin"), oldest))
 }
 
 /// The release QuickAI downloads is here (or a program of one's own is named): false asks for it to be downloaded,
@@ -1397,15 +1409,15 @@ fn version_of(name: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(version)
 }
 
-/// The newest release in `bin` older than the one QuickAI downloads and no older than `OLDEST_KEPT`.
-fn older_program(bin: &Path) -> Option<PathBuf> {
+/// The newest release in `bin` older than the one QuickAI downloads and no older than `oldest`.
+fn older_program(bin: &Path, oldest: (u64, u64, u64)) -> Option<PathBuf> {
     let wanted = version_of(VOICE_PROGRAM.version)?;
     let mut older: Vec<((u64, u64, u64), PathBuf)> = std::fs::read_dir(bin)
         .ok()?
         .flatten()
         .filter_map(|entry| {
             let version = version_of(entry.file_name().to_str()?)?;
-            (version >= OLDEST_KEPT && version < wanted).then(|| (version, entry.path()))
+            (version >= oldest && version < wanted).then(|| (version, entry.path()))
         })
         .collect();
     older.sort_by_key(|o| std::cmp::Reverse(o.0));
@@ -1437,6 +1449,15 @@ mod tests {
 
     /// QuickAI updated wants a newer voice program: until it is downloaded, the newest older one that has the wake
     /// word and Omnilingual (0.3.0 or later) is used, in the archive's folder or not; one older still is not.
+    /// The release QuickAI downloads hears with every model it offers.
+    #[test]
+    fn the_voice_program_downloaded_hears_with_parakeet() {
+        assert!(
+            version_of(VOICE_PROGRAM.version).unwrap() >= HEARS_PARAKEET,
+            "pin quickai-voice 0.6.0 or later in VOICE_PROGRAM"
+        );
+    }
+
     #[test]
     fn an_older_voice_program_is_used_until_the_new_one_comes() {
         let bin = folder_of("older", &["0.1.0/", "0.3.0/inner/", "0.3.1/", "notes/"]);
@@ -1444,21 +1465,36 @@ mod tests {
         std::fs::write(bin.join("0.1.0").join(&name), b"x").unwrap();
         std::fs::write(bin.join("0.3.0/inner").join(&name), b"x").unwrap();
         assert_eq!(
-            older_program(&bin),
+            older_program(&bin, OLDEST_KEPT),
             Some(bin.join("0.3.0/inner").join(&name))
         );
         std::fs::write(bin.join("0.3.1").join(&name), b"x").unwrap();
-        assert_eq!(older_program(&bin), Some(bin.join("0.3.1").join(&name)));
+        assert_eq!(
+            older_program(&bin, OLDEST_KEPT),
+            Some(bin.join("0.3.1").join(&name))
+        );
         // the release QuickAI downloads, and anything newer, is not "older"
         let wanted = bin.join(VOICE_PROGRAM.version);
         std::fs::create_dir_all(&wanted).unwrap();
         std::fs::write(wanted.join(&name), b"x").unwrap();
         std::fs::create_dir_all(bin.join("9.0.0")).unwrap();
         std::fs::write(bin.join("9.0.0").join(&name), b"x").unwrap();
-        assert_eq!(older_program(&bin), Some(bin.join("0.3.1").join(&name)));
+        assert_eq!(
+            older_program(&bin, OLDEST_KEPT),
+            Some(bin.join("0.3.1").join(&name))
+        );
         std::fs::remove_dir_all(bin.join("0.3.1")).unwrap();
         std::fs::remove_dir_all(bin.join("0.3.0")).unwrap();
-        assert_eq!(older_program(&bin), None, "0.1.0 has no wake word");
+        assert_eq!(
+            older_program(&bin, OLDEST_KEPT),
+            None,
+            "0.1.0 has no wake word"
+        );
+        // Parakeet needs a newer one than the wake word does: an older one is not it
+        std::fs::create_dir_all(bin.join("0.4.0")).unwrap();
+        std::fs::write(bin.join("0.4.0").join(&name), b"x").unwrap();
+        assert!(older_program(&bin, OLDEST_KEPT).is_some());
+        assert_eq!(older_program(&bin, HEARS_PARAKEET), None);
         assert_eq!(version_of("0.3.0"), Some((0, 3, 0)));
         assert_eq!(version_of("0.3"), None);
         assert_eq!(version_of("0.3.0.1"), None);

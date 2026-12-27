@@ -165,6 +165,7 @@ pub fn program_for(engine: SpeechEngine) -> Option<PathBuf> {
     match engine {
         SpeechEngine::Whisper => program(),
         SpeechEngine::Omnilingual | SpeechEngine::Spotter => super::voices::program(),
+        SpeechEngine::Parakeet => super::voices::program_since(super::voices::HEARS_PARAKEET),
     }
 }
 
@@ -218,16 +219,26 @@ struct Running {
 impl Running {
     fn start(program: &Path, engine: SpeechEngine, model: &Path) -> Result<Running, String> {
         let mut command = Command::new(program);
-        if engine == SpeechEngine::Omnilingual {
+        if engine != SpeechEngine::Whisper {
             // its tokens are beside the model
             command
                 .arg("--hear")
                 .arg("--tokens")
                 .arg(model.with_file_name("tokens.txt"));
         }
+        if engine == SpeechEngine::Parakeet {
+            // the model is its encoder; the other two parts are beside it
+            command
+                .arg("--encoder")
+                .arg(model)
+                .arg("--decoder")
+                .arg(model.with_file_name("decoder.int8.onnx"))
+                .arg("--joiner")
+                .arg(model.with_file_name("joiner.int8.onnx"));
+        } else {
+            command.arg("--model").arg(model);
+        }
         command
-            .arg("--model")
-            .arg(model)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -395,7 +406,7 @@ fn write_down_by(
     let Some(r) = running.as_mut() else {
         return Err("the speech program is not running".into());
     };
-    // whisper is told only a language it knows: another it tells by itself (Omnilingual, told any, tells it anyway)
+    // whisper is told only a language it knows: another it tells by itself (Omnilingual and Parakeet, told any, tell it anyway)
     let language = job
         .language
         .as_deref()
@@ -449,6 +460,9 @@ pub fn missing_for(engine: SpeechEngine) -> String {
         SpeechEngine::Whisper => missing(),
         SpeechEngine::Omnilingual => "QuickAI's voice program (quickai-voice), which the Omnilingual model needs, is \
                                       not on this computer: download the model again in Settings › Voice"
+            .into(),
+        SpeechEngine::Parakeet => "QuickAI's voice program (quickai-voice 0.6.0 or later), which Parakeet needs, is not \
+                                   on this computer: download the model again in Settings › Voice"
             .into(),
         SpeechEngine::Spotter => "QuickAI's voice program (quickai-voice), which listens for the wake word, is not \
                                   on this computer: turn the wake word off and on in Settings › Voice"
@@ -693,6 +707,54 @@ mod tests {
                 );
                 assert_eq!(language.as_deref(), Some("en"));
             }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// With quickai-voice 0.6.0 or later (as `QUICKAI_VOICE_BIN`), Parakeet's encoder (`QUICKAI_TEST_PARAKEET_MODEL`, the
+    /// other files beside it) and the recording of the test above, what it says is written down, with capitals and
+    /// punctuation; a second of silence is no words. Left out when they are not there.
+    #[test]
+    fn a_recording_is_written_down_by_parakeet() {
+        let (Some(model), Some(wav)) = (
+            std::env::var_os("QUICKAI_TEST_PARAKEET_MODEL"),
+            std::env::var_os("QUICKAI_TEST_OMNILINGUAL_WAV"),
+        ) else {
+            return;
+        };
+        if program_for(SpeechEngine::Parakeet).is_none() {
+            return;
+        }
+        let bytes = std::fs::read(wav).unwrap();
+        let samples: Vec<f32> = bytes[44..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_le_bytes(*c) as f32 / 32768.0)
+            .collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t = Transcriber::new(move || {
+            let _ = tx.send(());
+        });
+        let model = Path::new(&model);
+        t.write(1, SpeechEngine::Parakeet, model, samples, None);
+        rx.recv_timeout(Duration::from_secs(120)).unwrap();
+        match &t.take()[..] {
+            [Written::Words { id: 1, text, .. }] => {
+                assert!(
+                    text.to_lowercase()
+                        .contains("ask not what your country can do for you"),
+                    "{text}"
+                );
+                assert!(text.starts_with(char::is_uppercase), "{text}");
+                assert!(text.ends_with(['.', '!', '?']), "{text}");
+            }
+            other => panic!("{other:?}"),
+        }
+        t.write(2, SpeechEngine::Parakeet, model, vec![0.0; 16000], None);
+        rx.recv_timeout(Duration::from_secs(120)).unwrap();
+        match &t.take()[..] {
+            [Written::Words { id: 2, text, .. }] => assert_eq!(text, ""),
             other => panic!("{other:?}"),
         }
     }

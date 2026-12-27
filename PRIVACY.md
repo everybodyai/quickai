@@ -66,16 +66,15 @@ policy creates any warranty or obligation beyond those terms.
     the port.
   - QuickAI stores the key and the port in its settings. The name each phone gives is kept in memory, to show which
     phones connected and when, and is not stored.
-- **Your voice, if you use the microphone.** Voice features are off until you turn on **Use voice** in Settings ›
-  Voice; until then, QuickAI does not open the microphone. Once voice is on, the microphone records only while you are
-  speaking to QuickAI: after you press the microphone button (or while you hold Ctrl+Space), or while hands-free mode
-  is on, which the window indicates. The recording is transcribed by quickai-whisper (based on whisper.cpp) or, if you
-  select the Omnilingual model, by quickai-voice; both run alongside QuickAI on your computer and make no network
-  connections. The recording is not stored: it is
-  discarded once its text has been placed in the chat input (or sent, if you chose that option). Responses are read
-  aloud on your computer, using a voice you have installed. Neither the recordings nor the read-aloud text are sent
-  anywhere. The speech recognition model is downloaded once from Hugging Face (see below), unless your package
-  included it.
+- **Your voice, if you use the microphone.** Voice features are off until you turn on **Use voice** in Settings › Voice;
+  until then, QuickAI does not open the microphone. Once voice is on, the microphone records only while you are speaking
+  to QuickAI: after you press the microphone button (or while you hold Ctrl+Space), or while hands-free mode is on,
+  which the window indicates. The recording is transcribed by quickai-whisper (based on whisper.cpp) or, if you select
+  Parakeet Ultra or an Omnilingual model, by quickai-voice; both run alongside QuickAI on your computer and make no
+  network connections. The recording is not stored: it is discarded once its text has been placed in the chat input (or
+  sent, if you chose that option). Responses are read aloud on your computer, using a voice you have installed. Neither
+  the recordings nor the read-aloud text are sent anywhere. The speech recognition model is downloaded once from Hugging
+  Face (see below), unless your package included it.
 - **The wake word, if you turn it on.** It is off until you turn on **Listen for a wake word** in Settings › Voice.
   While it is on, the microphone stays open and the system's microphone light stays on. While QuickAI waits for the
   word, the microphone's sound stays on this computer: only the last two seconds are kept, in memory, and the stretches
@@ -326,17 +325,17 @@ chat. It connects only when you press a button, or press Enter in an input box, 
   text-to-video, image-to-video, text-to-image and image-to-image, and text encoders; about thirty-five requests in
   all). No cookie is kept, and nothing is sent other than the request itself and a `User-Agent` of `quickai`. Hugging
   Face sees your IP address and handles it under its own [privacy policy](https://huggingface.co/privacy).
-- **The speech recognition model.** The first time you press the microphone, if your package did not include the
-  model, the panel above the microphone offers to download it. **Download** fetches one file of
-  `ggerganov/whisper.cpp` from Hugging Face (`huggingface.co`, about 82 MB), which is verified against the checksum
-  pinned in the app. A larger model is downloaded in the same way when you select it in Settings › Voice. The
-  Omnilingual model, if you select it, is one archive of sherpa-onnx's releases on GitHub (`github.com`, about
-  290 MB), and Omnilingual large two files of
-  `csukuangfj2/sherpa-onnx-omnilingual-asr-1600-languages-1B-ctc-v2-int8-2026-02-05` from Hugging Face (about 1 GB),
-  each verified in the same way; QuickAI's voice program, quickai-voice, which runs them, is downloaded with either from
-  GitHub if it is not already on your computer. The wake word's model, when you first turn the wake word on, is one archive of
-  sherpa-onnx's releases on GitHub (`github.com`, about 18 MB), verified in the same way, and quickai-voice comes with it
-  if it is not already on your computer.
+- **The speech recognition model.** The first time you press the microphone, if your package did not include the model,
+  the panel above the microphone offers to download it. **Download** fetches one file of `ggerganov/whisper.cpp` from
+  Hugging Face (`huggingface.co`, about 82 MB), which is verified against the checksum pinned in the app. A larger model
+  is downloaded in the same way when you select it in Settings › Voice. Parakeet Ultra, if you select it, is four files
+  of `csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8` from Hugging Face (about 670 MB). The Omnilingual model,
+  if you select it, is one archive of sherpa-onnx's releases on GitHub (`github.com`, about 290 MB), and Omnilingual
+  large two files of `csukuangfj2/sherpa-onnx-omnilingual-asr-1600-languages-1B-ctc-v2-int8-2026-02-05` from Hugging
+  Face (about 1 GB), each verified in the same way; QuickAI's voice program, quickai-voice, which runs them, is
+  downloaded with any of them from GitHub if it is not already on your computer. The wake word's model, when you first
+  turn the wake word on, is one archive of sherpa-onnx's releases on GitHub (`github.com`, about 18 MB), verified in the
+  same way, and quickai-voice comes with it if it is not already on your computer.
 - **A voice for reading responses aloud.** No voice is included with QuickAI. When you select a language and a voice
   in Settings › Voice (Read in, Voice) and press **Download**, the voice is downloaded, verified against the checksum
   pinned in the app, from sherpa-onnx's releases on GitHub (`github.com`: Kokoro, Nabra, most Piper voices, the Coqui

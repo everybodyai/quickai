@@ -207,13 +207,16 @@ All processing happens on your computer: [quickai-whisper](https://github.com/ev
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp), transcribes your speech on the processor. The speech model
 (82 MB) is included in the bundled packages and is otherwise downloaded on first use. **Settings → Voice** lets you set
 the language you speak, choose larger speech models, and have every response read aloud, which is off by default.
-For Urdu and most Indian languages, such as Malayalam, Tamil and Bengali, choose **Omnilingual** (Meta's Omnilingual
-ASR, 1600 languages, 366 MB, downloaded on request), and for Arabic and Persian **Omnilingual large** (1.0 GB): Whisper
-often writes these languages less accurately, in another script or as made-up words. For Hindi, **Whisper small** is
-the most accurate, since Omnilingual often writes Hindi in Urdu's script. When you select your language, Settings
-names the most accurate model for it. Omnilingual writes without capitals or punctuation. The lists of languages are
-grouped by region, with English first and the most widely spoken languages after it, and can be searched by a
-language's name in English or in itself; Whisper hears 100 of the 135 languages listed, and Omnilingual all of them.
+For English and 24 other European languages, **Parakeet Ultra** (NVIDIA's Parakeet, trained further by Moondream; 672
+MB, downloaded on request) is more accurate than the included model, also with people talking nearby, and quicker. It
+uses about 1 GB of memory, more for a long recording. For Urdu and most Indian languages, such as Malayalam, Tamil and
+Bengali, choose **Omnilingual** (Meta's Omnilingual ASR, 1600 languages, 366 MB, downloaded on request), and for Arabic
+and Persian **Omnilingual large** (1.0 GB): Whisper often writes these languages less accurately, in another script or
+as made-up words. For Hindi, **Whisper small** is the most accurate, since Omnilingual often writes Hindi in Urdu's
+script. When you select your language, Settings suggests a more accurate model where there is one. Omnilingual writes
+without capitals or punctuation. The lists of languages are grouped by region, with English first and the most widely
+spoken languages after it, and can be searched by a language's name in English or in itself; Whisper hears 100 of the
+135 languages listed, Parakeet Ultra 25, and Omnilingual all of them.
 
 QuickAI does not include a voice for reading aloud. In **Settings → Voice**, **Read in** sets the language responses
 are read in (English unless you choose another), and **Voice** offers the voices for it, each downloaded on request:
