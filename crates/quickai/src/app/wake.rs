@@ -2417,6 +2417,8 @@ mod tests {
         );
         app.talk.settings.wake.enabled = true;
         app.talk.settings.wake.tones = false;
+        // nothing reads aloud, also on a computer that has the default voice
+        app.talk.can_read = false;
         app
     }
 
@@ -3096,6 +3098,8 @@ mod tests {
                 assert!(app.talk.wake.spare.take().is_some());
             } else {
                 app.check_written(Ok("Something else entirely.".into()), &ctx);
+                // forgotten: written so a second time, it would be the word said again
+                app.talk.wake.rejected = None;
             }
             assert!(app.chat.turns.is_empty() && app.talk.hands_free.is_none());
         }
