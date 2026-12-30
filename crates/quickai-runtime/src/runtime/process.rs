@@ -21,7 +21,7 @@
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
@@ -285,7 +285,7 @@ impl Daemon {
             // their error conversion, which are safe there.
             unsafe {
                 let parent = libc::getpid();
-                cmd.pre_exec(move || follow_the_parent(parent));
+                cmd.pre_exec(move || follow_the_parent(parent, libc::SIGTERM));
             }
         }
         #[cfg(windows)]
@@ -402,6 +402,59 @@ impl Daemon {
     }
 }
 
+/// Starts `cmd` (its pipes and window are the caller's) so that it ends with QuickAI, however
+/// QuickAI ends: closed, crashed or killed (C243). For the programs that speak and hear, whose end
+/// of input is not enough: quickai-voice 0.6.0 hangs in `exit()` with a damaged voice. They are
+/// started from one thread that stays, since Linux sends the signal when the *thread* that started
+/// a program ends, and a window's passing threads do. On Windows they are in a job of QuickAI's;
+/// macOS has neither, and there only the end of their input tells them.
+pub fn spawn_bound(mut cmd: Command) -> std::io::Result<Child> {
+    type Ask = (Command, std::sync::mpsc::Sender<std::io::Result<Child>>);
+    static STARTER: OnceLock<std::sync::mpsc::Sender<Ask>> = OnceLock::new();
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: the closure runs between fork and exec and calls only prctl, getppid and their
+        // error conversion, which are safe there.
+        unsafe {
+            let parent = libc::getpid();
+            cmd.pre_exec(move || follow_the_parent(parent, libc::SIGKILL));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(windows_creation_flags());
+    }
+
+    let starter = STARTER.get_or_init(|| {
+        let (asks, inbox) = std::sync::mpsc::channel::<Ask>();
+        std::thread::Builder::new()
+            .name("starts programs".into())
+            .spawn(move || {
+                // open until QuickAI ends, which closes it, and Windows ends what is in it
+                #[cfg(windows)]
+                let job = job::Job::new();
+                // the sender is never dropped: this thread stays as long as QuickAI
+                for (mut cmd, answer) in inbox {
+                    let child = spawn_retrying(&mut cmd);
+                    #[cfg(windows)]
+                    if let (Some(job), Ok(child)) = (&job, &child) {
+                        job.hold(child);
+                    }
+                    let _ = answer.send(child);
+                }
+            })
+            .expect("a thread to start programs");
+        asks
+    });
+    let gone = || std::io::Error::other("the thread that starts programs has stopped");
+    let (answer, child) = std::sync::mpsc::channel();
+    starter.send((cmd, answer)).map_err(|_| gone())?;
+    child.recv().map_err(|_| gone())?
+}
+
 /// Starts `cmd`, trying again for a moment when the program is "busy". A file that was written a
 /// moment ago (an installer's output, a test's script) can still be open for writing in a process
 /// that another thread has just forked and that has not yet executed its program, and Unix
@@ -420,21 +473,14 @@ pub fn spawn_retrying(cmd: &mut Command) -> std::io::Result<Child> {
     }
 }
 
-/// Runs in the child between fork and exec on Linux: ask the kernel to send SIGTERM when the
+/// Runs in the child between fork and exec on Linux: ask the kernel to send `signal` when the
 /// parent thread dies, and give up if the parent has gone already, since the signal would never
 /// come.
 #[cfg(target_os = "linux")]
-fn follow_the_parent(parent: libc::pid_t) -> std::io::Result<()> {
+fn follow_the_parent(parent: libc::pid_t, signal: libc::c_int) -> std::io::Result<()> {
     // SAFETY: prctl and getppid take plain integers and have no preconditions.
     unsafe {
-        if libc::prctl(
-            libc::PR_SET_PDEATHSIG,
-            libc::SIGTERM as libc::c_ulong,
-            0,
-            0,
-            0,
-        ) == -1
-        {
+        if libc::prctl(libc::PR_SET_PDEATHSIG, signal as libc::c_ulong, 0, 0, 0) == -1 {
             return Err(std::io::Error::last_os_error());
         }
         if libc::getppid() != parent {
@@ -469,6 +515,11 @@ mod job {
         /// A job holding `child`, or `None` when Windows would not make one (the program then
         /// runs as it would have without: stopped by Stop, not by the end of QuickAI).
         pub fn around(child: &Child) -> Option<Job> {
+            Job::new().filter(|job| job.hold(child))
+        }
+
+        /// An empty job.
+        pub fn new() -> Option<Job> {
             // SAFETY: plain calls of the Win32 API with a handle this function owns; the struct is
             // zeroed, which is its documented initial state.
             unsafe {
@@ -485,9 +536,14 @@ mod job {
                     &info as *const _ as *const std::ffi::c_void,
                     std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
                 );
-                let assigned = AssignProcessToJobObject(job.0, child.as_raw_handle() as HANDLE);
-                (set != 0 && assigned != 0).then_some(job)
+                (set != 0).then_some(job)
             }
+        }
+
+        /// Puts `child` in it; whether Windows did.
+        pub fn hold(&self, child: &Child) -> bool {
+            // SAFETY: both handles are open: this Job's own, and the one `child` keeps.
+            unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle() as HANDLE) != 0 }
         }
 
         pub fn terminate(&self) {
@@ -513,6 +569,81 @@ mod job {
 mod tests {
     use super::*;
     use quickai_core::plan::{EnvMode, EnvOp, Traced};
+
+    /// Started by the test below, in place of QuickAI: it starts a program from a thread that ends at once, as the
+    /// window's do, and ends when it reads a line, or is killed.
+    #[test]
+    #[ignore = "a QuickAI for p3_i98"]
+    #[allow(clippy::zombie_processes)] // that it is not waited for is the point
+    fn a_quickai_that_ends() {
+        let mut deaf = Command::new(if cfg!(windows) { "ping" } else { "sleep" });
+        if cfg!(windows) {
+            deaf.args(["-n", "60", "127.0.0.1"]);
+        } else {
+            deaf.arg("60");
+        }
+        deaf.stdin(Stdio::piped()).stdout(Stdio::null());
+        let child = std::thread::spawn(|| spawn_bound(deaf).unwrap())
+            .join()
+            .unwrap();
+        println!("started {}", child.id());
+        let _ = std::io::stdin().read_line(&mut String::new());
+        std::process::exit(0);
+    }
+
+    /// C243: a program that does not listen to the end of its input goes on while QuickAI runs, though the thread that
+    /// asked for it has ended, and ends with QuickAI, closed or killed.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn p3_i98_what_speaks_and_hears_ends_with_quickai() {
+        #[cfg(unix)]
+        let alive = |pid: u32| {
+            // what ended and was not collected yet has ended
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|s| !s.rsplit(')').next().unwrap_or("").starts_with(" Z"))
+        };
+        #[cfg(windows)]
+        let alive = |pid: u32| {
+            let list = Command::new("tasklist")
+                .args(["/NH", "/FI", &format!("PID eq {pid}")])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&list.stdout).contains(&format!(" {pid} "))
+        };
+        for killed in [false, true] {
+            let mut quickai = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--nocapture",
+                    "process::tests::a_quickai_that_ends",
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let pid: u32 = BufReader::new(quickai.stdout.take().unwrap())
+                .lines()
+                .map_while(Result::ok)
+                .find_map(|l| l.split_once("started ").and_then(|(_, p)| p.parse().ok()))
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(alive(pid), "it ended while QuickAI runs");
+            if killed {
+                quickai.kill().unwrap();
+            } else {
+                drop(quickai.stdin.take());
+            }
+            quickai.wait().unwrap();
+            let until = Instant::now() + Duration::from_secs(10);
+            while alive(pid) {
+                assert!(
+                    Instant::now() < until,
+                    "killed: {killed}: it is still there"
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
 
     fn plan_with(env: Vec<EnvOp>, scrub: bool) -> SpawnPlan {
         SpawnPlan {

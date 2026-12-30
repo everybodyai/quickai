@@ -742,6 +742,7 @@ impl App {
                         vad,
                         levels: VecDeque::new(),
                     });
+                    self.prepare_to_write(ctx);
                     ctx.request_repaint();
                 }
                 Err(e) if purpose == Purpose::Test => {
@@ -796,6 +797,24 @@ impl App {
         }
     }
 
+    /// Someone begins to talk: the speech model loads meanwhile, so that what they say is written down as soon as it is
+    /// said (C243). Nothing happens when it is loaded, or when nothing can write down here, which is said elsewhere.
+    #[cfg(feature = "voice")]
+    pub(super) fn prepare_to_write(&mut self, ctx: &egui::Context) {
+        if let Some((engine, model, _)) = self.speech_to_text() {
+            self.transcriber(ctx).prepare(engine, &model);
+        }
+    }
+
+    /// The thread that writes down, started when it is first needed.
+    #[cfg(feature = "voice")]
+    fn transcriber(&mut self, ctx: &egui::Context) -> &Transcriber {
+        let wake = ctx.clone();
+        self.talk
+            .transcriber
+            .get_or_insert_with(|| Transcriber::new(move || wake.request_repaint()))
+    }
+
     /// Has `samples` written down by the speech model, on its thread: the id its words come back with, or `None` when
     /// nothing can write down here.
     #[cfg(feature = "voice")]
@@ -803,12 +822,8 @@ impl App {
         let (engine, model, language) = self.speech_to_text()?;
         self.talk.next += 1;
         let id = self.talk.next;
-        let wake = ctx.clone();
-        let transcriber = self
-            .talk
-            .transcriber
-            .get_or_insert_with(|| Transcriber::new(move || wake.request_repaint()));
-        transcriber.write(id, engine, &model, samples, language);
+        self.transcriber(ctx)
+            .write(id, engine, &model, samples, language);
         Some(id)
     }
 
@@ -888,6 +903,13 @@ impl App {
         }
         let elapsed = l.started.elapsed();
         let error = l.rec.error();
+        // a conversation can be silent for so long that the model was let go
+        if heard == Heard::Began {
+            self.prepare_to_write(ctx);
+        }
+        let Some(l) = &mut self.talk.listening else {
+            return;
+        };
         // macOS gives silence, not an error, to an app it keeps the microphone from
         let silent = cfg!(target_os = "macos")
             && elapsed > Duration::from_millis(2500)
@@ -2184,18 +2206,10 @@ impl App {
             let engine = self.speech_model_now().engine;
             self.talk.next += 1;
             let id = self.talk.next;
-            let wake = ctx.clone();
-            let transcriber = self
-                .talk
-                .transcriber
-                .get_or_insert_with(|| Transcriber::new(move || wake.request_repaint()));
-            transcriber.write(
-                id,
-                engine,
-                &path,
-                self.talk.trial.samples.clone(),
-                self.talk.settings.language.clone(),
-            );
+            let samples = self.talk.trial.samples.clone();
+            let language = self.talk.settings.language.clone();
+            self.transcriber(ctx)
+                .write(id, engine, &path, samples, language);
             self.talk.writing = Some((id, Purpose::Test));
             self.talk.trial.writing = Some((Instant::now(), model));
             self.talk.trial.result = None;
