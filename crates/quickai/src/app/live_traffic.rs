@@ -808,8 +808,20 @@ fn pieces(
                 }
                 Piece::Fold(fold) => {
                     let open = is_open(ui, fold.id);
-                    if fold_line(ui, if open { &fold.open } else { &fold.closed }, open) {
-                        ui.data_mut(|d| d.insert_temp(fold.id, !open));
+                    let line = fold_line(ui, if open { &fold.open } else { &fold.closed }, open);
+                    let opened = fold.id.with("opened");
+                    if line.clicked() {
+                        ui.data_mut(|d| {
+                            d.insert_temp(fold.id, !open);
+                            d.insert_temp(opened, !open);
+                        });
+                    } else if ui.data_mut(|d| d.remove_temp::<bool>(opened)) == Some(true) {
+                        // the list stays at its end as it grows: a long message would be shown by its last lines
+                        ui.scroll_to_rect_animation(
+                            line.rect,
+                            Some(egui::Align::TOP),
+                            egui::style::ScrollAnimation::none(),
+                        );
                     }
                     if open {
                         ui.label(written(fold.text));
@@ -823,8 +835,8 @@ fn pieces(
     });
 }
 
-/// The line of a fold; whether it was clicked.
-fn fold_line(ui: &mut egui::Ui, words: &str, open: bool) -> bool {
+/// The line of a fold, to click.
+fn fold_line(ui: &mut egui::Ui, words: &str, open: bool) -> egui::Response {
     let p = theme::palette();
     let font = egui::TextStyle::Small.resolve(ui.style());
     let galley = ui
@@ -855,9 +867,7 @@ fn fold_line(ui: &mut egui::Ui, words: &str, open: bool) -> bool {
             color,
         );
     }
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// How wide `text` is when it is wrapped at `wrap`: the widest of its lines.
@@ -1619,6 +1629,22 @@ mod tests {
         let found = settled(&mut app, &ctx);
         at(&found, "{ \"tool\": \"files_read\" }");
         assert_eq!(painted(&found, "Show the whole message"), 1, "{found:?}");
+        // a long one opens at its first lines, though the list was at its end
+        app.apply_traffic_event(TrafficEvent::ResponseDone {
+            id: 4,
+            full_text: None,
+            whole: Some("a line\n".repeat(500)),
+        });
+        let found = settled(&mut app, &ctx);
+        let top = at(&found, "Copy").bottom();
+        let line = at(&found, "Show the whole message");
+        click(&mut app, &ctx, line.center());
+        let found = settled(&mut app, &ctx);
+        let line = at(&found, "Hide the whole message");
+        assert!(
+            line.top() >= top && line.top() < top + 60.0,
+            "{line:?}, under {top}"
+        );
 
         // Copy has all of it, folded or not
         let keys = app.session_keys();
