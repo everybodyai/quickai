@@ -561,6 +561,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     const YES: &str =
         r#"{"ok":true,"plan":{"candidate_selection":{"family":"inkling-2-mini","model":"SQ-15"}}}"#;
 
