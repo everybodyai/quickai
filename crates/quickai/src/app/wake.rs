@@ -678,6 +678,7 @@ impl App {
             voiced: true,
             levels: Default::default(),
         });
+        self.prepare_to_write(ctx);
         ctx.request_repaint();
     }
 

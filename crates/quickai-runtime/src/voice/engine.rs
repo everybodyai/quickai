@@ -16,6 +16,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::runtime::process::spawn_bound;
+
 use super::speak::{Backend, Input, Order, Spoken};
 
 /// How long quickai-voice may take to start, and to load a voice (Kokoro takes a second or two).
@@ -43,10 +45,8 @@ impl Engine {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        hide_window(&mut command);
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("quickai-voice could not be started: {e}"))?;
+        let mut child =
+            spawn_bound(command).map_err(|e| format!("quickai-voice could not be started: {e}"))?;
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
             return Err("quickai-voice could not be started".into());
@@ -179,16 +179,6 @@ fn said_error(said: &Value, otherwise: &str) -> String {
         .and_then(Value::as_str)
         .map_or_else(|| otherwise.to_string(), str::to_string)
 }
-
-#[cfg(windows)]
-fn hide_window(c: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    c.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-fn hide_window(_: &mut Command) {}
 
 /// A sentence for a speech server to say.
 struct Ask {

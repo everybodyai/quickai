@@ -214,7 +214,8 @@ All processing happens on your computer: [quickai-whisper](https://github.com/ev
 the language you speak, choose larger speech models, and have every response read aloud, which is off by default.
 For English and 24 other European languages, **Parakeet Ultra** (NVIDIA's Parakeet, trained further by Moondream; 672
 MB, downloaded on request) is more accurate than the included model, also with people talking nearby, and quicker. It
-uses about 1 GB of memory, more for a long recording. For Urdu and most Indian languages, such as Malayalam, Tamil and
+uses about 1 GB of memory, more for a long recording. A speech model is loaded when you begin to talk and unloaded
+after ten minutes without use. For Urdu and most Indian languages, such as Malayalam, Tamil and
 Bengali, choose **Omnilingual** (Meta's Omnilingual ASR, 1600 languages, 366 MB, downloaded on request), and for Arabic
 and Persian **Omnilingual large** (1.0 GB): Whisper often writes these languages less accurately, in another script or
 as made-up words. For Hindi, **Whisper small** is the most accurate, since Omnilingual often writes Hindi in Urdu's
