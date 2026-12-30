@@ -172,6 +172,18 @@ pub struct DecodeSpec {
     /// Where the engine says what went wrong, in a reply or an event.
     #[serde(default)]
     pub error: Vec<String>,
+    /// Where a request lists the tools the model is offered.
+    pub tools: Option<String>,
+    /// Where the tools the model asks for are, in an event of a stream or a reply that comes whole; every pointer that
+    /// finds one is read.
+    #[serde(default)]
+    pub calls: Vec<String>,
+    /// Where an event has more of the arguments of the call before it, when it names no call.
+    #[serde(default)]
+    pub call_more: Vec<String>,
+    /// Not a conversation: its requests and replies are shown as the messages they are.
+    #[serde(default)]
+    pub messages: bool,
     /// The shape of a chat request.
     pub chat: Option<ChatSpec>,
 }
@@ -187,6 +199,9 @@ pub struct ChatSpec {
     /// Messages of these roles are not what the person asked.
     #[serde(default)]
     pub skip_roles: Vec<String>,
+    /// Messages of these roles are what a tool gave back, not what the person said.
+    #[serde(default)]
+    pub tool_roles: Vec<String>,
     /// Within a part of a content that is a list: its type and its text.
     pub parts: Option<PartsSpec>,
     /// Within a message: a list of base64 images.

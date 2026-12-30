@@ -113,6 +113,10 @@ What the proxy makes of the requests and replies of an API. Each value that says
 | `delta` | list of pointers | Where the new text is in one event of a stream; the first that gives a text is used. |
 | `final` | list of pointers | Where the text is in a reply that comes whole. |
 | `error` | list of pointers | Where the engine says what went wrong, in a reply or in an event: the first that is there and not null is shown as the error (a text as it is, an object by its `message`). |
+| `tools` | pointer | Where a request lists the tools the model is offered (`/tools`): the Live tab names them, and shows the list. |
+| `calls` | list of pointers | Where the tools the model asks for are, in an event of a stream or in a reply that comes whole: a list of calls or one of them, in OpenAI's shape (`function` with `name` and `arguments`) or with `name` and `input`. Every pointer that finds one is read, and the arguments of a call that come in pieces are put together. |
+| `call_more` | list of pointers | Where an event has more of the arguments of a call it does not name. |
+| `messages` | true or false | `true` for an API that is not a conversation and whose requests and replies are worth showing as they are (the tools of llama.cpp's own chat page): neither `prompt` nor `chat`. One that is asked with GET is shown once the engine answered it with something other than an error. |
 | `chat` | table, below | The shape of a chat request: what the person said is the text of the last message that is not the system's. An empty list of messages is not a conversation either. This or `prompt`, not both. |
 
 ## `[api.decode.chat]`
@@ -125,6 +129,7 @@ Where the messages of a chat request are and what a message looks like. Pointers
 | `role` | pointer | Within a message: who says it. Required. |
 | `content` | pointer | Within a message: what is said, a text or a list of parts. Required. |
 | `skip_roles` | list of text | Messages with these roles are not what the person asked (`system`). |
+| `tool_roles` | list of text | Messages with these roles are what a tool gave back (`tool`), and are shown as that. |
 | `parts` | table, below | For a content that is a list of typed parts. Without it such a content shows no text. |
 | `images` | pointer | Within a message: a list of base64 images, shown as attachments with their type when the first bytes say it is a PNG, JPEG, GIF or WebP. |
 

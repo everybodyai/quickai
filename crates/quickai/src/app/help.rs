@@ -742,7 +742,8 @@ const PAGES: &[Page] = &[
             ring: None,
         }),
         steps: &[
-            step("**General**: where models are stored, and Live traffic, which shows each request and response.")
+            step("**General**: where models are stored, and Live traffic, which shows each request and response, and the \
+                 messages of your MCP servers.")
                 .at(Spot::Settings)
                 .does(Deed::Settings),
             step("**Program**: the builds of the engine's program. Switch to another build, look for a newer one, or use your own."),
@@ -1009,8 +1010,8 @@ const TOUR: &[(Spot, &str, &str)] = &[
     (
         Spot::LogTab,
         "Log and Live traffic",
-        "The engine's output, verbatim, and the requests other applications send to it. Check here when something \
-         goes wrong.",
+        "The engine's output, verbatim, the requests applications send to it, and the messages of your MCP servers. \
+         Check here when something goes wrong.",
     ),
     (
         Spot::Help,

@@ -465,8 +465,8 @@ impl App {
         let hover = format!(
             "Adds a small local proxy in front of {server} so the \"Live traffic\" tab can show chat/completion \
              requests and replies live, from any client — the built-in chat UI or an external app connected with Connect \
-             an app. Off by default: clients then connect straight to {server}, with no extra hop or overhead. Takes \
-             effect the next time you click Start."
+             an app — and the messages of your MCP servers. Off by default: clients then connect straight to {server}, \
+             with no extra hop or overhead. Takes effect the next time you click Start."
         );
         let mut on = self.enable_traffic_proxy;
         let turned = switch_row(

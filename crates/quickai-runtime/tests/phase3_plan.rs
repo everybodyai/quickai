@@ -13,13 +13,15 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
 
+/// A letter, two digits or more, and a small letter for a row put in later (`D01b`, `I100`).
 fn is_id(cell: &str) -> bool {
-    let b = cell.as_bytes();
-    b.len() >= 3
-        && b[0].is_ascii_uppercase()
-        && b[1].is_ascii_digit()
-        && b[2].is_ascii_digit()
-        && (b.len() == 3 || (b.len() == 4 && b[3].is_ascii_lowercase()))
+    let Some(rest) = cell.strip_prefix(|c: char| c.is_ascii_uppercase()) else {
+        return false;
+    };
+    let digits = rest
+        .strip_suffix(|c: char| c.is_ascii_lowercase())
+        .unwrap_or(rest);
+    digits.len() >= 2 && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// `(id as written, state)` of every case row.

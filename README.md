@@ -59,7 +59,7 @@ computer; it goes online only for what you ask of it, such as downloads and the 
   whichever engine runs it.
 - **Works with your other applications.** An OpenAI-compatible API on your own machine, for editors, scripts and
   chat clients. **Live traffic**, at the bottom of the window, shows each application's requests and the model's
-  responses in real time.
+  responses in real time, and every message to and from your MCP servers.
 - **Shareable configurations.** Save a complete setup (engine, model and settings) as a single small file and share
   it with others. Local paths and secrets are never exported.
 - **Headless operation.** `quickai-headless` starts a configuration on a server without a display.

@@ -22,7 +22,6 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io::{self, Read};
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crossbeam_channel::Sender;
@@ -30,10 +29,9 @@ use quickai_core::decode::{ApiDecoder, Attachment, AttachmentKind, Reading};
 use quickai_core::stream::{NdjsonSplitter, SseEvent, SseSplitter};
 use serde_json::Value;
 
-use crate::events::{Event, TrafficEvent};
+use crate::events::{next_traffic_id, Event, RequestMore, TrafficEvent};
 use crate::hardware::format_bytes;
-
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+use crate::mcp_watch::whole;
 
 /// How much of a request's body is read for the Live tab (C230). A larger body is relayed whole all the same: these
 /// first bytes, then the rest as it arrives, so that no more than this is ever held. It is shown as a request whose
@@ -146,14 +144,14 @@ fn handle_request<F>(
         .as_reader()
         .take(MAX_REQUEST_BODY + 1)
         .read_to_end(&mut first);
-    let whole = first.len() as u64 <= MAX_REQUEST_BODY;
+    let all_read = first.len() as u64 <= MAX_REQUEST_BODY;
 
     // A request is shown only when its API is one the vocabulary says how to read and it is a
     // conversation: a load or an unload goes through the same path and says no prompt. A body too long
     // to read is shown as a request whose words could not be read.
-    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let id = next_traffic_id();
     let parsed: Option<Value> = decoder
-        .filter(|_| whole)
+        .filter(|_| all_read)
         .and_then(|_| serde_json::from_slice(&first).ok());
     let sniff = decoder.and_then(|decoder| {
         decoder
@@ -164,26 +162,37 @@ fn handle_request<F>(
         remote,
         decoder.and_then(|d| d.opening(parsed.as_ref())).as_deref(),
     );
-    if let Some((_, summary)) = &sniff {
-        send_traffic(
-            &evt_tx,
-            &wake,
-            TrafficEvent::Request {
-                id,
-                session,
-                method: method.clone(),
-                path: path.clone(),
-                prompt: summary.text.clone(),
-                attachments: summary
-                    .attachments
-                    .iter()
-                    .map(describe_attachment)
-                    .collect(),
+    let mut shown = sniff
+        .as_ref()
+        .map(|(decoder, summary)| TrafficEvent::Request {
+            id,
+            session,
+            method: method.clone(),
+            path: path.clone(),
+            prompt: summary.text.clone(),
+            attachments: summary
+                .attachments
+                .iter()
+                .map(describe_attachment)
+                .collect(),
+            more: RequestMore {
+                from_tool: summary.from_tool,
+                tools: decoder
+                    .tools(parsed.as_ref())
+                    .map(|t| (t.names, whole(&t.list))),
+                whole: parsed.as_ref().filter(|_| decoder.messages).map(whole),
             },
-        );
+        });
+    // a page asks what an API that is not a conversation has whether it is on or not (llama.cpp's asks for its tools
+    // each time it opens): such a question is shown once it was answered, and not when it was refused
+    let asks_first = method == "GET" && decoder.is_some_and(|d| d.messages);
+    if !asks_first {
+        if let Some(event) = shown.take() {
+            send_traffic(&evt_tx, &wake, event);
+        }
     }
     let interesting = sniff.is_some();
-    let decoder = sniff.map(|(decoder, _)| decoder.clone());
+    let mut decoder = sniff.map(|(decoder, _)| decoder.clone());
 
     let uri = format!("http://127.0.0.1:{upstream_port}{path}");
     let mut builder = ureq::http::Request::builder()
@@ -199,7 +208,7 @@ fn handle_request<F>(
     // A longer body goes on as it arrives, the bytes read first and then the rest, under the client's own
     // `Content-Length`, or in chunks as the client sent it: ureq sends a body it reads under the length the headers
     // give, and in chunks when they say so; tiny_http gives a chunked body already decoded.
-    let answered = if whole {
+    let answered = if all_read {
         builder
             .body(first)
             .map(|upstream_req| agent.run(upstream_req))
@@ -217,6 +226,9 @@ fn handle_request<F>(
     let resp = match answered {
         Ok(r) => r,
         Err(e) => {
+            if let Some(event) = shown.take() {
+                send_traffic(&evt_tx, &wake, event);
+            }
             if interesting {
                 send_traffic(
                     &evt_tx,
@@ -236,6 +248,13 @@ fn handle_request<F>(
     };
 
     let status = resp.status().as_u16();
+    if let Some(event) = shown.take() {
+        if status < 400 {
+            send_traffic(&evt_tx, &wake, event);
+        } else {
+            decoder = None;
+        }
+    }
     let content_type = resp
         .headers()
         .get("content-type")
@@ -482,7 +501,9 @@ impl<R, F: Fn() + Send + Sync + 'static> SniffingReader<R, F> {
         }
         if let Some(message) = self.decoder.error(value) {
             self.fail(&message);
-        } else if let Some(delta) = self.decoder.delta(value).filter(|d| !d.is_empty()) {
+            return;
+        }
+        if let Some(delta) = self.decoder.delta(value).filter(|d| !d.is_empty()) {
             send_traffic(
                 &self.evt_tx,
                 &self.wake,
@@ -490,6 +511,19 @@ impl<R, F: Fn() + Send + Sync + 'static> SniffingReader<R, F> {
                     id: self.id,
                     text: delta,
                 },
+            );
+        }
+        self.calls(value);
+    }
+
+    /// The tools the model asks for in `value`, an event or a whole reply.
+    fn calls(&self, value: &Value) {
+        let calls = self.decoder.calls(value);
+        if !calls.is_empty() {
+            send_traffic(
+                &self.evt_tx,
+                &self.wake,
+                TrafficEvent::ResponseCalls { id: self.id, calls },
             );
         }
     }
@@ -519,8 +553,12 @@ impl<R, F: Fn() + Send + Sync + 'static> SniffingReader<R, F> {
                         self.fail(&format!("the engine answered with status {}", self.status))
                     }
                     None => {
+                        if let Some(body) = &body {
+                            self.calls(body);
+                        }
+                        let shown = body.as_ref().filter(|_| self.decoder.messages).map(whole);
                         let full_text = body.and_then(|v| self.decoder.final_text(&v));
-                        self.done(full_text);
+                        self.done_with(full_text, shown);
                     }
                 }
             }
@@ -529,6 +567,10 @@ impl<R, F: Fn() + Send + Sync + 'static> SniffingReader<R, F> {
     }
 
     fn done(&mut self, full_text: Option<String>) {
+        self.done_with(full_text, None);
+    }
+
+    fn done_with(&mut self, full_text: Option<String>, whole: Option<String>) {
         if !self.ended {
             self.ended = true;
             send_traffic(
@@ -537,6 +579,7 @@ impl<R, F: Fn() + Send + Sync + 'static> SniffingReader<R, F> {
                 TrafficEvent::ResponseDone {
                     id: self.id,
                     full_text,
+                    whole,
                 },
             );
         }
