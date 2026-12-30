@@ -181,8 +181,8 @@ fetched before this was introduced, or placed there by hand, is exported by its 
 **An engine's list of models** (C238 S3b). A built-in configuration in `manifests/profiles/<engine>/`, the folder of its engine, is part of that
 engine's list of models rather than one a person keeps: Strata's packs, one configuration per build of a model, generated from Strata's own pins by
 `scripts/strata/packs.py`, each naming every file the build needs (`from`, `path`, a commit as `revision`, `into` the folder Strata keeps it in, `size`,
-`sha256`). The packs are the builds that Strata's users run most: Qwen4 35B A3B, Hy4 Flash, Inkling 2 Mini, Qwen3.8 Flash Next in the builds of five
-makers, Ornith 1.5, Qwen3.6 and Swift 1.5. Such configurations are not shown in the window of the configurations, its dropdown or `quickai configuration list`, which counts them and
+`sha256`). The packs are the builds that Strata's users run most: Qwen4 35B A3B, Muse Glimmer 1.5 30B, Mistral 5 Nano,
+Hy4.1 Flash, Inkling 2 Mini, Qwen3.8 Flash Next in the builds of five makers, Ornith 1.5, Qwen3.6 and Swift 1.5. Such configurations are not shown in the window of the configurations, its dropdown or `quickai configuration list`, which counts them and
 names the command that lists them (`quickai configuration list strata`); the engine's page of models shows them. They are found by their id
 (`show`, `plan --configuration`, `quickai-headless check|prepare|up`), and the one in use is shown with the others. Once the person saves one under a
 name of their own, it is theirs like any other.

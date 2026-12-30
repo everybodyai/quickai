@@ -2092,13 +2092,37 @@ mod tests {
         assert!(app.can_recommend(), "ComfyUI has models in the list");
         app.open_catalog();
         let entries = app.catalog.entries.clone();
+        let mut names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["LTX-Video 2B distilled", "Z-Image Turbo"]);
+        // the one that makes pictures fetches its weights, text encoder and VAE first, each checked and into its folder, and
+        // the example workflow of the docs names them as they are called on disk
+        let entry = entries.iter().find(|e| e.name == "Z-Image Turbo").unwrap();
+        assert_eq!(entry.model_type.as_deref(), Some("image"));
+        let Fetch::Files(download) = &entry.offers[0].fetch else {
+            panic!("files");
+        };
+        let places: Vec<Option<&str>> = download.files.iter().map(|p| p.place.as_deref()).collect();
         assert_eq!(
-            entries.len(),
-            1,
-            "{:?}",
-            entries.iter().map(|e| &e.name).collect::<Vec<_>>()
+            places,
+            [Some("diffusion_models"), Some("text_encoders"), Some("vae")]
         );
-        let entry = &entries[0];
+        assert!(download.files.iter().all(|p| p.sha256.is_some()));
+        let workflow: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../docs/examples/workflows/z-image-turbo-t2i.json"
+        ))
+        .unwrap();
+        let named = [
+            &workflow["1"]["inputs"]["unet_name"],
+            &workflow["2"]["inputs"]["clip_name"],
+            &workflow["3"]["inputs"]["vae_name"],
+        ];
+        let stored: Vec<&str> = download.files.iter().map(|p| p.store_as.as_str()).collect();
+        assert_eq!(named, [stored[0], stored[1], stored[2]]);
+        let entry = entries
+            .iter()
+            .find(|e| e.name == "LTX-Video 2B distilled")
+            .unwrap();
         assert_eq!(entry.model_type.as_deref(), Some("video"));
         assert!(entry
             .card
@@ -2204,13 +2228,14 @@ mod tests {
             texts.iter().any(|t| t.contains("What do you want to do")),
             "{texts:?}"
         );
+        // the two things its models do are the buttons of the first page, the first of them chosen
+        assert!(texts.iter().any(|t| t == "Make videos"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Make pictures"), "{texts:?}");
+        assert_eq!(app.catalog.chosen, ["make-pictures"]);
         assert!(
-            texts.iter().any(|t| t.contains("LTX-Video 2B distilled")),
+            texts.iter().any(|t| t.contains("Z-Image Turbo")),
             "{texts:?}"
         );
-        // the one thing it does is the one button of the first page, chosen
-        assert!(texts.iter().any(|t| t == "Make videos"), "{texts:?}");
-        assert_eq!(app.catalog.chosen, ["make-videos"]);
         // and in the list, the row of the download with what goes with it
         app.catalog.page = super::super::catalog_view::Page::List;
         for _ in 0..3 {
