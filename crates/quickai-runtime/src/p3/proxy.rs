@@ -831,3 +831,170 @@ fn p3_d15_the_body_past_8_mib_goes_to_the_engine_as_it_arrives() {
     );
     assert!(reached_whole(&reply, &body), "{reply}");
 }
+
+/// D18 (C245): the tools a chat offers the model are named and shown, the tools the model asks for are read out of the
+/// stream, and what a tool gave back is told from what the person said. The client gets every byte as it was.
+#[test]
+fn p3_d18_the_tools_offered_and_the_tools_asked_for_are_shown() {
+    use crate::testkit::fake_ollama::ToolsBehave;
+    let rig = Rig::new();
+    rig.fake.behave(|b| b.tools = ToolsBehave::CallTwice);
+    let tools = json!([
+        {"type": "function", "function": {"name": "files_read", "description": "Reads a file",
+            "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}},
+        {"type": "function", "function": {"name": "files_write"}},
+    ]);
+    let person = json!({"role": "user", "content": "what is in it?"});
+    post_json(
+        &rig.url("/v1/chat/completions"),
+        &json!({"model": "m", "stream": true, "tools": tools, "messages": [person]}),
+    );
+    let events = rig.events();
+    let more = |events: &[TrafficEvent]| {
+        events.iter().find_map(|e| match e {
+            TrafficEvent::Request { more, .. } => Some(more.clone()),
+            _ => None,
+        })
+    };
+    let asked = more(&events).expect("a Request event");
+    let (names, list) = asked.tools.expect("the tools offered");
+    assert_eq!(names, ["files_read", "files_write"]);
+    assert!(
+        list.contains("Reads a file") && list.contains("\"path\""),
+        "{list}"
+    );
+    assert!(!asked.from_tool && asked.whole.is_none());
+    let calls: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            TrafficEvent::ResponseCalls { calls, .. } => Some(calls.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(calls.len(), 2, "{events:?}");
+    assert_eq!(calls[0].name.as_deref(), Some("files_read"));
+    assert_eq!(calls[0].arguments, "{\"path\":\"hello\"}");
+    assert!(has_done(&events));
+
+    // what the tool gave goes back as the last message
+    post_json(
+        &rig.url("/v1/chat/completions"),
+        &json!({"model": "m", "stream": true, "messages": [person,
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "c", "type": "function", "function": {"name": "files_read", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c", "content": "forty-two"}]}),
+    );
+    let events = rig.events();
+    assert_eq!(request_of(&events).unwrap().2.as_deref(), Some("forty-two"));
+    let asked = more(&events).unwrap();
+    assert!(asked.from_tool && asked.tools.is_none());
+}
+
+/// D19 (C245): llama.cpp's own chat page asks llama-server for the tools and has it run them. Both are shown as the
+/// messages they are; the question the page asks each time it opens is not shown when llama-server refuses it, as it does
+/// with no MCP server. Answers as b12977 gives them.
+#[test]
+fn p3_d19_the_tools_of_llamacpps_own_page_are_shown_and_a_refused_question_is_not() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let upstream = listener.local_addr().unwrap().port();
+    let answers = [
+        (
+            "403 Forbidden",
+            r#"{"error":{"message":"this feature is disabled","type":"feature_disabled"}}"#,
+        ),
+        (
+            "200 OK",
+            r#"[{"display_name":"echo_say","tool":"echo_say","type":"mcp","mcp_server":"echo"}]"#,
+        ),
+        ("200 OK", r#"{"plain_text_response":"HI"}"#),
+    ];
+    std::thread::spawn(move || {
+        for (status, body) in answers {
+            let Ok((stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut reader = BufReader::new(stream);
+            let mut length = 0;
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap_or(0);
+                }
+                line.clear();
+            }
+            let _ = reader.read_exact(&mut vec![0; length]);
+            let _ = write!(
+                reader.get_mut(),
+                "HTTP/1.1 {status}\r\ncontent-type: application/json; charset=utf-8\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let (tx, rx) = unbounded();
+    let (public, handle) = (0..5)
+        .find_map(|_| {
+            let port = free_port();
+            spawn(
+                port,
+                upstream,
+                crate::testkit::decoders(),
+                tx.clone(),
+                Arc::new(|| {}),
+            )
+            .ok()
+            .map(|h| (port, h))
+        })
+        .expect("a free port");
+    let url = format!("http://127.0.0.1:{public}/tools");
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build(),
+    );
+    let refused = agent.get(&url).call().unwrap();
+    assert_eq!(refused.status(), 403, "the page is told as before");
+    agent
+        .get(&url)
+        .call()
+        .unwrap()
+        .into_body()
+        .read_to_string()
+        .unwrap();
+    post_json(
+        &url,
+        &json!({"tool": "echo_say", "params": {"words": "hi"}}),
+    );
+
+    let mut seen = Vec::new();
+    while let Ok(Event::Traffic(t)) = rx.recv_timeout(Duration::from_millis(500)) {
+        seen.push(t);
+    }
+    handle.stop();
+    let shown: Vec<(String, Option<String>)> = seen
+        .iter()
+        .filter_map(|e| match e {
+            TrafficEvent::Request { method, more, .. } => {
+                Some((method.clone(), more.whole.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown.len(), 2, "{seen:?}");
+    assert_eq!(shown[0], ("GET".to_string(), None));
+    assert!(
+        shown[1].1.as_ref().unwrap().contains("\"words\": \"hi\""),
+        "{shown:?}"
+    );
+    let answered: Vec<String> = seen
+        .iter()
+        .filter_map(|e| match e {
+            TrafficEvent::ResponseDone { whole, .. } => whole.clone(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answered.len(), 2, "{seen:?}");
+    assert!(answered[0].contains("\"mcp_server\": \"echo\""));
+    assert!(answered[1].contains("\"plain_text_response\": \"HI\""));
+}

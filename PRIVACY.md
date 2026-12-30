@@ -1,6 +1,6 @@
 # Privacy policy: QuickAI
 
-_Last updated: 2026-12-13_
+_Last updated: 2026-12-30_
 
 QuickAI ("the app") is a desktop application for running language models on your own computer. You select a model,
 start it, and chat with it in your browser or from another program on the same computer. The app can run models with
@@ -187,9 +187,13 @@ policy creates any warranty or obligation beyond those terms.
   - No part of ComfyUI-Manager is installed in a build made without this option.
 - **The optional live traffic view.** This feature is off by default. If you turn on "Show live conversation traffic"
   in Settings, the app runs a small proxy on your computer (also listening on `127.0.0.1` only) between your clients
-  and `llama-server`, so that the **Live traffic** tab can display the chat requests and responses passing through it.
+  and `llama-server`, so that the **Live traffic** tab can display the chat requests and responses passing through it. The
+  tab also shows the messages between QuickAI and the MCP servers you added: what each server offers, the calls of its
+  tools and what they returned, without the keys you gave for the server.
   The captured traffic is held in memory while the app runs and shown only in that tab; it is never written to disk,
-  and it is discarded when you press **Clear all** or quit the app.
+  and it is discarded when you press **Clear all** or quit the app. The first messages of an MCP server (what it is and
+  the tools it offers) are held in memory for as long as the server runs, whether or not the view is on, so that they
+  can be shown when you turn it on.
 - **The log pane.** The pane at the bottom of the window shows the command line the app used to start `llama-server`
   and the output of `llama-server`, up to the last 2000 lines, in memory only. It is not saved.
 - **When the window stops responding.** While an installation, download, deletion or lookup is in progress, a

@@ -393,6 +393,67 @@ struct TrafficTurn {
     /// and how long it took.
     started: std::time::Instant,
     ended: Option<std::time::Instant>,
+    /// The prompt is what a tool gave back, not what the person said.
+    from_tool: bool,
+    /// The tools the model was offered: their names, and the list as it was sent.
+    tools: Option<(Vec<String>, String)>,
+    /// The tools the model asked for, their arguments filled in as they are written.
+    calls: Vec<quickai_core::decode::CallPart>,
+    /// The request and its answer as they were sent, for messages that are not a conversation's.
+    asked_whole: Option<String>,
+    answered_whole: Option<String>,
+    /// A message between QuickAI and an MCP server, and which of them sent it.
+    mcp: Option<Mcp>,
+}
+
+/// Whose message of an MCP server's an exchange of the Live traffic tab is.
+struct Mcp {
+    server: String,
+    from_server: bool,
+}
+
+impl TrafficTurn {
+    fn new(id: u64, session: String, method: String, path: String) -> TrafficTurn {
+        TrafficTurn {
+            id,
+            session,
+            method,
+            path,
+            prompt: None,
+            attachments: Vec::new(),
+            response: String::new(),
+            done: false,
+            error: None,
+            started: std::time::Instant::now(),
+            ended: None,
+            from_tool: false,
+            tools: None,
+            calls: Vec::new(),
+            asked_whole: None,
+            answered_whole: None,
+            mcp: None,
+        }
+    }
+
+    /// Adds what a reply says of the tools it asks for: a part goes on with the call it numbers, or with the last one.
+    fn add_calls(&mut self, parts: Vec<quickai_core::decode::CallPart>) {
+        for part in parts {
+            let goes_on = match (part.index, &part.name) {
+                (Some(n), _) => self.calls.iter_mut().rev().find(|c| c.index == Some(n)),
+                (None, None) => self.calls.last_mut(),
+                (None, Some(_)) => None,
+            };
+            match goes_on {
+                Some(call) => {
+                    call.arguments.push_str(&part.arguments);
+                    if call.name.is_none() {
+                        call.name = part.name;
+                    }
+                }
+                None => self.calls.push(part),
+            }
+        }
+    }
 }
 
 const MAX_TRAFFIC_TURNS: usize = 200;
@@ -988,7 +1049,14 @@ impl App {
         self.seen_state = Some(state);
     }
 
-    /// Applies one proxy `TrafficEvent` to the Live traffic tab's turn list.
+    fn add_turn(&mut self, turn: TrafficTurn) {
+        if self.traffic.len() >= MAX_TRAFFIC_TURNS {
+            self.traffic.pop_front();
+        }
+        self.traffic.push_back(turn);
+    }
+
+    /// Applies one `TrafficEvent`, of a proxy or of an MCP server, to the Live traffic tab's turn list.
     fn apply_traffic_event(&mut self, event: TrafficEvent) {
         match event {
             TrafficEvent::Request {
@@ -998,34 +1066,71 @@ impl App {
                 path,
                 prompt,
                 attachments,
-            } => {
-                if self.traffic.len() >= MAX_TRAFFIC_TURNS {
-                    self.traffic.pop_front();
+                more,
+            } => self.add_turn(TrafficTurn {
+                prompt,
+                attachments,
+                from_tool: more.from_tool,
+                tools: more.tools,
+                asked_whole: more.whole,
+                ..TrafficTurn::new(id, session, method, path)
+            }),
+            TrafficEvent::ResponseCalls { id, calls } => {
+                if let Some(turn) = self.traffic.iter_mut().rev().find(|t| t.id == id) {
+                    turn.add_calls(calls);
                 }
-                self.traffic.push_back(TrafficTurn {
-                    id,
-                    session,
-                    method,
-                    path,
-                    prompt,
-                    attachments,
-                    response: String::new(),
-                    done: false,
-                    error: None,
-                    started: std::time::Instant::now(),
-                    ended: None,
-                });
+            }
+            TrafficEvent::McpAsked {
+                id,
+                server,
+                from_server,
+                method,
+                words,
+                whole,
+                answer_comes,
+                at,
+            } => self.add_turn(TrafficTurn {
+                prompt: (!words.is_empty()).then_some(words),
+                asked_whole: whole,
+                done: !answer_comes,
+                started: at,
+                mcp: Some(Mcp {
+                    server: server.clone(),
+                    from_server,
+                }),
+                ..TrafficTurn::new(id, format!("mcp {server}"), "MCP".to_string(), method)
+            }),
+            TrafficEvent::McpAnswered {
+                id,
+                words,
+                whole,
+                at,
+            } => {
+                if let Some(turn) = self.traffic.iter_mut().rev().find(|t| t.id == id) {
+                    match words {
+                        Ok(words) => turn.response = words,
+                        Err(why) => turn.error = Some(why),
+                    }
+                    turn.answered_whole = whole;
+                    turn.done = true;
+                    turn.ended = Some(at);
+                }
             }
             TrafficEvent::ResponseDelta { id, text } => {
                 if let Some(turn) = self.traffic.iter_mut().rev().find(|t| t.id == id) {
                     turn.response.push_str(&text);
                 }
             }
-            TrafficEvent::ResponseDone { id, full_text } => {
+            TrafficEvent::ResponseDone {
+                id,
+                full_text,
+                whole,
+            } => {
                 if let Some(turn) = self.traffic.iter_mut().rev().find(|t| t.id == id) {
                     if let Some(text) = full_text {
                         turn.response = text;
                     }
+                    turn.answered_whole = whole;
                     turn.done = true;
                     turn.ended = Some(std::time::Instant::now());
                 }

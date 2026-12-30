@@ -22,7 +22,7 @@ egress = []                     # QuickAI never passes -hf or --model-url, so th
 order = 10                      # the selector shows llama.cpp first: it is what the application is for
 
 [provides]
-apis = ["openai.chat", "openai.completions", "llamacpp.completion", "openai.embeddings"]
+apis = ["openai.chat", "openai.completions", "llamacpp.completion", "openai.embeddings", "llamacpp.tools"]
 web_ui = { path = "/", label = "Open Chat UI" }
 accepts = { formats = ["gguf"] }                  # models are files of this format (a catalog is held to it)
 model_name_matters = false
