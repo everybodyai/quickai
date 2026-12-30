@@ -4,8 +4,8 @@
 
 use super::bundle::{self, Bundle, Part};
 use super::candidate::{Candidate, Origin, RemoteFile};
-use super::huggingface;
 use super::quant;
+use super::site::Api;
 use super::size::{format_bytes, parse_parameters};
 use super::types::{classify, size_class, Facts, SizeClassDef, TypeDef};
 
@@ -29,6 +29,47 @@ pub struct Settings {
     /// encoder is as much a thing to fetch as the model that uses it. Empty: a companion is fetched
     /// only with the weights it goes with.
     pub alone: Vec<String>,
+    /// A model in parts (`x-00001-of-00003.gguf` and the rest) is offered as one, all its parts in one download; without
+    /// it `skip` leaves the parts out.
+    pub sets: bool,
+    /// The models the engine runs, for an engine that runs only a few: a repository is shown when its name, or a model it
+    /// says it was made from, has one of these in it (`qwen3.6-35b`). Empty: every repository.
+    pub names: Vec<String>,
+    /// Repositories of which only these files are offered, by their paths: those an engine's own list of models has, of
+    /// a model it runs in no other build. Filled in by the application from that list, never by a document.
+    pub only: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+/// A name as `Settings::names` compares it: lower case, with one `-` for everything that is neither a letter, a digit
+/// nor a `.`.
+fn plain_name(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '.' {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out
+}
+
+impl Settings {
+    /// Whether the repository `id` with these tags is one of a model the engine runs.
+    pub fn runs(&self, id: &str, tags: &[String]) -> bool {
+        self.names.is_empty() || self.only.contains_key(id) || self.named(id, tags)
+    }
+
+    /// Whether the name of `id`, or of a model its tags say it was made from, has one of `names`.
+    pub fn named(&self, id: &str, tags: &[String]) -> bool {
+        let last = |text: &str| plain_name(text.rsplit(['/', ':']).next().unwrap_or(text));
+        let has = |name: String| self.names.iter().any(|n| name.contains(&plain_name(n)));
+        has(last(id))
+            || tags
+                .iter()
+                .filter(|t| t.starts_with("base_model:"))
+                .any(|t| has(last(t)))
+    }
 }
 
 impl Default for Settings {
@@ -40,6 +81,9 @@ impl Default for Settings {
             bytes_per_parameter: 0.6,
             types: Vec::new(),
             alone: Vec::new(),
+            sets: false,
+            names: Vec::new(),
+            only: Default::default(),
         }
     }
 }
@@ -341,12 +385,13 @@ pub fn present(candidate: &Candidate, rules: &Rules<'_>) -> Entry {
             candidate.capabilities.clone(),
         ),
         Origin::Hub {
+            api,
             site,
             repo,
             revision,
             files,
         } => {
-            let (offers, kinds) = hub_offers(site, repo, revision, files, rules);
+            let (offers, kinds) = hub_offers(*api, site, repo, revision, files, rules);
             (offers, kinds, candidate.pipeline.iter().cloned().collect())
         }
     };
@@ -438,7 +483,53 @@ struct Variant<'a> {
     rank: usize,
 }
 
+/// The number of a part of a split model and of all its parts, and the name without them: `x-00002-of-00003.gguf` is
+/// `x.gguf`, 2 of 3.
+pub fn part_of(path: &str) -> Option<(String, usize, usize)> {
+    let stem = path
+        .len()
+        .checked_sub(5)
+        .filter(|at| path.is_char_boundary(*at) && path[*at..].eq_ignore_ascii_case(".gguf"))
+        .map(|at| &path[..at])?;
+    let (rest, of) = stem.rsplit_once("-of-")?;
+    let (whole, number) = rest.rsplit_once('-')?;
+    let five = |t: &str| {
+        (t.len() == 5 && t.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| t.parse::<usize>().ok())
+            .flatten()
+    };
+    let (number, of) = (five(number)?, five(of)?);
+    (!whole.is_empty() && number >= 1 && number <= of)
+        .then(|| (format!("{whole}.gguf"), number, of))
+}
+
+/// The weights of a repository, each with the files it is: one, or all the parts of a split model in their order, under
+/// the name they share and at the size they are together. A set with a part missing is left out, since nothing can run it.
+fn whole_sets(files: Vec<&RemoteFile>) -> Vec<(RemoteFile, Vec<&RemoteFile>)> {
+    let mut out: Vec<(RemoteFile, Vec<&RemoteFile>)> = Vec::new();
+    let mut sets: std::collections::BTreeMap<
+        (String, usize),
+        std::collections::BTreeMap<usize, &RemoteFile>,
+    > = Default::default();
+    for file in files {
+        match part_of(&file.path) {
+            Some((whole, number, of)) => {
+                sets.entry((whole, of)).or_default().insert(number, file);
+            }
+            None => out.push((file.clone(), vec![file])),
+        }
+    }
+    for ((whole, of), parts) in sets {
+        if parts.len() == of {
+            let size = parts.values().map(|f| f.size).sum();
+            out.push((RemoteFile::new(&whole, size), parts.into_values().collect()));
+        }
+    }
+    out
+}
+
 fn hub_offers(
+    api: Api,
     site: &str,
     repo: &str,
     revision: &str,
@@ -454,12 +545,27 @@ fn hub_offers(
         .filter(|f| !bundle::is_companion(rules.bundles, f))
         .filter(|f| !skipped(f))
         .collect();
+    let sets = if settings.sets {
+        whole_sets(weights)
+    } else {
+        weights.into_iter().map(|f| (f.clone(), vec![f])).collect()
+    };
+    let sets: Vec<(RemoteFile, Vec<&RemoteFile>)> = sets
+        .into_iter()
+        .filter(|(_, parts)| {
+            settings
+                .only
+                .get(repo)
+                .is_none_or(|known| parts.iter().all(|p| known.contains(&p.path)))
+        })
+        .collect();
+    let weights: Vec<&RemoteFile> = sets.iter().map(|(whole, _)| whole).collect();
 
-    let source = format!("huggingface:{repo}");
+    let source = format!("{}:{repo}", api.word());
     let piece = |part: Option<&Part>, file: &RemoteFile| Piece {
         kind: part.map(|p| p.kind.clone()),
         label: part.map_or_else(|| "model".to_string(), |p| p.label.clone()),
-        url: huggingface::file_url(site, repo, revision, &file.path),
+        url: api.file_url(site, repo, revision, &file.path),
         store_as: match part {
             None => safe_file_name(file.name()),
             Some(_) => companion_file_name(repo, file.name()),
@@ -468,6 +574,25 @@ fn hub_offers(
         size: file.size,
         sha256: file.sha256.clone(),
         place: None,
+    };
+    // the pieces of the weights: one, or the parts of a split model, each called by its number
+    let pieces_of = |whole: &RemoteFile| -> Vec<Piece> {
+        let parts = sets
+            .iter()
+            .find(|(w, _)| w.path == whole.path)
+            .map(|(_, parts)| parts.as_slice())
+            .unwrap_or_default();
+        parts
+            .iter()
+            .enumerate()
+            .map(|(n, file)| {
+                let mut one = piece(None, file);
+                if parts.len() > 1 {
+                    one.label = format!("part {} of {}", n + 1, parts.len());
+                }
+                one
+            })
+            .collect()
     };
 
     let mut offers = Vec::new();
@@ -505,7 +630,7 @@ fn hub_offers(
 
         for variant in &variants {
             let download = Download {
-                files: vec![piece(None, variant.file)],
+                files: pieces_of(variant.file),
                 bundle: None,
                 source: source.clone(),
                 mode: None,
@@ -539,7 +664,7 @@ fn hub_offers(
                 continue;
             };
             for variant in &variants {
-                let mut pieces = vec![piece(None, variant.file)];
+                let mut pieces = pieces_of(variant.file);
                 let mut words = Vec::new();
                 for (part, file) in &found {
                     pieces.push(piece(Some(part), file));
@@ -760,7 +885,7 @@ fn with_size(label: &str, bytes: Option<u64>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_place, is_place_path};
+    use super::*;
 
     #[test]
     fn a_place_is_one_plain_folder_name_with_strata_s_capitals_and_dots() {
@@ -803,5 +928,84 @@ mod tests {
         ] {
             assert!(!is_place_path(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_part_of_a_split_model_is_told_by_its_five_digits() {
+        assert_eq!(
+            part_of("Q4/x-Q4_K_M-00002-of-00003.gguf"),
+            Some(("Q4/x-Q4_K_M.gguf".into(), 2, 3))
+        );
+        for not in [
+            "x.gguf",
+            "x-2-of-3.gguf",
+            "x-00004-of-00003.gguf",
+            "x-00000-of-00003.gguf",
+            "x-00001-of-00003.safetensors",
+            "-00001-of-00003.gguf",
+        ] {
+            assert_eq!(part_of(not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn an_engine_of_a_few_models_is_shown_those_and_the_files_its_own_list_has() {
+        let settings = Settings {
+            names: vec!["qwen3.6-35b".into()],
+            only: [(
+                "maker/Other-GGUF".to_string(),
+                vec!["o-Q4.gguf".to_string()],
+            )]
+            .into(),
+            ..Settings::default()
+        };
+        let tags = |t: &str| vec![t.to_string()];
+        assert!(settings.runs("x/Qwen3.6_35B-A3B-Heretic-GGUF", &[]));
+        assert!(settings.runs(
+            "x/tuned",
+            &tags("base_model:quantized:Qwen/Qwen3.6-35B-A3B")
+        ));
+        assert!(settings.runs("maker/Other-GGUF", &[]));
+        assert!(!settings.named("maker/Other-GGUF", &[]));
+        // the owner's name says nothing of the model
+        assert!(!settings.runs("qwen3.6-35b/llama", &[]));
+        assert!(!settings.runs("x/Qwen3.6-27B-GGUF", &tags("license:apache-2.0")));
+        assert!(Settings::default().runs("any/thing", &[]));
+    }
+
+    #[test]
+    fn a_model_in_parts_is_one_download_of_all_of_them_and_an_incomplete_one_is_left_out() {
+        let file = |path: &str, size| RemoteFile::new(path, Some(size));
+        let files = [
+            file("m-Q4_K_M-00002-of-00002.gguf", 30),
+            file("m-Q4_K_M-00001-of-00002.gguf", 20),
+            file("m-Q8_0-00001-of-00003.gguf", 90),
+            file("m-IQ2_XS.gguf", 10),
+        ];
+        let sets = whole_sets(files.iter().collect());
+        let said: Vec<(&str, Option<u64>, Vec<&str>)> = sets
+            .iter()
+            .map(|(whole, parts)| {
+                (
+                    whole.path.as_str(),
+                    whole.size,
+                    parts.iter().map(|p| p.path.as_str()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("m-IQ2_XS.gguf", Some(10), vec!["m-IQ2_XS.gguf"]),
+                (
+                    "m-Q4_K_M.gguf",
+                    Some(50),
+                    vec![
+                        "m-Q4_K_M-00001-of-00002.gguf",
+                        "m-Q4_K_M-00002-of-00002.gguf"
+                    ]
+                ),
+            ]
+        );
     }
 }

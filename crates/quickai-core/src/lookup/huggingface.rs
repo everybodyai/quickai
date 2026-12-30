@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::candidate::{Candidate, Origin, RemoteFile};
+use super::site::Api;
 
 /// Where the hub is, unless the document says another place.
 pub const SITE: &str = "https://huggingface.co";
@@ -18,9 +19,9 @@ pub const SITE: &str = "https://huggingface.co";
 /// What one search is asked to return: more than the look-up will look into, so that repositories
 /// that turn out to have nothing to fetch do not leave it short.
 const SEARCH_LIMIT: usize = 50;
-const MAX_HITS: usize = 100;
+pub(crate) const MAX_HITS: usize = 100;
 const MAX_ID_CHARS: usize = 200;
-const MAX_FILES: usize = 1000;
+pub(crate) const MAX_FILES: usize = 1000;
 const MAX_PATH_CHARS: usize = 300;
 const MAX_TAGS: usize = 64;
 const MAX_TAG_CHARS: usize = 100;
@@ -192,7 +193,7 @@ pub fn percent_encode(text: &str) -> String {
 }
 
 /// Percent-encodes each component of a path and keeps the slashes between them.
-fn encode_path(path: &str) -> String {
+pub(crate) fn encode_path(path: &str) -> String {
     path.split('/')
         .map(percent_encode)
         .collect::<Vec<_>>()
@@ -285,7 +286,7 @@ pub fn valid_repo_id(id: &str) -> bool {
 }
 
 /// Whether `path` stays inside a repository: relative, no `..`, no backslash, no control character.
-fn valid_file_path(path: &str) -> bool {
+pub(crate) fn valid_file_path(path: &str) -> bool {
     !path.is_empty()
         && path.chars().count() <= MAX_PATH_CHARS
         && !path.starts_with('/')
@@ -296,7 +297,7 @@ fn valid_file_path(path: &str) -> bool {
             .all(|c| !c.is_empty() && c != "." && c != "..")
 }
 
-fn clean_tags(value: Option<&Value>) -> Vec<String> {
+pub(crate) fn clean_tags(value: Option<&Value>) -> Vec<String> {
     value
         .and_then(Value::as_array)
         .map(|tags| {
@@ -371,7 +372,7 @@ struct Sibling {
 
 /// A SHA-256 as the hub writes it: 64 hexadecimal digits. Anything else is no hash (a download is
 /// checked against a hash that is one, and not against a word).
-fn valid_sha256(text: &str) -> bool {
+pub(crate) fn valid_sha256(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -444,6 +445,11 @@ pub fn describe(tags: &[String]) -> String {
 /// The candidate a repository makes, from the hit of the search and what its files said. A
 /// repository whose own answer has pipeline or tags uses them when the list's were empty.
 pub fn candidate(site: &str, hit: &Hit, repo: &Repo) -> Candidate {
+    candidate_on(Api::HuggingFace, site, hit, repo)
+}
+
+/// The same of a repository of any of the sites a look-up asks.
+pub fn candidate_on(api: Api, site: &str, hit: &Hit, repo: &Repo) -> Candidate {
     let pipeline = hit.pipeline.clone().or_else(|| repo.pipeline.clone());
     let mut tags = hit.tags.clone();
     for tag in &repo.tags {
@@ -453,7 +459,10 @@ pub fn candidate(site: &str, hit: &Hit, repo: &Repo) -> Candidate {
     }
     tags.truncate(MAX_TAGS);
     Candidate {
-        key: format!("hf:{}", hit.id),
+        key: match api {
+            Api::HuggingFace => format!("hf:{}", hit.id),
+            Api::ModelScope => format!("ms:{}", hit.id),
+        },
         name: hit.id.clone(),
         description: describe(&tags),
         downloads: Some(hit.downloads),
@@ -462,9 +471,10 @@ pub fn candidate(site: &str, hit: &Hit, repo: &Repo) -> Candidate {
         pipeline,
         tags,
         origin: Origin::Hub {
+            api,
             site: site.trim().trim_end_matches('/').to_string(),
             repo: hit.id.clone(),
-            revision: "main".to_string(),
+            revision: api.revision().to_string(),
             files: repo.files.clone(),
         },
     }
@@ -733,6 +743,7 @@ mod tests {
         assert_eq!(c.downloads, Some(64_508));
         match c.origin {
             Origin::Hub {
+                api: Api::HuggingFace,
                 site,
                 repo,
                 revision,

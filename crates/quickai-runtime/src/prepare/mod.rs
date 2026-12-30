@@ -259,16 +259,13 @@ pub fn run(
         .to_string();
     if !status.success() {
         let said = error.unwrap_or_else(|| tail.iter().cloned().collect::<Vec<_>>().join("\n"));
-        return Err(format!(
-            "{} failed (`{program} {}` ended with {status}){}",
-            step.label,
-            step.args.join(" "),
-            if said.is_empty() {
-                String::new()
-            } else {
-                format!(": {said}")
-            }
-        ));
+        // what the program says of it comes first: its command is long, and the page of the models shows a few lines
+        let command = format!("`{program} {}` ended with {status}", step.args.join(" "));
+        return Err(if said.is_empty() {
+            format!("{}: {command}", step.label)
+        } else {
+            format!("{}: {said} ({command})", step.label)
+        });
     }
     let Some(result) = result.filter(|r| r.is_file()) else {
         return Err(format!(

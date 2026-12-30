@@ -456,7 +456,8 @@ name = "x"
 [models]
 lookup = [
   { id = "library", use = "ollama_library", site = "https://ollama.example", bytes_per_parameter = 0.6, show_variants = 16, types = ["chat"] },
-  { id = "hub", use = "huggingface_gguf", site = "https://hub.example", popular = 30, keyword = 20, similar = 20, pipelines = ["text-to-video"], words = ["encoder"], prefer = ["Q4_K_M"], skip = ["*-of-*"], show_variants = 4, types = ["chat", "vision"], alone = ["mmproj"] },
+  { id = "hub", use = "huggingface_gguf", site = "https://hub.example", popular = 30, keyword = 20, similar = 20, pipelines = ["text-to-video"], words = ["encoder"], prefer = ["Q4_K_M"], skip = ["*-of-*"], show_variants = 4, types = ["chat", "vision"], alone = ["mmproj"], names = ["qwen"], sets = true },
+  { id = "scope", use = "modelscope_gguf", site = "https://scope.example", mirror = "scope" },
 ]
 acquire = { use = "file", dir = "${data}/x", place = "p", places = ["q"] }
 bundle = [ { id = "vision", label = "with projector", help = "h", parts = [ { kind = "mmproj", label = "projector", match = ["mmproj*.gguf"], prefer = ["F16"] } ] } ]
@@ -530,6 +531,7 @@ engine = "ollama"
 note = "Qwen3-VL 8B on Ollama."
 made_with = "QuickAI 0.1.0"
 made_on = { os = "linux", arch = "x86_64", gpu = ["amd"], memory_gb = 32 }
+added = "huggingface:acme/Alpha-4B-GGUF"
 fit = { card_gb = 26.6, memory_gb = 16.8, context = 131072 }
 
 [runtime]

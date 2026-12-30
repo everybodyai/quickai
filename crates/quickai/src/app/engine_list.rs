@@ -14,7 +14,7 @@ use quickai_core::profile::{Configuration, ModelSource};
 use quickai_core::value::Value;
 
 use super::{theme, App};
-use crate::configurations::{listed, Entry};
+use crate::configurations::{listed, Entry, Origin};
 use crate::hardware::format_bytes;
 
 /// A configuration of the list as the page shows it.
@@ -37,6 +37,8 @@ pub(super) struct Row {
     /// given now.
     pub prepares: bool,
     pub prepared: bool,
+    /// Who made it, when the person added it to the list themselves (C242).
+    pub by: Option<String>,
 }
 
 /// The memory of the largest card of this computer, when llama.cpp's list of devices is not to hand: asked of the driver
@@ -100,7 +102,7 @@ fn here(models_dir: &Path, place: Option<&str>, name: &str, size: Option<u64>) -
 }
 
 /// A row for `configuration`: its files, which of them are here, and the download of the rest.
-fn row_of(
+pub(super) fn row_of(
     engine: &quickai_core::registry::Engine,
     entry: &Entry,
     family_words: &str,
@@ -146,6 +148,9 @@ fn row_of(
         fit: configuration.meta.fit,
         prepares: false,
         prepared: false,
+        by: (entry.origin == Origin::Yours)
+            .then(|| super::added::made_by(configuration))
+            .flatten(),
     }
 }
 
@@ -355,6 +360,48 @@ pub(super) fn families(
     out
 }
 
+/// The title over the builds the person added themselves.
+pub(super) const ADDED: &str = "Added by you";
+
+/// The whole page: what the person added themselves first (C242), each by its full name, then the engine's own list.
+pub(super) fn sections(
+    engine: &quickai_core::registry::Engine,
+    entries: &[Entry],
+    models_dir: &Path,
+    values: &BTreeMap<String, Value>,
+) -> Vec<Family> {
+    let (yours, own): (Vec<Entry>, Vec<Entry>) = entries
+        .iter()
+        .cloned()
+        .partition(|e| e.origin == Origin::Yours);
+    let mut out = Vec::new();
+    if !yours.is_empty() {
+        out.push(Family {
+            title: ADDED.to_string(),
+            rows: yours
+                .iter()
+                .map(|e| row_of(engine, e, "", models_dir, values))
+                .collect(),
+        });
+    }
+    out.extend(families(engine, &own, models_dir, values));
+    out
+}
+
+/// The title the configuration `id` is under on the page.
+pub(super) fn title_of(
+    engine: &quickai_core::registry::Engine,
+    entries: &[Entry],
+    models_dir: &Path,
+    values: &BTreeMap<String, Value>,
+    id: &str,
+) -> Option<String> {
+    sections(engine, entries, models_dir, values)
+        .into_iter()
+        .find(|f| f.rows.iter().any(|r| r.id == id))
+        .map(|f| f.title)
+}
+
 /// The share of the width of the pack's name, its files, the memory it needs and its licence; what can be done takes the
 /// rest.
 const COLUMNS: [f32; 4] = [0.31, 0.11, 0.25, 0.12];
@@ -467,6 +514,9 @@ enum Asked {
     OwnFolder,
     /// The value of the field that chooses where files come from (`download_source`).
     Source(String, String),
+    /// Look online for a build that is not in the list, and remove one the person added (C242).
+    Search,
+    Remove(String),
     Close,
 }
 
@@ -577,7 +627,7 @@ impl App {
         };
         let p = theme::palette();
         let entries = self.engine_list();
-        let mut families = families(&engine, &entries, &self.models_dir, self.values.map());
+        let mut families = sections(&engine, &entries, &self.models_dir, self.values.map());
         // which of them the engine's program prepares, and has prepared for what it would be given now (C238 S3c)
         for row in families.iter_mut().flat_map(|f| f.rows.iter_mut()) {
             if let Some(entry) = entries.iter().find(|e| e.id == row.id) {
@@ -622,6 +672,11 @@ impl App {
         let cannot = self
             .engine_cannot_run(&self.engine)
             .map(|why| format!("{name} cannot run on this computer. {why}."));
+        // the site other builds are looked for on, for an engine that says which of them it runs
+        let search_on = (self.checks_models() && there.is_none() && cannot.is_none())
+            .then(|| self.lookup_now()?.kind.api().map(|api| api.name()))
+            .flatten();
+        let to_open = self.list_open.take();
         // why the last Use was refused, under the rows
         let error = self.configs.error.clone();
         let mut asked: Option<Asked> = None;
@@ -644,6 +699,20 @@ impl App {
                             super::chat::info_note(ui, cannot);
                             ui.add_space(8.0);
                         }
+                        if let Some(site) = &search_on {
+                            ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                                if ui
+                                    .link(egui::RichText::new(format!("Not in this list? Search {site} ›")).small())
+                                    .on_hover_text(format!(
+                                        "Look for other builds of the models {name} can run, and add one to this list."
+                                    ))
+                                    .clicked()
+                                {
+                                    asked = Some(Asked::Search);
+                                }
+                            });
+                            ui.add_space(4.0);
+                        }
                         ui.horizontal(|ui| {
                             for (words, share) in ["Pack", "Its files", "Memory it needs", "Licence"].iter().zip(COLUMNS) {
                                 cell(ui, width * share, |ui| {
@@ -655,10 +724,19 @@ impl App {
                         let key = ui.id().with(("engine_list_open", &engine.id));
                         let mut open: BTreeSet<String> = ui.data_mut(|d| {
                             d.get_temp_mut_or_insert_with(key, || -> BTreeSet<String> {
-                                open_at_first(&families, &in_use).into_iter().collect()
+                                let own: Vec<Family> =
+                                    families.iter().filter(|f| f.title != ADDED).cloned().collect();
+                                open_at_first(&own, &in_use)
+                                    .into_iter()
+                                    .chain([ADDED.to_string()])
+                                    .collect()
                             })
                             .clone()
                         });
+                        if let Some(title) = to_open {
+                            open.insert(title);
+                            ui.data_mut(|d| d.insert_temp(key, open.clone()));
+                        }
                         for family in &families {
                             ui.add_space(6.0);
                             let is_open = open.contains(&family.title);
@@ -701,9 +779,34 @@ impl App {
                                         let _ = said;
                                     });
                                     cell(ui, width * COLUMNS[3], |ui| {
-                                        ui.label(theme::muted(row.licence.as_deref().unwrap_or("in its note")));
+                                        ui.label(theme::muted(row.licence.as_deref().unwrap_or(
+                                            if row.by.is_some() { "not stated" } else { "in its note" },
+                                        )));
                                     });
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        let going = [&getting, &preparing]
+                                            .into_iter()
+                                            .flatten()
+                                            .any(|g| g.id == row.id);
+                                        if row.by.is_some() && !going {
+                                            let used = row.id == in_use && locked;
+                                            if super::icons::icon_button(
+                                                ui,
+                                                super::icons::Icon::Trash,
+                                                egui::vec2(24.0, 24.0),
+                                                !used,
+                                                false,
+                                            )
+                                            .on_hover_text(if used {
+                                                "Stop the server to remove the model it runs."
+                                            } else {
+                                                "Remove this build from the list, with its files."
+                                            })
+                                                .clicked()
+                                            {
+                                                asked = Some(Asked::Remove(row.id.clone()));
+                                            }
+                                        }
                                         if getting.as_ref().is_some_and(|g| g.id == row.id) {
                                             if ui.small_button("Cancel").clicked() {
                                                 asked = Some(Asked::Cancel);
@@ -775,6 +878,9 @@ impl App {
                                     });
                                 };
                                 ui.horizontal(line);
+                                if let Some(by) = &row.by {
+                                    ui.label(theme::muted(format!("{by} · not tested by {name}")).small());
+                                }
                                 // what is under way has a line of its own: beside the row's words there is no room for it
                                 if let Some(going) =
                                     [&getting, &preparing].into_iter().flatten().find(|g| g.id == row.id)
@@ -832,10 +938,15 @@ impl App {
                             ),
                             None => format!("QuickAI downloads each file from huggingface.co and checks it against the SHA-256 that {name} pins."),
                         };
+                        let added = if families.iter().any(|f| f.title == ADDED) {
+                            " A build you added is checked against the SHA-256 its site lists."
+                        } else {
+                            ""
+                        };
                         super::chat::info_note(
                             ui,
                             &format!(
-                                "{from} The licence of each model is in the list before its download. The files are kept in {}, a folder for each family, as {name} keeps them.",
+                                "{from}{added} The licence of each model is in the list before its download. The files are kept in {}, a folder for each family, as {name} keeps them.",
                                 self.models_dir.display()
                             ),
                         );
@@ -890,6 +1001,8 @@ impl App {
                 self.values.set(&field, value);
                 self.save_settings();
             }
+            Some(Asked::Search) => self.search_online("", ui.ctx()),
+            Some(Asked::Remove(id)) => self.ask_to_remove_added(&id),
             Some(Asked::Close) => {
                 self.catalog.open = false;
                 self.view = super::MainView::Model;
@@ -1459,8 +1572,11 @@ mod tests {
             Some(config)
         );
         assert_eq!(app.active_needs_preparing(), None);
-        // another source of models is another command: Start prepares again before it starts
+        // the site chosen for downloads and searches makes no other model of the files
         app.values.set("download_source", "modelscope".to_string());
+        assert_eq!(app.active_needs_preparing(), None);
+        // another context does: Start prepares again before it starts
+        app.values.set("context", "32768".to_string());
         assert_eq!(app.active_needs_preparing(), Some(compact.clone()));
         // (choosing the configuration looked for Strata's program again: the stand-in is no installed build)
         app.binary = strata.clone();

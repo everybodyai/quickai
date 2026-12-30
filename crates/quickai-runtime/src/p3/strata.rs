@@ -1488,6 +1488,10 @@ fn p3_e74_a_pack_is_prepared_by_strata_s_setup_with_quickai_s_service_of_files()
         .args
         .windows(2)
         .any(|w| w == ["--source", "modelscope"]));
+    // and what it makes of the files is the same: another context is another preparation, another site is none
+    assert_eq!(other.given(), command.given());
+    chose.insert("strata.context".into(), Value::from("32768"));
+    let other = quickai_core::models::prepare_command(engine, &chose, &facts).unwrap();
     // a configuration of Strata's that names no pack (a run config of the person's own) is not prepared
     let mut own = values.clone();
     own.remove("strata.pack");

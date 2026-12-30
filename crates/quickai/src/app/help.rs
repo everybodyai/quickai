@@ -578,6 +578,10 @@ const PAGES: &[Page] = &[
                  few minutes and downloads nothing more than the model needs.",
             ),
             step(
+                "For a build that is not in that list, **Add a model** searches Hugging Face or ModelScope for the models \
+                 Strata can run. Strata checks a build before it is downloaded, and it then appears under **Added by you**.",
+            ),
+            step(
                 "Press **Start**. In the panel on the right, **Context** offers Strata's lengths and **Extras** its own \
                  settings; changing one prepares the model again, without downloading it again.",
             )

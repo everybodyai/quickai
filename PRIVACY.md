@@ -421,6 +421,12 @@ chat. It connects only when you press a button, or press Enter in an input box, 
     its current files rather than the commit recorded in the app, so each file is checked against the same SHA-256
     checksum, and a file that has changed there is not kept. The choice is kept in your settings
     (`strata.download_source`); `quickai-headless` takes it as `--set strata.download_source=modelscope`.
+  - **Searching for other builds.** With Strata selected, **Add a model** searches Hugging Face, or ModelScope if you
+    chose it under **Search on** (the same choice as **Download from**), for builds of the models Strata can run. The
+    site sees your IP address and the words you search for. Before a build you choose is downloaded, QuickAI reads the
+    beginning of its files from that site (about 11 MB for a large model), and Strata's program on this computer checks
+    from it whether it can run the model. The build is then downloaded from the same site and checked against the
+    SHA-256 checksum the site lists, when it lists one.
   - **Preparing a model.** Once every file of a model is here, Strata's own setup prepares them (it builds the pack
     its engine reads, the tokenizer and, for some builds, a draft layer that makes answers faster); this happens from
     **Prepare** on the same page, by itself after **Get**, or at the first start. While it runs, Strata's download

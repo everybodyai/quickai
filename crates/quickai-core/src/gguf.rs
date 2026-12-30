@@ -59,34 +59,116 @@ enum Kept {
 
 /// Reads the facts from a header (the first file of a model in parts has it; the window opens the file).
 pub fn parse<R: Read + Seek>(mut r: BufReader<R>) -> io::Result<ModelFacts> {
-    if u32_of(&mut r)? != MAGIC {
+    let (kept, own_sampling, _) = keys_of(&mut r)?;
+    Ok(ModelFacts {
+        own_sampling,
+        ..facts(&kept)
+    })
+}
+
+/// What a file says it is made of, for whether an engine that runs only a few models runs it: read from the first bytes
+/// of the file, which is all that is fetched of it until then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shape {
+    /// `general.architecture`; `None` in the later parts of a split model, which do not say it.
+    pub architecture: Option<String>,
+    /// Its layers (`block_count`), and how wide they are (`embedding_length`).
+    pub blocks: Option<u64>,
+    pub width: Option<u64>,
+    /// Where the list of its tensors ends: the bytes before this are all a program reads to know the file's layout.
+    pub header: u64,
+}
+
+/// What the first bytes of a file say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Begins {
+    Shape(Shape),
+    /// The header goes on after these bytes.
+    More,
+    /// It is not a GGUF file this version reads.
+    Bad(String),
+}
+
+/// The most tensors a file is believed to have.
+const MOST_TENSORS: u64 = 1_000_000;
+
+/// Reads what the first `bytes` of a file say of its shape.
+pub fn shape_of(bytes: &[u8]) -> Begins {
+    let mut r = BufReader::new(io::Cursor::new(bytes));
+    let read = |r: &mut BufReader<io::Cursor<&[u8]>>| -> io::Result<Shape> {
+        let (kept, _, tensors) = keys_of(r)?;
+        if tensors > MOST_TENSORS {
+            return Err(bad("the header says it has too many tensors"));
+        }
+        for _ in 0..tensors {
+            let name = u64_of(r)?;
+            step(r, name)?;
+            let dimensions = u32_of(r)?;
+            if dimensions > 8 {
+                return Err(bad("a tensor of too many dimensions"));
+            }
+            // each dimension, then the type of the numbers and where they begin
+            step(r, u64::from(dimensions) * 8 + 4 + 8)?;
+        }
+        let header = r.stream_position()?;
+        // stepping past the end of what came is not an error of the reader: it is here
+        if header > bytes.len() as u64 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let architecture = match kept.get("general.architecture") {
+            Some(Kept::Text(a)) => Some(a.clone()),
+            _ => None,
+        };
+        let number = |name: &str| match kept.get(&format!("{}.{name}", architecture.as_deref()?)) {
+            Some(Kept::Number(n)) => Some(*n),
+            _ => None,
+        };
+        Ok(Shape {
+            blocks: number("block_count"),
+            width: number("embedding_length"),
+            architecture,
+            header,
+        })
+    };
+    match read(&mut r) {
+        Ok(shape) => Begins::Shape(shape),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Begins::More,
+        Err(e) => Begins::Bad(e.to_string()),
+    }
+}
+
+/// Steps over `len` bytes.
+fn step<R: Read + Seek>(r: &mut BufReader<R>, len: u64) -> io::Result<()> {
+    r.seek_relative(i64::try_from(len).map_err(|_| bad("a text is too long"))?)
+}
+
+/// The keys of a header that are kept, whether it says how its words are to be picked, and how many tensors it lists.
+fn keys_of<R: Read + Seek>(r: &mut BufReader<R>) -> io::Result<(HashMap<String, Kept>, bool, u64)> {
+    if u32_of(r)? != MAGIC {
         return Err(bad("not a GGUF file"));
     }
-    let version = u32_of(&mut r)?;
+    let version = u32_of(r)?;
     if !(2..=3).contains(&version) {
         return Err(bad(&format!(
             "GGUF version {version} is not one QuickAI reads"
         )));
     }
-    let _tensors = u64_of(&mut r)?;
-    let keys = u64_of(&mut r)?;
+    let tensors = u64_of(r)?;
+    let keys = u64_of(r)?;
     if keys > MOST_KEYS {
         return Err(bad("the header says it has too many keys"));
     }
     let mut kept: HashMap<String, Kept> = HashMap::new();
     let mut own_sampling = false;
     for _ in 0..keys {
-        let key = text_of(&mut r)?;
-        let kind = u32_of(&mut r)?;
+        let key = text_of(r)?;
+        let kind = u32_of(r)?;
         own_sampling |= key.starts_with("general.sampling.");
-        if let Some(value) = value_of(&mut r, kind, wanted(&key))? {
+        if let Some(value) = value_of(r, kind, wanted(&key))? {
             kept.insert(key, value);
         }
     }
-    Ok(ModelFacts {
-        own_sampling,
-        ..facts(&kept)
-    })
+    Ok((kept, own_sampling, tensors))
 }
 
 /// Whether a key is one of those the facts come from, and so worth keeping.
@@ -460,5 +542,39 @@ mod tests {
         ]));
         assert_eq!(facts.layers, Some(2));
         assert!(!facts.thinks);
+    }
+
+    #[test]
+    fn the_first_bytes_say_the_shape_of_a_model_or_that_there_is_more_of_the_header() {
+        let mut bytes = header(&[
+            ("general.architecture", text_value("qwen35moe")),
+            ("qwen35moe.block_count", u32_value(40)),
+            ("tokenizer.ggml.tokens", texts_value(&["a", "bc"])),
+            ("qwen35moe.embedding_length", u32_value(2048)),
+        ]);
+        // one tensor of two dimensions
+        bytes[8..16].copy_from_slice(&1u64.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        bytes.push(b'w');
+        bytes.extend(2u32.to_le_bytes());
+        bytes.extend([0u8; 2 * 8 + 4 + 8]);
+        let header = bytes.len();
+        assert_eq!(
+            shape_of(&[bytes.as_slice(), &[7u8; 100]].concat()),
+            Begins::Shape(Shape {
+                architecture: Some("qwen35moe".into()),
+                blocks: Some(40),
+                width: Some(2048),
+                header: header as u64,
+            })
+        );
+        // cut anywhere, it says that it goes on, and never what it is not
+        for cut in 0..header {
+            assert_eq!(shape_of(&bytes[..cut]), Begins::More, "{cut}");
+        }
+        assert!(matches!(shape_of(b"<!DOCTYPE html>...."), Begins::Bad(_)));
+        let mut endless = bytes.clone();
+        endless[8..16].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(matches!(shape_of(&endless), Begins::Bad(_)));
     }
 }

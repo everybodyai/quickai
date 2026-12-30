@@ -176,7 +176,7 @@ impl App {
         if self.setup_in_use().is_some() {
             return self.getting_there().is_some();
         }
-        self.download.is_some() || self.named.pulling()
+        self.download.is_some() || self.adding.is_some() || self.named.pulling()
     }
 
     /// The computer the models are for, as a sentence names it: `this computer`, or the name of the one shown.
@@ -497,6 +497,7 @@ impl App {
                     drawn_now = Some(what.clone());
                     let installed_fn = |o: &Offer| installed(o, &have, &listed);
                     let look = RowLook {
+                        from_drive: None,
                         installed: &installed_fn,
                         ram,
                         busy,

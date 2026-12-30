@@ -1288,10 +1288,20 @@ pub(super) fn segments(
     cells: &[(&str, f32, bool)],
     lit: Option<usize>,
 ) -> Option<usize> {
+    segments_of(ui, cells, lit, 36.0)
+}
+
+/// `segments` of another height (beside a line of small words).
+pub(super) fn segments_of(
+    ui: &mut egui::Ui,
+    cells: &[(&str, f32, bool)],
+    lit: Option<usize>,
+    height: f32,
+) -> Option<usize> {
     let p = theme::palette();
     let enabled = ui.is_enabled();
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 36.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let painter = ui.painter().clone();
     painter.rect(
         rect,

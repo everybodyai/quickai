@@ -50,6 +50,27 @@ fn try_symlink(_source: &Path, _dest: &Path) -> std::io::Result<()> {
     ))
 }
 
+/// Makes `dest` the file `source` is: a link to it, or a copy of it where neither kind of link can be made.
+pub fn link_or_copy(source: &Path, dest: &Path) -> std::io::Result<()> {
+    let whole = std::fs::canonicalize(source)?;
+    if try_symlink(&whole, dest).is_ok() || std::fs::hard_link(source, dest).is_ok() {
+        return Ok(());
+    }
+    let part = part_beside(dest);
+    let copied = std::fs::copy(source, &part).and_then(|_| std::fs::rename(&part, dest));
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    copied
+}
+
+/// `<dest>.part`.
+fn part_beside(dest: &Path) -> PathBuf {
+    let mut name = dest.as_os_str().to_os_string();
+    name.push(".part");
+    PathBuf::from(name)
+}
+
 const CHUNK: usize = 256 * 1024;
 
 /// Turns a URL or local path (plus an optional suggested filename, e.g.

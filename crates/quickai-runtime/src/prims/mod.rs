@@ -29,6 +29,7 @@ pub const PROVIDED: &[&str] = &[
     "feed.pypi@1",
     "lookup.ollama_library@1",
     "lookup.huggingface_gguf@1",
+    "lookup.modelscope_gguf@1",
     "install.archive@1",
     "install.python_app@1",
     "spawn@1",

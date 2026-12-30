@@ -309,6 +309,7 @@ pub const GROUPS: &[Group] = &[
             a("mode", "list of tables, below", "The ways the engine is started for a kind of model (`embedding`). A catalog names one by its `id`, and the record beside a fetched model remembers it."),
             a("mirror", "list of tables, below", "Other sites that have some of the repositories of Hugging Face the engine's files come from, each used only when the person chooses it."),
             a("prepare", "table, below", "What the engine's own program makes of a model's files once QuickAI has downloaded them all, before it can run them: Strata's setup prepares a pack and writes the run config `strata serve` takes."),
+            a("check", "table, below", "How the engine's own program says whether it runs a model file of anyone's, for an engine that runs only a few models (Strata): asked before a build a person found themselves is downloaded."),
         ],
     },
     Group {
@@ -339,7 +340,7 @@ pub const GROUPS: &[Group] = &[
         source: Some("ModelLookup"),
         attributes: &[
             a("id", "text", "Its name, with no spaces (`library`), unique in the document. Required."),
-            a("use", "text", "The look-up: `ollama_library` (needs `lookup.ollama_library@1`) or `huggingface_gguf` (needs `lookup.huggingface_gguf@1`). Another name is an error that lists the ones this version has. Required."),
+            a("use", "text", "The look-up: `ollama_library` (needs `lookup.ollama_library@1`), `huggingface_gguf` (needs `lookup.huggingface_gguf@1`) or `modelscope_gguf` (needs `lookup.modelscope_gguf@1`). Another name is an error that lists the ones this version has. Required."),
         ],
     },
     Group {
@@ -363,12 +364,23 @@ pub const GROUPS: &[Group] = &[
             a("keyword", "whole number", "How many it looks into for the words typed (1 to 50; default 20)."),
             a("similar", "whole number", "How many it looks into for each single word of a phrase typed, to find what the whole phrase misses (1 to 50; default 20)."),
             a("pipelines", "list of text", "The pipelines of the hub (`text-to-video`, `text-to-image`: lower case letters, digits and `-`; at most eight) the plain list is made of: one search for each, `popular` of the repositories of each looked into. For an engine that runs one kind of model, whose plain list would otherwise be the most downloaded GGUF repositories of any kind, which are language models. Words typed are one search that no pipeline narrows. Default none."),
-            a("words", "list of text", "Words the plain list is also made of: one search for each (at most four; `encoder`), `popular` of the repositories of each looked into, for what no pipeline tag finds (a text encoder has none). A search is a few words with single spaces, up to 100 characters, and no `:`. Default none."),
+            a("words", "list of text", "Words the plain list is also made of: one search for each (at most eight; `encoder`), `popular` of the repositories of each looked into, for what no pipeline tag finds (a text encoder has none). A search is a few words with single spaces, up to 100 characters, and no `:`. Default none."),
             a("alone", "list of text", "Kinds of file (the `kind` of a `[[models.bundle]]` part: `vae`, `text_encoder`) that are offered by themselves as well as with a model: each file of the repository that a part of that kind finds gets a button in a row of its own (`Get VAE only:`), the ones `prefer` likes and then the smallest, and is kept under its own name in the folder of its kind (`[components.<kind>] place`). A repository that holds only such files is offered by them. For an engine whose workflows name their files one by one. A kind no part finds is an error. Default none: a companion is fetched with the weights it goes with."),
             a("prefer", "list of text", "The quantizations to offer first, best first (default `Q4_K_M`, `Q4_K_S`, `Q5_K_M`, `Q4_0`, `Q8_0`, `Q6_K`, `Q3_K_M`). A variant of one (`UD-Q4_K_M`) counts as it; the best is shown in bold."),
             a("skip", "list of text", "A file whose name or path one of these patterns matches (`*` any run, `?` one character, any case) is not weights: shards (`*-?????-of-?????*`: five digits each side of `-of-`), draft models (`mtp/*`, `mtp-*`), importance matrices (`imatrix*`). Default those. A pattern is about the file, not about the repository: a model whose own name says `MTP` is still offered."),
             a("show_variants", "whole number", "The most buttons a model gets (1 to 64; default 4): the ones `prefer` likes, then the smallest, shown smallest first."),
             a("types", "list of text", "The ids of the model types this engine runs (`chat`, `code`, `vision`, `embedding`); a model of another type is shown under `other`. Without it every type is run."),
+            a("names", "list of text", "For an engine that runs only a few models: words the name of a repository, or of the model it says it is a quantization of, contains one of (`qwen3.6-35b`, any case). Only those are shown, and of the repositories of the engine's own list of configurations the files the list has. A repository typed in full that is none of them is answered with `cannot` of `[models.check]`. Default none: every repository is shown."),
+            a("sets", "bool", "A model kept in parts (`*-00001-of-00003.gguf`) is offered, as one download of all of them. Default false: `skip` leaves such files out."),
+        ],
+    },
+    Group {
+        heading: "`[[models.lookup]]` `use = \"modelscope_gguf\"`",
+        intro: "The same search of the GGUF repositories of ModelScope (modelscope.cn), which has many of the repositories of Hugging Face under the same names. The keys are those of `huggingface_gguf` but `similar` and `pipelines`, which it does not take. It names a `mirror`, so that the site is asked only while the person has chosen it; the login to Hugging Face is never sent to it. It has no token of its own: a repository that needs one is left out.",
+        source: None,
+        attributes: &[
+            a("site", "address", "The root of the site (`https://www.modelscope.cn`, the default); files are fetched from `<site>/models/<repository>/resolve/master/<path>`."),
+            a("mirror", "text", "The `id` of the `[[models.mirror]]` the look-up is of: it is used in place of the others while the person has chosen that mirror, and never otherwise. Required."),
         ],
     },
     Group {
@@ -423,6 +435,7 @@ pub const GROUPS: &[Group] = &[
         attributes: &[
             a("label", "text", "What the step is called (`Strata prepares the files`). Required."),
             a("exec", "list of templates", "The command: `${binary}`, the engine's executable, then its arguments, each a template over the engine's context (`${field.pack}`). An argument that comes out empty means the configuration is not one of the engine's list, and nothing is prepared. Required."),
+            a("own", "list of templates", "More arguments, for a build the person added themselves (`[models.check]`): put after the others when every one of them comes out non-empty (`--gguf-dir`, `--custom-label`)."),
             a("env", "list of `{ name, value }`", "More variables, besides the engine's own environment; each value a template."),
             a("unset", "list of text", "Variables of the engine's environment it must not have (`STRATA_NO_ACQUIRE`, which refuses a preparation)."),
             a("hub", "list of `{ env, site, path }`", "The variables that name a site the program downloads from (`HF_ENDPOINT`), and which site: `huggingface`, or the `id` of one of the engine's `[[models.mirror]]`. Each is set to QuickAI's service for that site, followed by `path` when it names a folder of one repository (`/strata-engine/Qwen4-35B-A3B-Strata/resolve/main`). The service reads a file's address as `…/<owner>/<name>/resolve/<revision>/<path>`, the form of Hugging Face and its mirrors."),
@@ -430,6 +443,42 @@ pub const GROUPS: &[Group] = &[
             a("progress", "`{ percent, done, total, message, error }`", "Where a line of JSON it prints says how far along it is: a number from 0 to 100, or what is done of a total; what it is doing; what went wrong. JSON pointers."),
             a("result", "text", "The JSON pointer, in a line it prints, of the model the engine runs (`/run_config`): the last line that names one counts, and a preparation that names none failed. Required."),
             a("timeout", "duration", "How long it may take. Default `7200s`."),
+        ],
+    },
+    Group {
+        heading: "`[models.check]`",
+        intro: "How the engine's program says whether it runs a build of a model that a person found themselves, for an engine with a list of models of its own. QuickAI reads the first bytes of the build's files from its site, compares the layout they say with `layout`, and gives the program empty files of the real size that begin with those bytes; nothing else is downloaded until it has said yes. The build is then a configuration of the engine's list, under *Added by you*, with the companion files, the longest context and the folder of the list's configuration whose values the answer names. An engine with this section shows *Search on* in *Add a model* when it has a `[[models.mirror]]`.",
+        source: Some("ModelCheck"),
+        attributes: &[
+            a("exec", "list of templates", "The command: `${binary}`, then its arguments; `${file}` is the model's file, the first for a model in parts. Required."),
+            a("cannot", "text", "What is said of a model the engine does not run. Required."),
+            a("ok", "text", "The JSON pointer, in the one JSON object it prints, that is `true` for a model it runs (`/ok`). Required."),
+            a("take", "list of tables, below", "What of the answer the build's configuration takes as its values, the one that says most first: the configuration of the list with the most of them, from the first, is the one its companion files come from."),
+            a("why", "text", "The JSON pointer of why not: a text or a list of them."),
+            a("file", "text", "The engine's field that is given the build's file, by its path in the models folder. Required."),
+            a("name", "text", "The engine's field that is given the build's name. Required."),
+            a("timeout", "duration", "How long it may take. Default `120s`."),
+            a("layout", "list of tables, below", "The layouts the engine runs, by what the header of a GGUF file says: a model of none of them is refused without asking its program. Without one the program alone decides."),
+        ],
+    },
+    Group {
+        heading: "`[models.check]` `take`",
+        intro: "One value of the program's answer.",
+        source: Some("CheckTake"),
+        attributes: &[
+            a("field", "text", "The engine's field that takes it. Required."),
+            a("at", "text", "Where it is in the answer, a JSON pointer (`/plan/candidate_selection/family`). Required."),
+        ],
+    },
+    Group {
+        heading: "`[models.check]` `layout`",
+        intro: "One layout of a model the engine runs.",
+        source: Some("CheckLayout"),
+        attributes: &[
+            a("architecture", "list of text", "`general.architecture`, any of these (`qwen35moe`). Required."),
+            a("blocks", "list of whole numbers", "`<architecture>.block_count`, any of these. Default any."),
+            a("width", "whole number", "`<architecture>.embedding_length`. Default any."),
+            a("cannot", "text", "The engine runs this model only in the builds of its own list: what is said of any other."),
         ],
     },
     Group {
@@ -1331,6 +1380,7 @@ pub const PROFILE_GROUPS: &[Group] = &[
             a("made_with", "text", "The application that wrote it (`QuickAI 0.1.0`)."),
             a("made_on", "`{ os, arch, gpu, memory_gb }`", "The kind of computer it was made on: `linux`, `windows` or `macos`; `x86_64` or `aarch64`; the makers of the graphics cards (`amd`, `nvidia`, `intel`); the memory in whole gigabytes. The person who opens the file is told where the computer differs from theirs."),
             a("fit", "`{ card_gb, memory_gb, context }`", "The memory its model takes, as the makers of the engine count it (Strata's packs): what a person is told, never a limit."),
+            a("added", "text", "Where a build is from that the person found and added to an engine's list themselves: `huggingface:owner/name`, `modelscope:owner/name`, or `computer` for files of their own. The configuration is then shown on the page of the engine's models, under *Added by you*."),
         ],
     },
     Group {

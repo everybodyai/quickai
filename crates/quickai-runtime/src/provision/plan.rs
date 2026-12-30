@@ -812,7 +812,7 @@ fn vouched_by_list(
     if pick.url.is_some() || pick.sha256.is_none() || pick.revision.is_none() {
         return false;
     }
-    crate::configurations::listed(registry, &engine.id)
+    crate::configurations::built_in_list(registry, &engine.id)
         .iter()
         .flat_map(|e| e.configuration.models.iter())
         .any(|listed| {

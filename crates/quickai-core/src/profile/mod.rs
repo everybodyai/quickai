@@ -71,6 +71,9 @@ pub struct Configuration {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Meta {
     pub note: Option<String>,
+    /// Where a build the person found for an engine with a list of its own is from (`huggingface:owner/name`,
+    /// `modelscope:owner/name`, `computer`): it is shown with that list, as added by them.
+    pub added: Option<String>,
     pub made_with: Option<String>,
     pub made_on: Option<MadeOn>,
     /// The memory its model takes, as the makers of the engine count it (`[meta] fit`).
@@ -835,7 +838,10 @@ fn read_meta(doc: &MetaDoc, body: &toml::Table, _fatal: &mut Vec<Fatal>) -> Meta
     let mut extra = toml::Table::new();
     if let Some(toml::Value::Table(meta)) = body.get("meta") {
         for (key, value) in meta {
-            if !matches!(key.as_str(), "note" | "made_with" | "made_on" | "fit") {
+            if !matches!(
+                key.as_str(),
+                "note" | "made_with" | "made_on" | "fit" | "added"
+            ) {
                 extra.insert(key.clone(), value.clone());
             }
         }
@@ -848,6 +854,7 @@ fn read_meta(doc: &MetaDoc, body: &toml::Table, _fatal: &mut Vec<Fatal>) -> Meta
     };
     Meta {
         note: text(&doc.note, 1000, true),
+        added: text(&doc.added, 200, false).filter(|a| a == "computer" || valid_from(a)),
         made_with: text(&doc.made_with, 100, false),
         made_on: doc.made_on.as_ref().map(|m: &MadeOnDoc| MadeOn {
             os: text(&m.os, 32, false),
@@ -1377,11 +1384,15 @@ impl Configuration {
             || self.meta.made_with.is_some()
             || self.meta.made_on.is_some()
             || self.meta.fit.is_some()
+            || self.meta.added.is_some()
             || !self.meta.extra.is_empty();
         if has_meta {
             let mut meta = Table::new();
             if let Some(note) = &self.meta.note {
                 meta["note"] = value(note.as_str());
+            }
+            if let Some(added) = &self.meta.added {
+                meta["added"] = value(added.as_str());
             }
             if let Some(made_with) = &self.meta.made_with {
                 meta["made_with"] = value(made_with.as_str());

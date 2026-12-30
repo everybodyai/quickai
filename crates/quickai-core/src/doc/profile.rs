@@ -51,6 +51,9 @@ pub struct MetaDoc {
     pub made_on: Option<MadeOnDoc>,
     /// The memory its model takes, as the makers of the engine count it (C238: Strata's packs).
     pub fit: Option<FitDoc>,
+    /// Where a build of the engine's models that the person found and added is from (`huggingface:owner/name`,
+    /// `modelscope:owner/name`, or `computer` for files of their own).
+    pub added: Option<String>,
 }
 
 /// `[meta] fit`: the memory a configuration's model takes, as the makers of its engine count it. It is what a person is
