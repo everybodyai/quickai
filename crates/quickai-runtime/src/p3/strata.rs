@@ -11,7 +11,7 @@ use quickai_core::registry::{Engine, Registry};
 
 use crate::config::{build_registry, ConfigDirs};
 
-const BINARY: &str = "/data/strata/terminal/v0.2.30-strata-control-0.1.79-linux-x86_64/bin/strata";
+const BINARY: &str = "/data/strata/terminal/v0.2.46-strata-control-0.1.98-linux-x86_64/bin/strata";
 const GB: u64 = 1024 * 1024 * 1024;
 
 fn registry() -> Registry {
@@ -159,7 +159,7 @@ fn p3_e61_strata_runs_only_where_there_is_a_graphics_card_it_supports() {
 fn p3_e62_the_command_line_of_each_system_is_chosen_from_the_release_and_pinned() {
     let registry = registry();
     let engine = strata(&registry);
-    // the files of the release v0.2.30, as GitHub listed them on 2026-12-13 (the engines' own packages are for the
+    // the files of the release v0.2.46, as GitHub listed them on 2026-12-30 (the engines' own packages are for the
     // command line to choose, never a build of QuickAI's)
     let names = [
         "install-manifest.txt",
@@ -167,42 +167,47 @@ fn p3_e62_the_command_line_of_each_system_is_chosen_from_the_release_and_pinned(
         "install.sh",
         "latest.json",
         "SHA256SUMS.txt",
-        "Strata-0.2.30-linux-x86_64.AppImage",
-        "Strata-0.2.30-linux-x86_64.AppImage.sig",
-        "Strata-0.2.30-windows-x64-setup.exe",
-        "strata-control-0.1.77-macos-arm64.tar.gz",
-        "strata-control-0.1.79-linux-aarch64.tar.gz",
-        "strata-control-0.1.79-linux-x86_64.tar.gz",
-        "strata-control-0.1.79-windows-x86_64.zip",
+        "Strata-0.2.46-linux-x86_64.AppImage",
+        "Strata-0.2.46-linux-x86_64.AppImage.sig",
+        "Strata-0.2.46-windows-x64-setup.exe",
+        "strata-control-0.1.98-macos-arm64.tar.gz",
+        "strata-control-0.1.98-linux-aarch64.tar.gz",
+        "strata-control-0.1.98-linux-x86_64.tar.gz",
+        "strata-control-0.1.98-windows-x86_64.zip",
+        "strata-dsv41-0.1.98-linux-x86_64-hip-rx6000.tar.gz",
+        "strata-engine-0.1.98-linux-x86_64-hip-rx6000.tar.gz",
         "strata-feed-linux-aarch64.json",
         "strata-feed.json",
-        "strata-q4-lite-0.1.79-linux-aarch64-cuda-cuda13.tar.gz",
-        "strata-q4-lite-0.1.79-linux-x86_64-cuda-cuda13.tar.gz",
-        "strata-q4-lite-0.1.79-linux-x86_64-hip-rx9070.tar.gz",
-        "strata-q4-lite-0.1.79-windows-x86_64-cuda-cuda12.tar.gz",
-        "strata-q4-lite-0.1.79-windows-x86_64-sycl-port.tar.gz",
+        "strata-glimmer-0.1.98-linux-x86_64-hip-rx6000.tar.gz",
+        "strata-hy4-0.1.98-linux-x86_64-hip-rx6000.tar.gz",
+        "strata-nemochonk-0.1.98-linux-x86_64-hip-rx6000.tar.gz",
+        "strata-q4-lite-0.1.98-linux-aarch64-cuda-cuda13.tar.gz",
+        "strata-q4-lite-0.1.98-linux-x86_64-cuda-cuda13.tar.gz",
+        "strata-q4-lite-0.1.98-linux-x86_64-hip-rx9070.tar.gz",
+        "strata-q4-lite-0.1.98-windows-x86_64-cuda-cuda12.tar.gz",
+        "strata-q4-lite-0.1.98-windows-x86_64-sycl-port.tar.gz",
     ];
     let pins = &engine.doc.acquire.as_ref().unwrap().pins;
     for (os, arch, wanted) in [
         (
             "linux",
             "x86_64",
-            "strata-control-0.1.79-linux-x86_64.tar.gz",
+            "strata-control-0.1.98-linux-x86_64.tar.gz",
         ),
         (
             "linux",
             "aarch64",
-            "strata-control-0.1.79-linux-aarch64.tar.gz",
+            "strata-control-0.1.98-linux-aarch64.tar.gz",
         ),
         (
             "windows",
             "x86_64",
-            "strata-control-0.1.79-windows-x86_64.zip",
+            "strata-control-0.1.98-windows-x86_64.zip",
         ),
         (
             "macos",
             "aarch64",
-            "strata-control-0.1.77-macos-arm64.tar.gz",
+            "strata-control-0.1.98-macos-arm64.tar.gz",
         ),
     ] {
         let found: Vec<&str> = quickai_core::acquire::matching_assets(
@@ -318,12 +323,12 @@ fn fake_terminal(sh: &str, cmd: &str) -> Vec<u8> {
     use crate::testkit::archives::{tar_gz, Entry};
     let (name, script) = if cfg!(windows) {
         let script = format!(
-            "@echo off\nif \"%~1\"==\"--version\" (echo strata-control 0.1.79& exit /b 0)\nif not \"%~1\"==\"update\" (echo unexpected: %* 1>&2& exit /b 2)\n{cmd}"
+            "@echo off\nif \"%~1\"==\"--version\" (echo strata-control 0.1.98& exit /b 0)\nif not \"%~1\"==\"update\" (echo unexpected: %* 1>&2& exit /b 2)\n{cmd}"
         );
         ("bin/strata.cmd", script.replace('\n', "\r\n"))
     } else {
         let script = format!(
-            "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'strata-control 0.1.79'; exit 0 ;;\n  update) ;;\n  *) echo \"unexpected: $*\" >&2; exit 2 ;;\nesac\n{sh}"
+            "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'strata-control 0.1.98'; exit 0 ;;\n  update) ;;\n  *) echo \"unexpected: $*\" >&2; exit 2 ;;\nesac\n{sh}"
         );
         ("bin/strata", script)
     };
@@ -363,7 +368,7 @@ fn install_heard(
     use crate::jobs::JobEvent;
     use crate::prims::install::{install_blocking, InstallRequest};
     let heard = std::sync::Mutex::new(Heard::default());
-    let outcome = install_blocking(spec, &InstallRequest::bare(url, "v0.2.30"), &|event| {
+    let outcome = install_blocking(spec, &InstallRequest::bare(url, "v0.2.46"), &|event| {
         let mut heard = heard.lock().unwrap();
         match event {
             JobEvent::Status(line) => heard.status.push(line),
@@ -437,7 +442,7 @@ fn p3_e65_the_engine_is_installed_by_strata_itself_in_its_own_folders_before_the
     assert!(step.mkdir.contains(&at("components")), "{:?}", step.mkdir);
     assert_eq!(step.timeout, Duration::from_secs(3600));
     // the install page lists the build and then the engine
-    let planned = planned_steps(&spec, &InstallRequest::bare("", "v0.2.30"));
+    let planned = planned_steps(&spec, &InstallRequest::bare("", "v0.2.46"));
     let planned: Vec<(&str, &str)> = planned
         .iter()
         .map(|s| (s.id.as_str(), s.label.as_str()))
@@ -445,7 +450,7 @@ fn p3_e65_the_engine_is_installed_by_strata_itself_in_its_own_folders_before_the
     assert_eq!(
         planned,
         [
-            ("archive", "the build v0.2.30"),
+            ("archive", "the build v0.2.46"),
             ("then:engine", "The engine for this graphics card"),
         ]
     );
@@ -477,7 +482,7 @@ echo {"schema_version":1,"ok":true}
     let (outcome, heard) = install_heard(&spec, &server.url("/ok.tar.gz"), |_| {});
     let binary = outcome.expect("a Terminal whose engine installs is installed");
     assert!(
-        binary.starts_with(data.join("strata").join("terminal").join("v0.2.30")),
+        binary.starts_with(data.join("strata").join("terminal").join("v0.2.46")),
         "{binary:?}"
     );
     assert_eq!(
@@ -489,7 +494,7 @@ echo {"schema_version":1,"ok":true}
     assert_eq!(
         heard.detail,
         [
-            "Step 1 of 2 · the build v0.2.30",
+            "Step 1 of 2 · the build v0.2.46",
             "Step 2 of 2 · The engine for this graphics card",
             "Step 2 of 2 · The engine for this graphics card · Checking the signature",
         ]
@@ -500,7 +505,7 @@ echo {"schema_version":1,"ok":true}
         "{:?}",
         heard.status
     );
-    assert_eq!(names_in(&spec.root), ["v0.2.30"]);
+    assert_eq!(names_in(&spec.root), ["v0.2.46"]);
 }
 
 #[test]
@@ -722,8 +727,9 @@ fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
     let packs = crate::configurations::listed(&registry, "strata");
     assert_eq!(
         packs.len(),
-        52,
-        "Qwen4 35B A3B: 3 of Strata's builds and 9 GGUF builds; Inkling 2 Mini: 3 and 2; Hy4 Flash: 3 and 2; \
+        70,
+        "Qwen4 35B A3B: 3 of Strata's builds and 13 GGUF builds; Inkling 2 Mini: 3 and 2; Hy4.1 Flash: 5; \
+         Muse Glimmer 1.5 30B: 8; Mistral 5 Nano: 6; \
          Qwen3.8 Flash Next: 20; Swift 1.5: 3; Qwen3.6 35B A3B: 3; Ornith 1.5 35B A3B: 4"
     );
     // each family: the start of its ids, the folder of a pack (from its size), its licence, the longest context it
@@ -745,10 +751,22 @@ fn p3_e68_strata_packs_are_built_in_configurations_of_their_engine_list() {
                 None,
             ),
             "hy4-flash" => (
-                "strata-hy4-flash-",
+                "strata-hy4-1-flash-",
                 family.to_string(),
                 "Tencent Hy License 1.0",
-                Some(131072),
+                None,
+            ),
+            "glimmer" => (
+                "strata-muse-glimmer-1-5-30b-",
+                family.to_string(),
+                "Apache-2.0",
+                None,
+            ),
+            "nemochonk" => (
+                "strata-mistral-5-nano-",
+                family.to_string(),
+                "Mistral 5 Ecosystem Open-Weight License",
+                None,
             ),
             "qwen36" => (
                 "strata-qwen3-6-35b-a3b-",
@@ -1154,10 +1172,18 @@ fn p3_e72_modelscope_is_used_only_when_the_person_chooses_it() {
             "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF",
             "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
             "unsloth/Qwen3.8-Flash-Next-GGUF",
-            "agentionai/Qwen3.8-Flash-Next-Gyro-GGUF",
-            "AngelSlim/Hy4-flash-GGUF",
+            "AngelSlim/Hy4.1-flash-GGUF",
             "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
             "ornith-ai/Ornith-1.5-35B-A3B-GGUF",
+            "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+            "ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF",
+            "strata-engine/Inkling-2-Mini-Strata",
+            "unsloth/Inkling-2-Mini-GGUF",
+            "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+            "strata-engine/Qwen4-35B-A3B-Strata",
+            "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF",
+            "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata",
+            "strata-engine/Hy4.1-Flash-Strata",
         ],
         "the repositories Strata itself takes from ModelScope"
     );
@@ -1169,9 +1195,9 @@ fn p3_e72_modelscope_is_used_only_when_the_person_chooses_it() {
         .expect("the choice");
     assert_eq!(field.share(), Some(quickai_core::doc::engine::Share::Never));
 
-    // planned: by default, all of a GSQ-RCO pack from Hugging Face (here at the closed address the check names)
+    // planned: by default, all of a pack from Hugging Face (here at the closed address the check names)
     let root = crate::testkit::scratch("e72");
-    let id = format!("strata-{FAMILY}-gsq-rco-iq2-s");
+    let id = "strata-muse-glimmer-1-5-30b-ud-q4-k-xl".to_string();
     let pack = crate::configurations::entry(&registry, &id).expect("the pack");
     let (_, events) = check_pack(&root, &id, &[]);
     let files = fetched(&events);
@@ -1182,8 +1208,8 @@ fn p3_e72_modelscope_is_used_only_when_the_person_chooses_it() {
             .all(|f| f.from.starts_with("http://127.0.0.1:9/")),
         "{files:#?}"
     );
-    // chosen: ISTA-DASLab's first part still from Hugging Face, Unsloth's second part and projector from ModelScope's
-    // current files, each still held to its pinned size and SHA-256
+    // chosen: Unsloth's weights from ModelScope's current files, ISTA-DASLab's picture reader and draft model still from
+    // Hugging Face, each still held to its pinned size and SHA-256
     let (_, events) = check_pack(&root, &id, &["strata.download_source=modelscope".into()]);
     let files = fetched(&events);
     for (file, m) in files.iter().zip(&pack.configuration.models) {
@@ -1212,10 +1238,10 @@ fn p3_e72_modelscope_is_used_only_when_the_person_chooses_it() {
             (m.size, m.sha256.as_deref())
         );
     }
-    // Strata's own builds are on Hugging Face only, whatever is chosen
+    // a pack of repositories that are taken from Hugging Face only comes from there, whatever is chosen
     let (_, events) = check_pack(
         &root,
-        &format!("strata-{FAMILY}-compact"),
+        "strata-hy4-1-flash-gsq-rco-iq2-xxs",
         &["strata.download_source=modelscope".into()],
     );
     assert!(fetched(&events)
@@ -1250,11 +1276,11 @@ fn p3_e72_modelscope_is_used_only_when_the_person_chooses_it() {
             .iter()
             .filter(|p| p.url.starts_with("https://www.modelscope.cn/"))
             .count(),
-        2
+        1
     );
     assert_eq!(
         mirrored.source,
-        "huggingface:ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF and ModelScope (unsloth/Qwen4-35B-A3B-GGUF)"
+        "ModelScope (unsloth/Muse-Glimmer-1.5-30B-GGUF) and huggingface:ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF"
     );
 
     // a configuration that says it is left without it, and is told so
@@ -1301,7 +1327,7 @@ fn p3_e72_modelscope_is_used_only_when_the_person_chooses_it() {
     let text = format!(
         "schema = 1\nkind = \"profile\"\nid = \"tiny\"\nname = \"Tiny\"\nengine = \"strata\"\n\
          [[model]]\nrole = \"main\"\nfile = \"tiny.gguf\"\nfrom = \"huggingface:unsloth/Qwen4-35B-A3B-GGUF\"\npath = \"UD-X/tiny.gguf\"\nrevision = \"{rev}\"\ninto = \"{FAMILY}\"\nsize = {}\nsha256 = \"{}\"\n\
-         [[model]]\nrole = \"vision\"\nfile = \"tiny.strata\"\nfrom = \"huggingface:strata-engine/Qwen4-35B-A3B-Strata\"\nrevision = \"{rev}\"\ninto = \"{FAMILY}\"\nsize = 10\n",
+         [[model]]\nrole = \"vision\"\nfile = \"tiny.strata\"\nfrom = \"huggingface:strata-engine/Inkling-2-Mini-DFlash2\"\nrevision = \"{rev}\"\ninto = \"{FAMILY}\"\nsize = 10\n",
         data.len(),
         sha(&data),
         rev = "a".repeat(40),
@@ -1381,7 +1407,7 @@ fn setup_stand_in(dir: &Path) -> std::path::PathBuf {
     let script = format!(
         r#"#!/bin/sh
 case "$1" in
-  --version) echo 'strata-control 0.1.79'; exit 0 ;;
+  --version) echo 'strata-control 0.1.98'; exit 0 ;;
   install) shift ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
@@ -1907,7 +1933,7 @@ fn p3_e81_the_conversations_of_inkling_are_kept_on_the_drive_only_when_the_perso
     // the Terminal whose Python runs the setup, with a setup that writes the run config as Strata's does
     let terminal = root.join("terminal");
     std::fs::create_dir_all(terminal.join("python/bin")).unwrap();
-    std::fs::write(terminal.join("VERSION"), "0.1.79").unwrap();
+    std::fs::write(terminal.join("VERSION"), "0.1.98").unwrap();
     // the setup takes its own modules from the folder it is in, as Strata's does (a person's run of 2026-12-13 ended there)
     std::fs::create_dir_all(terminal.join("strata_control")).unwrap();
     std::fs::write(terminal.join("strata_control/acquisition.py"), "").unwrap();
@@ -2141,9 +2167,11 @@ fn p3_e80_a_pack_of_every_family_is_planned_where_strata_keeps_its_files() {
         seen,
         [
             "coder",
+            "glimmer",
             "gyro",
             "hy4-flash",
             "inkling-2-mini",
+            "nemochonk",
             "nvfp4",
             "ornith",
             "qwen",

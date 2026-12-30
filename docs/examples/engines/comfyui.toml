@@ -263,7 +263,7 @@ places = ["checkpoints", "controlnet", "clip_vision", "upscale_models", "embeddi
 [[models.bundle]]
 id = "video"
 label = "with text encoder and VAE"
-help = "A video model is run with a text encoder, which reads the prompt, and a VAE, which makes the picture of what the model made. All three are fetched, each into the folder ComfyUI looks for it in."
+help = "A model that makes pictures or video is run with a text encoder, which reads the prompt, and a VAE, which makes the picture of what the model made. All three are fetched, each into the folder ComfyUI looks for it in."
 parts = [
   { kind = "text_encoder", label = "text encoder", match = ["umt5*", "*t5*.gguf", "*t5*.safetensors", "*text_encoder*", "*encoder*.gguf"] },
   { kind = "vae", label = "VAE", match = ["*vae*.safetensors"] },

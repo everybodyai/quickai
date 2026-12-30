@@ -8,7 +8,7 @@ schema = 1
 kind = "catalog"
 id = "audio"
 title = "Audio and speech"
-verified = "2026-12-13"
+verified = "2026-12-30"
 
 [[model]]
 id = "qwen3-asr-0.6b"

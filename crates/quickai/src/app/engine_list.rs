@@ -203,7 +203,7 @@ fn memory_words(
     }
 }
 
-/// Whether most of a model is kept in the computer's memory and not on the card (a Hy4 Flash GGUF build keeps every
+/// Whether most of a model is kept in the computer's memory and not on the card (a build of Hy4.1 Flash keeps every
 /// expert there): the column then says both, since the card alone would say too little.
 fn mostly_beside(fit: &quickai_core::profile::Fit) -> bool {
     fit.memory_gb > fit.card_gb
@@ -672,13 +672,34 @@ impl App {
         let cannot = self
             .engine_cannot_run(&self.engine)
             .map(|why| format!("{name} cannot run on this computer. {why}."));
+        // the list is made from the tested release: an older one that is installed does not know its newer models, and
+        // would say so only once their files are here (not asked while another computer is set up: it has its own)
+        let older = there
+            .is_none()
+            .then(|| self.build_in_use())
+            .flatten()
+            .filter(|label| quickai_core::acquire::older_than_tested(&engine, label))
+            .and_then(|_| quickai_core::acquire::tested_tag(&engine))
+            .map(|tag| {
+                format!(
+                    "This list is made for {name} {tag}, and an older version is installed: it does not know the newest models here. Install {tag} in Settings, Program, before you get one."
+                )
+            });
         // the site other builds are looked for on, for an engine that says which of them it runs
         let search_on = (self.checks_models() && there.is_none() && cannot.is_none())
             .then(|| self.lookup_now()?.kind.api().map(|api| api.name()))
             .flatten();
         let to_open = self.list_open.take();
-        // why the last Use was refused, under the rows
-        let error = self.configs.error.clone();
+        // why the last Get, Use or Prepare came to nothing: over the rows and not among them, since the list is long and
+        // what is under it is not on the screen
+        let went_wrong: Vec<String> = [
+            self.catalog.note.clone().filter(|_| !busy),
+            self.configs.error.clone(),
+            failed.map(|(_, why)| why),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         let mut asked: Option<Asked> = None;
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !egui::Popup::is_any_open(ui.ctx()) {
             asked = Some(Asked::Close);
@@ -689,6 +710,10 @@ impl App {
             .show(ui, |ui| {
                 theme::compact(ui);
                 ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
+                for why in &went_wrong {
+                    ui.add(egui::Label::new(egui::RichText::new(why).color(p.bad)).wrap());
+                    ui.add_space(6.0);
+                }
                 egui::ScrollArea::vertical()
                     .id_salt("engine_list")
                     .auto_shrink([false, false])
@@ -697,6 +722,10 @@ impl App {
                         let width = ui.available_width();
                         if let Some(cannot) = &cannot {
                             super::chat::info_note(ui, cannot);
+                            ui.add_space(8.0);
+                        }
+                        if let Some(older) = &older {
+                            super::chat::info_note(ui, older);
                             ui.add_space(8.0);
                         }
                         if let Some(site) = &search_on {
@@ -894,14 +923,6 @@ impl App {
                                 ui.painter().hline(ui.max_rect().x_range(), y, egui::Stroke::new(1.0, p.line));
                                 ui.add_space(2.0);
                             }
-                        }
-                        if let Some(error) = &error {
-                            ui.add_space(6.0);
-                            ui.colored_label(p.bad, error);
-                        }
-                        if let Some((_, why)) = &failed {
-                            ui.add_space(6.0);
-                            ui.colored_label(p.bad, why);
                         }
                         ui.add_space(10.0);
                         if let Some(sources) = &sources {
@@ -1242,9 +1263,11 @@ mod tests {
             titles,
             [
                 "Qwen4 35B A3B",
-                "Hy4 Flash",
+                "Mistral 5 Nano",
                 "Inkling 2 Mini",
                 "Qwen3.8 Flash Next",
+                "Muse Glimmer 1.5 30B",
+                "Hy4.1 Flash",
                 "Ornith 1.5 35B A3B",
                 "Qwen3.6 35B A3B",
                 "Swift 1.5"
@@ -1253,14 +1276,14 @@ mod tests {
         let labels_of =
             |i: usize| -> Vec<&str> { families[i].rows.iter().map(|r| r.label.as_str()).collect() };
         assert_eq!(
-            labels_of(5),
+            labels_of(7),
             [
                 "UD-Q4_K_XL (Unsloth)",
                 "UD-Q6_K_XL (Unsloth)",
                 "Q8_0 (Unsloth)"
             ]
         );
-        assert_eq!(labels_of(4)[0], "Q4_K_M (Ornith AI)");
+        assert_eq!(labels_of(6)[0], "Q4_K_M (Ornith AI)");
         assert_eq!(
             labels_of(2),
             [
@@ -1283,7 +1306,7 @@ mod tests {
             assert!(flash.contains(&label), "{label}: {flash:?}");
         }
         let rows = &families[0].rows;
-        assert_eq!(rows.len(), 12);
+        assert_eq!(rows.len(), 16);
         // Strata's own builds first, then each maker's, each smallest first
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(
@@ -1295,7 +1318,7 @@ mod tests {
                 "GSQ-RCO-IQ2_S (ISTA-DASLab)"
             ]
         );
-        assert_eq!(labels[11], "UD-Q8_K_XL (Unsloth)");
+        assert_eq!(labels[15], "UD-Q8_K_XL (Unsloth)");
         let balanced = rows
             .iter()
             .find(|r| r.label == "Balanced")
@@ -1367,7 +1390,7 @@ mod tests {
         // the other models are folded to their names, and open with a click on the line
         let on_page = |texts: &[Painted], words: &str| texts.iter().any(|t| t.text == words);
         for title in [
-            "Hy4 Flash",
+            "Hy4.1 Flash",
             "Inkling 2 Mini",
             "Qwen3.8 Flash Next",
             "Swift 1.5",
@@ -1377,21 +1400,21 @@ mod tests {
         assert!(on_row(&texts, "Qwen3.8 Flash Next")
             .iter()
             .any(|t| t.starts_with("20 builds, ")));
-        assert!(!on_page(&texts, "SQ-64"));
-        let hy4 = texts.iter().find(|t| t.text == "Hy4 Flash").unwrap().at;
+        assert!(!on_page(&texts, "GSQ-RCO-IQ2_XXS (ISTA-DASLab)"));
+        let hy4 = texts.iter().find(|t| t.text == "Hy4.1 Flash").unwrap().at;
         page(&mut app, &ctx, click_at(hy4));
         let opened = page(&mut app, &ctx, Vec::new());
-        assert!(on_row(&opened, "SQ-64").contains(&"Get"));
+        assert!(on_row(&opened, "GSQ-RCO-IQ2_XXS (ISTA-DASLab)").contains(&"Get"));
         // most of this build is kept in the memory, so the column says both
         assert!(
-            on_row(&opened, "Q4_K_M_MTP_Q8_0 (AngelSlim)").contains(&"16.0 GB + 119.3 GB"),
+            on_row(&opened, "Q4_K_M (AngelSlim)").contains(&"16.0 GB + 119.3 GB"),
             "{:?}",
-            on_row(&opened, "Q4_K_M_MTP_Q8_0 (AngelSlim)")
+            on_row(&opened, "Q4_K_M (AngelSlim)")
         );
-        let hy4 = opened.iter().find(|t| t.text == "Hy4 Flash").unwrap().at;
+        let hy4 = opened.iter().find(|t| t.text == "Hy4.1 Flash").unwrap().at;
         page(&mut app, &ctx, click_at(hy4));
         let texts = page(&mut app, &ctx, Vec::new());
-        assert!(!on_page(&texts, "SQ-64") && on_page(&texts, "Compact"));
+        assert!(!on_page(&texts, "GSQ-RCO-IQ2_XXS (ISTA-DASLab)") && on_page(&texts, "Compact"));
         let row = on_row(&texts, "UD-IQ4_XS (Unsloth)");
         assert!(
             row.contains(&"Get") && row.contains(&"Apache-2.0"),
@@ -1597,6 +1620,66 @@ mod tests {
             "a preparation cancelled is no failure"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// E87: why a download came to nothing is said on the page, over the list, where it is on the screen however long the list
+    /// is, and no longer once the next one goes on.
+    #[test]
+    fn p3_e87_a_download_that_failed_is_said_over_the_list() {
+        let dir = crate::testkit::scratch("e87-page");
+        let mut app = strata_app(&dir);
+        app.list_card = CardProbe::Known(None);
+        app.open_catalog();
+        let ctx = egui::Context::default();
+        let why = "Download failed: its SHA-256 is not the one that was expected";
+        app.catalog.note = Some(why.to_string());
+        app.configs.error = Some("It could not be used.".to_string());
+        page(&mut app, &ctx, Vec::new());
+        let texts = page(&mut app, &ctx, Vec::new());
+        let at = |words: &str| {
+            texts
+                .iter()
+                .find(|t| t.text == words)
+                .unwrap_or_else(|| panic!("no {words}"))
+                .at
+        };
+        let first = at("Memory it needs");
+        assert!(at(why).y < first.y && at("It could not be used.").y < first.y);
+    }
+
+    /// E86: the page says that an older Strata is installed than its list is made for, before anything is got; of the tested
+    /// release, a newer one and a program of the person's own it says nothing.
+    #[test]
+    fn p3_e86_the_page_says_when_an_older_strata_is_installed_than_the_list_is_made_for() {
+        let dir = crate::testkit::scratch("e86-page");
+        let mut app = strata_app(&dir);
+        app.list_card = CardProbe::Known(None);
+        app.open_catalog();
+        let engine = app.engine_doc().unwrap().clone();
+        let tag = quickai_core::acquire::tested_tag(&engine)
+            .unwrap()
+            .to_string();
+        let root = quickai_core::acquire::root_dir(&engine, &app.host_facts).unwrap();
+        let root = Path::new(&root);
+        let ctx = egui::Context::default();
+        let mut says = |binary: std::path::PathBuf| -> Option<String> {
+            app.binary = binary;
+            page(&mut app, &ctx, Vec::new());
+            page(&mut app, &ctx, Vec::new())
+                .into_iter()
+                .map(|t| t.text)
+                .find(|t| t.contains("an older version is installed"))
+        };
+        let of = |label: &str| root.join(label).join("bin/strata");
+        let said = says(of("v0.2.30-strata-control-0.1.79-linux-x86_64")).expect("it is said");
+        assert!(
+            said.contains(&format!("made for Strata {tag}"))
+                && said.contains(&format!("Install {tag} in Settings")),
+            "{said}"
+        );
+        assert_eq!(says(of(&format!("{tag}-strata-control-x"))), None);
+        assert_eq!(says(of("v0.10.0-strata-control-x")), None);
+        assert_eq!(says(dir.join("my-own/strata")), None);
     }
 
     /// E73: *Download from* on Strata's page is Hugging Face until the person chooses ModelScope there; the

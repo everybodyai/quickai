@@ -287,6 +287,15 @@ with tiles small enough for the Q8_0 weights as well (fact F13: at 256 they ran 
 AMD card for which PyTorch has no kernels, **Present the GPU as** (`HSA_OVERRIDE_GFX_VERSION`) is derived from what
 the driver reports (`gfx1031` as `10.3.0`) and can be set manually (fact F9, test F09).
 
+**The model of the list that makes pictures, Z-Image Turbo** (6B, Apache-2.0; since 2026-12-30), comes from the package that
+Comfy-Org, the makers of ComfyUI, publish for it, with its three files in one repository, so *Get* fetches them together:
+7.8 GB with the NVFP4 weights, 15.0 GB with the BF16 ones. It needs no custom node: ComfyUI's own loaders read them. The
+weights are stored under their own name in `diffusion_models/`, the two others as `Comfy-Org--Z-Image-Turbo--<name>` in
+`text_encoders/` and `vae/`. The example workflow is [`z-image-turbo-t2i.json`](examples/workflows/z-image-turbo-t2i.json):
+1024×1024, 8 steps, a guidance of 1, `res_multistep`. On a 12 GB card (RX 6700 XT) it made its picture with the NVFP4 weights,
+in 42 s once the files had been read; the decode did not fit at once and ComfyUI went on in tiles by itself (fact F39). The
+BF16 weights were not run. A test checks the workflow's file names against what the button stores (F64).
+
 A different model, **Wan 2.2 5B Turbo** (`hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF`, Apache-2.0: a 5B video model distilled
 to 4 steps), is obtained with **Look up online** using three buttons, because its text encoder and VAE are in other
 parties' repositories: the model (`Wan2_2-TI2V-5B-Turbo-Q8_0.gguf`, 5.4 GB, into `diffusion_models/`), the text

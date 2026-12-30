@@ -473,6 +473,29 @@ pub fn tested_tag(engine: &Engine) -> Option<&str> {
         .map(|t| t.tag.as_str())
 }
 
+/// The numbers of a version at the start of `text`, after a `v` it may begin with (`v0.2.46-strata-control-…`: 0, 2, 46);
+/// `None` when it does not begin with one of at least two numbers.
+fn version_at_start(text: &str) -> Option<Vec<u64>> {
+    let text = text.strip_prefix('v').unwrap_or(text);
+    let end = text
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(text.len());
+    let numbers: Option<Vec<u64>> = text[..end].split('.').map(|n| n.parse().ok()).collect();
+    numbers.filter(|n| n.len() >= 2)
+}
+
+/// Whether the installed build `label` (the name of its folder) is of a release older than the one the document was
+/// tested with. A build whose name says no version is not said to be older.
+pub fn older_than_tested(engine: &Engine, label: &str) -> bool {
+    let (Some(here), Some(tested)) = (
+        version_at_start(label),
+        tested_tag(engine).and_then(version_at_start),
+    ) else {
+        return false;
+    };
+    here < tested
+}
+
 /// The day the tested release was published, as the document says it (`2026-11-11`).
 pub fn tested_date(engine: &Engine) -> Option<&str> {
     engine
@@ -972,5 +995,19 @@ install = { use = "archive", binary = { name = "ollama" } }
             root_dir(none.engine("llamacpp").unwrap(), &facts("linux", "x86_64")),
             None
         );
+    }
+
+    #[test]
+    fn a_version_is_read_from_the_start_of_a_name() {
+        assert_eq!(
+            version_at_start("v0.2.46-strata-control-0.1.98-linux-x86_64"),
+            Some(vec![0, 2, 46])
+        );
+        assert_eq!(version_at_start("0.40.22"), Some(vec![0, 40, 22]));
+        assert!(version_at_start("v0.2.30") < version_at_start("v0.2.46"));
+        assert!(version_at_start("v0.10.0-x") > version_at_start("v0.2.46"));
+        for none in ["b12977", "my-build", "", "v", "7", "v1..2"] {
+            assert_eq!(version_at_start(none), None, "{none}");
+        }
     }
 }

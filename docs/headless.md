@@ -318,7 +318,7 @@ installed separately (`--set strata.models_dir=DIR`): the files already there ar
 Once every file is in, Strata's own setup prepares them (C238 S3c, `[models.prepare]` of the engine document): a step of `prepare` and `up` after
 the downloads, `Strata prepares the files (strata-qwen4-35b-a3b-compact)`, which runs `strata install --family qwen4-35b-a3b --model Compact --yes
 --no-start --output jsonl --models-dir … --data-dir … --source huggingface --mtp on` with Strata's folders. Its download addresses (`HF_ENDPOINT`,
-`MODELSCOPE_ENDPOINT`, `STRATA_QWEN4_SOURCE`, `STRATA_INKLING_SOURCE`, `STRATA_HY4_SOURCE`) point at a service of QuickAI's on `127.0.0.1` for as long as the step runs: it gives the files of the
+`MODELSCOPE_ENDPOINT`, `STRATA_QWEN4_SOURCE`, `STRATA_INKLING_SOURCE`) point at a service of QuickAI's on `127.0.0.1` for as long as the step runs: it gives the files of the
 pack from where they are and fetches, through QuickAI's downloader, with the Hugging Face login of the environment and only from the site chosen,
 any other file Strata asks for (the tokenizer of Strata's builds, the 31 tensors of the draft layer of Unsloth's builds of Qwen4 and of Qwen3.8 Flash Next), keeping those under
 `<data>/prepared/strata/fetched`; its lines say in the log what it gave and fetched. The run config Strata names in its last line is the model

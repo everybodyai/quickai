@@ -8,7 +8,7 @@ schema = 1
 kind = "catalog"
 id = "embedding"
 title = "Embedding and search"
-verified = "2026-12-13"
+verified = "2026-12-30"
 
 [[model]]
 id = "embeddinggemma-300m"
