@@ -18,6 +18,26 @@ impl App {
             return;
         }
         let is_url = downloader::looks_like_url(&trimmed);
+        // an engine that runs only a few models: the link or the file is checked first
+        if self.checks_models() {
+            if self.adding.is_some() || (is_url && self.add_from_link(&trimmed, ctx)) {
+                return;
+            }
+            match super::workbench::read_box_for(&trimmed, &[".gguf"]) {
+                Given::File(path) => {
+                    self.add_from_file(&path, ctx);
+                    return;
+                }
+                Given::Link(_) => {
+                    self.catalog.note = Some(format!(
+                        "Paste a link to Hugging Face or ModelScope, where {} models are found.",
+                        self.engine_name()
+                    ));
+                    return;
+                }
+                _ => {}
+            }
+        }
         let given = match super::workbench::read_box_for(&trimmed, &[".gguf"]) {
             // an address with no file name at its end (a server that names the file itself) is fetched as it always
             // was, and kept as download.gguf; one whose name is not a .gguf is refused

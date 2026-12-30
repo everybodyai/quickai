@@ -12,6 +12,7 @@ use crossbeam_channel::Receiver;
 use eframe::egui;
 use quickai_core::lookup::huggingface::relevance;
 use quickai_core::lookup::present::{Download, Entry, Fetch, Offer};
+use quickai_core::lookup::site::Api;
 use quickai_core::lookup::view::{arrange, Section};
 use quickai_core::models::{bundles, lookup_rules, lookups};
 use quickai_core::registry::engine::LookupKind;
@@ -166,12 +167,14 @@ impl App {
         let Some(engine) = self.engine_doc() else {
             return;
         };
-        let Some(lookup) = lookups(engine).first() else {
+        let Some(lookup) = self.lookup_now() else {
             return;
         };
-        let rules = lookup_rules(&self.registry, engine, lookup);
+        let mut rules = lookup_rules(&self.registry, engine, lookup);
+        self.with_listed_files(&mut rules);
+        let only_for = (!rules.settings.names.is_empty()).then(|| self.engine_name());
         let query = query.trim().to_string();
-        let ranked = matches!(lookup.kind, LookupKind::HuggingFace { .. }) && !query.is_empty();
+        let ranked = lookup.kind.api().is_some() && !query.is_empty();
         let words = query.clone();
         let wake = {
             let ctx = ctx.clone();
@@ -191,6 +194,8 @@ impl App {
                 ..
             } => spawn_hub_lookup(
                 HubSpec {
+                    api: Api::HuggingFace,
+                    only_for,
                     site: site.clone(),
                     popular: *popular,
                     keyword: *keyword,
@@ -202,7 +207,29 @@ impl App {
                 rules,
                 wake,
             ),
+            LookupKind::ModelScope {
+                site,
+                popular,
+                keyword,
+                words,
+                ..
+            } => spawn_hub_lookup(
+                HubSpec {
+                    api: Api::ModelScope,
+                    only_for,
+                    site: site.clone(),
+                    popular: *popular,
+                    keyword: *keyword,
+                    similar: *keyword,
+                    pipelines: Vec::new(),
+                    words: words.clone(),
+                },
+                query,
+                rules,
+                wake,
+            ),
         };
+        self.cannot_run = None;
         self.lookup = LookupView {
             rx: Some(rx),
             open: true,
@@ -229,6 +256,7 @@ impl App {
         };
         let lookup = &mut self.lookup;
         let mut done = false;
+        let mut cannot = None;
         while let Ok(event) = rx.try_recv() {
             match event {
                 LookupEvent::Status(sentence) => lookup.status = sentence,
@@ -238,12 +266,33 @@ impl App {
                     lookup.entries.insert(at, entry);
                 }
                 LookupEvent::Found(entry) => lookup.entries.push(entry),
+                LookupEvent::Cannot(repo) => {
+                    lookup.open = false;
+                    cannot = Some(repo);
+                }
                 LookupEvent::Failed => lookup.failed = true,
                 LookupEvent::Done => done = true,
             }
         }
         if !done {
             lookup.rx = Some(rx);
+        }
+        if let Some(repo) = cannot {
+            let why = self
+                .engine_doc()
+                .and_then(quickai_core::models::check)
+                .map(|c| c.cannot.clone())
+                .unwrap_or_default();
+            let build = quickai_core::added::Build {
+                from: Some((Api::HuggingFace, repo.clone())),
+                files: Vec::new(),
+                license: None,
+            };
+            self.cannot_run = Some(super::added::Cannot {
+                title: build.title(),
+                repo: Some(repo),
+                why,
+            });
         }
     }
 
@@ -354,9 +403,12 @@ impl App {
                 .is_some_and(|have| super::catalog_view::installed(offer, have, &[]))
         };
         let ram = self.ram_for_fit();
+        let name = self.engine_name();
         let look = RowLook {
+            from_drive: self.checks_models().then_some(name.as_str()),
             installed: &installed_fn,
-            here_then: here_then.as_deref(),
+            // what is added to an engine's list is added on this computer
+            here_then: here_then.as_deref().filter(|_| !self.checks_models()),
             ram,
             busy,
             bundles: &bundle_labels,
@@ -574,8 +626,13 @@ impl App {
         self.lookup.size = size;
         self.lookup.kind = kind;
         self.lookup.order = Some(order);
-        if let Some(fetch) = chosen {
-            self.fetch_offer(&fetch, ui.ctx());
+        match chosen {
+            // an engine that runs only a few models is asked about this build first (C242)
+            Some(Fetch::Files(download)) if self.checks_models() => {
+                self.add_found(&download, ui.ctx())
+            }
+            Some(fetch) => self.fetch_offer(&fetch, ui.ctx()),
+            None => {}
         }
         if let Some(fetch) = chosen_here {
             self.fetch_here_then_copy(&fetch, ui.ctx());

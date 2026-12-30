@@ -563,6 +563,7 @@ fn texts(registry: &Registry, severity: Severity) -> Vec<String> {
 
 fn library(site: &str) -> CompiledLookup {
     CompiledLookup {
+        mirror: None,
         id: "library".into(),
         kind: LookupKind::OllamaLibrary {
             site: site.into(),

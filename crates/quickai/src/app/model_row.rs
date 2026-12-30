@@ -40,6 +40,9 @@ pub(super) struct RowLook<'a> {
     /// The computer QuickAI sets up that Get downloads to, when one is shown (C228): the ▾ also offers to download
     /// here and copy it there, for a computer that cannot reach the internet.
     pub here_then: Option<&'a str>,
+    /// The engine that reads what the memory does not hold from the drive while it runs (Strata): a model that is too big
+    /// for another is a slower one for it.
+    pub from_drive: Option<&'a str>,
 }
 
 /// One row: the model, the offer its Get button fetches and the ones its ▾ lists, and what it says.
@@ -95,9 +98,10 @@ pub(super) fn fit_of(offer: &Offer, ram: u64) -> Option<Fit> {
 }
 
 /// The words and colour of a fit.
-fn fit_words(fit: Fit) -> (&'static str, Color32) {
+fn fit_words(fit: Fit, from_drive: Option<&str>) -> (&'static str, Color32) {
     let p = theme::palette();
     match fit {
+        Fit::TooBig if from_drive.is_some() => ("Slower", p.warn),
         Fit::Comfortable => ("Fits", p.ok),
         Fit::Tight => ("Tight", p.warn),
         Fit::TooBig => ("Too big", p.bad),
@@ -105,8 +109,14 @@ fn fit_words(fit: Fit) -> (&'static str, Color32) {
 }
 
 /// What the hover of a size says of its fit.
-fn fit_sentence(fit: Option<Fit>, ram: u64) -> String {
+fn fit_sentence(fit: Option<Fit>, ram: u64, from_drive: Option<&str>) -> String {
     let memory = hardware::format_bytes(ram);
+    if let (Some(Fit::TooBig), Some(engine)) = (fit, from_drive) {
+        return format!(
+            "It is more than this computer's memory ({memory}) holds: {engine} reads part of it from the drive while \
+             it runs, which is slower."
+        );
+    }
     match fit {
         Some(Fit::Comfortable) => format!("It fits in this computer's memory ({memory})."),
         Some(Fit::Tight) => {
@@ -424,7 +434,7 @@ pub(super) fn show(
         );
     }
     if let Some(fit) = fit {
-        let (words, color) = fit_words(fit);
+        let (words, color) = fit_words(fit, look.from_drive);
         painter.circle_filled(Pos2::new(fit_left + 4.0, fit_mid), 3.5, color);
         painter.text(
             Pos2::new(fit_left + 13.0, fit_mid),
@@ -521,7 +531,7 @@ pub(super) fn show(
             fg,
         );
         let mut hover = row.main.hover.clone();
-        let said = fit_sentence(fit, look.ram);
+        let said = fit_sentence(fit, look.ram, look.from_drive);
         if !said.is_empty() {
             hover = format!("{hover} {said}");
         }
@@ -692,7 +702,7 @@ fn size_menu(ui: &mut egui::Ui, row: &Row<'_>, look: &RowLook<'_>) -> Option<(Fe
                     p.ok,
                 );
             } else if let Some(fit) = fit_of(offer, look.ram) {
-                let (fit_said, color) = fit_words(fit);
+                let (fit_said, color) = fit_words(fit, look.from_drive);
                 painter.circle_filled(Pos2::new(status_x - 52.0, rect.center().y), 3.5, color);
                 painter.text(
                     Pos2::new(status_x - 44.0, rect.center().y),
@@ -737,7 +747,7 @@ fn size_menu(ui: &mut egui::Ui, row: &Row<'_>, look: &RowLook<'_>) -> Option<(Fe
                 }
             }
         }
-        let said = fit_sentence(fit_of(offer, look.ram), look.ram);
+        let said = fit_sentence(fit_of(offer, look.ram), look.ram, look.from_drive);
         if !said.is_empty() {
             hover = format!("{hover} {said}");
         }

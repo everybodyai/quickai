@@ -337,6 +337,7 @@ fn p3_v03b_a_file_is_skipped_for_what_it_is_and_not_for_what_its_repository_is_c
     let rules = owned(&r, "llamacpp", "hub");
     let files = |list: &[(&str, u64)]| Candidate {
         origin: Origin::Hub {
+            api: quickai_core::lookup::site::Api::HuggingFace,
             site: "https://hub.example".into(),
             repo: "x/Qwen3.8-27B-iMatrix-NVFP4-MTP-GGUF".into(),
             revision: "main".into(),
@@ -414,6 +415,7 @@ fn p3_v04_a_file_that_names_no_quantization_is_told_by_what_is_not_the_same_in_t
     // two files that say the same quantization are told by their names
     let twice = Candidate {
         origin: Origin::Hub {
+            api: quickai_core::lookup::site::Api::HuggingFace,
             site: "https://hub.example".into(),
             repo: "a/b".into(),
             revision: "main".into(),
@@ -440,6 +442,7 @@ fn p3_v04_a_file_that_names_no_quantization_is_told_by_what_is_not_the_same_in_t
     ] {
         let none = Candidate {
             origin: Origin::Hub {
+                api: quickai_core::lookup::site::Api::HuggingFace,
                 site: "https://hub.example".into(),
                 repo: "a/b".into(),
                 revision: "main".into(),
@@ -574,6 +577,7 @@ fn p3_v06_the_recorded_answers_of_hugging_face_are_read_into_candidates() {
     assert_eq!(candidate.likes, Some(qwen.likes));
     match &candidate.origin {
         Origin::Hub {
+            api: _,
             site,
             repo,
             revision,

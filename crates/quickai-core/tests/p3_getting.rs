@@ -646,10 +646,13 @@ fn p3_q04b_the_look_up_of_comfyui_says_its_pipelines_what_it_offers_by_itself_an
         ("words = [\"text  encoder\"]", "is not a few plain words"),
         ("words = [\"a:b\"]", "is not a few plain words"),
         ("words = [5]", "is not a few plain words"),
-        ("words = [\"a\",\"b\",\"c\",\"d\",\"e\"]", "at most four"),
+        (
+            "words = [\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\"]",
+            "at most eight",
+        ),
         (
             "words = \"encoder\"",
-            "is not a list of at most four searches",
+            "is not a list of at most eight searches",
         ),
     ] {
         let found = errors(lookup, false);

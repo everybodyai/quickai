@@ -103,6 +103,14 @@ impl App {
                 }
                 body
             }),
+            PendingDelete::Added { name, own, .. } => (
+                "Remove model?".to_string(),
+                if *own {
+                    format!("Remove \"{name}\" from the list? Your own file stays where it is.")
+                } else {
+                    format!("Remove \"{name}\" from the list and delete its files? This can't be undone.")
+                },
+            ),
             PendingDelete::Listed { name } => (
                 "Remove model?".to_string(),
                 format!(
@@ -126,6 +134,12 @@ impl App {
             },
         };
 
+        // the button says what the question does: a file of the person's own is not deleted
+        let button = match pending {
+            PendingDelete::Added { .. } => "Remove",
+            _ => "Delete",
+        };
+
         let mut confirmed = false;
         let mut cancelled = false;
         let modal = egui::Modal::new(egui::Id::new("confirm_delete_modal")).show(ctx, |ui| {
@@ -138,7 +152,7 @@ impl App {
                 if ui.button("Cancel").clicked() {
                     cancelled = true;
                 }
-                if ui.button("Delete").clicked() {
+                if ui.button(button).clicked() {
                     confirmed = true;
                 }
             });
@@ -163,6 +177,7 @@ impl App {
                 Some(PendingDelete::Unfinished { label, dir }) => {
                     self.start_delete(label, dir, true, ctx);
                 }
+                Some(PendingDelete::Added { id, .. }) => self.remove_added(&id),
                 Some(PendingDelete::Listed { name }) => {
                     self.remove_listed_model(&name, ctx);
                 }

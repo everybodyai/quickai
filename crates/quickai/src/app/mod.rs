@@ -25,6 +25,7 @@ use values::FieldValues;
 mod about_window;
 mod acquire;
 mod add_model;
+mod added;
 mod api_info;
 mod capabilities;
 mod catalog_view;
@@ -185,6 +186,11 @@ pub struct App {
     /// The preparation of a configuration of the engine's list that is going (C238 S3c), and the last that failed.
     preparing: Option<prepare::Preparing>,
     prepare_failed: Option<(String, String)>,
+    /// The check whether the engine runs a build the person found (C242), and the last one it does not run.
+    adding: Option<Job<added::Found>>,
+    cannot_run: Option<added::Cannot>,
+    /// The model of the engine's list the page is to show open, once.
+    list_open: Option<String>,
     /// The memory of this computer's largest card, asked of its driver for the page of an engine's list.
     list_card: engine_list::CardProbe,
     /// What the models area of an engine that runs on its own holds besides its models: the folder a
@@ -409,6 +415,12 @@ enum PendingDelete {
         label: String,
         dir: PathBuf,
     },
+    /// A build the person added to the engine's list; `own`: made of files of theirs, which stay.
+    Added {
+        id: String,
+        name: String,
+        own: bool,
+    },
     /// A model an engine keeps and lists by name, removed by asking the engine.
     Listed {
         name: String,
@@ -569,6 +581,9 @@ impl App {
             list_getting: None,
             preparing: None,
             prepare_failed: None,
+            adding: None,
+            cannot_run: None,
+            list_open: None,
             list_card: engine_list::CardProbe::default(),
             lookup: LookupView::default(),
             catalog: catalog_view::CatalogView::default(),
@@ -1173,6 +1188,7 @@ impl eframe::App for App {
         }
         self.poll_download();
         self.poll_preparing(ui.ctx());
+        self.poll_adding(ui.ctx());
         self.poll_lookup();
         self.poll_runtime_manager();
         self.poll_companion(ui.ctx());

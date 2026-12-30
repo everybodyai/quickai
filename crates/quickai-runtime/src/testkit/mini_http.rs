@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+#[derive(Clone, Debug)]
 pub struct Request {
     pub method: String,
     /// The path with its query, as sent.

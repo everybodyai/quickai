@@ -12,6 +12,7 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod acquire;
+pub mod added;
 pub mod advice;
 pub mod api_info;
 pub mod chat;
