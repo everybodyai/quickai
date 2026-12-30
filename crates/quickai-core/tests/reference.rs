@@ -173,12 +173,16 @@ framing = ["sse", "ndjson", "json"]
 delta = ["/d"]
 final = ["/f"]
 error = ["/e"]
+tools = "/tools"
+calls = ["/calls"]
+call_more = ["/more"]
 
 [api.decode.chat]
 messages = "/messages"
 role = "/role"
 content = "/content"
 skip_roles = ["system"]
+tool_roles = ["tool"]
 images = "/images"
 
 [api.decode.chat.parts]
@@ -199,6 +203,14 @@ paths = ["/complete"]
 [api.decode]
 framing = ["json"]
 prompt = "/prompt"
+
+[[api]]
+id = "acme.tools"
+paths = ["/tools"]
+
+[api.decode]
+framing = ["json"]
+messages = true
 
 [[model_type]]
 id = "vision"

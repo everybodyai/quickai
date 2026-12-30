@@ -230,12 +230,15 @@ framing = ["sse", "json"]
 delta = ["/choices/0/delta/content"]
 final = ["/choices/0/message/content"]
 error = ["/error"]
+tools = "/tools"
+calls = ["/choices/0/delta/tool_calls", "/choices/0/message/tool_calls"]
 
 [api.decode.chat]
 messages = "/messages"
 role = "/role"
 content = "/content"
 skip_roles = ["system"]
+tool_roles = ["tool"]
 parts = { type = "/type", text = "/text" }
 
 # What the API panel shows: the first example whose `when` holds, with this engine's address and the
@@ -327,6 +330,9 @@ framing = ["sse", "json"]
 delta = ["/delta/text"]
 final = ["/content/0/text"]
 error = ["/error/message", "/error"]
+tools = "/tools"
+calls = ["/content_block", "/content"]
+call_more = ["/delta/partial_json"]
 
 [api.decode.chat]
 messages = "/messages"
@@ -387,6 +393,17 @@ delta = ["/content"]
 final = ["/content"]
 error = ["/error"]
 
+# The tools of llama.cpp's own chat page: the page asks what they are (GET) and has one run (POST), and llama-server
+# talks to the MCP servers itself. Not a conversation: the Live tab shows the messages.
+[[api]]
+id = "llamacpp.tools"
+paths = ["/tools"]
+
+[api.decode]
+framing = ["json"]
+messages = true
+error = ["/error"]
+
 # ---- Ollama's own -----------------------------------------------------------------------------------------
 # A reply streams as one JSON object per line (`application/x-ndjson`) unless the request says
 # `"stream": false`. A request with no prompt (or no messages) is a load or an unload: it goes
@@ -401,12 +418,15 @@ framing = ["ndjson", "json"]
 delta = ["/message/content"]
 final = ["/message/content"]
 error = ["/error"]
+tools = "/tools"
+calls = ["/message/tool_calls"]
 
 [api.decode.chat]
 messages = "/messages"
 role = "/role"
 content = "/content"
 skip_roles = ["system"]
+tool_roles = ["tool"]
 images = "/images"              # base64 images in a message are listed as attachments
 
 [[api]]

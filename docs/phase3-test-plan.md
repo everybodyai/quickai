@@ -256,6 +256,8 @@ The proxy in front of the fake Ollama. D01 and D07 hold today: the OpenAI shape 
 | D15 | 3.6 | ready | **Past the first 8 MiB, the body goes on to the engine as it arrives** (C230): with the client holding back its last 64 KiB for 2 s, the byte after the first 8 MiB reaches the engine before the client sends them. | `p3/proxy.rs` |
 | D16 | 3.6 | ready | **QuickAI's own chat sends a picture of 12 MB with Live traffic on, and is answered** (C230): its request of 16.8 MB reaches the engine whole, through the gateway. | `app/chat.rs` |
 | D17 | 3.6 | ready | **The pictures and sounds tools gave are listed in the Live tab as a person's are** (C229): a request whose last message carries them after the tool messages is shown with that message's words and the attachments `🖼 image` and `🔊 audio`. | `proxy.rs` |
+| D18 | 3.6 | ready | **The tools offered, the tools asked for and what a tool gave back are told** (C245): a request with `tools` names them, a streamed reply that asks for one gives its name and its arguments, joined from their pieces, and a request that ends with a tool's result is said to come from a tool. | `p3/proxy.rs` |
+| D19 | 3.6 | ready | **The tools of llama.cpp's own chat page are messages of their own** (C245): `GET /tools` that is answered and `POST /tools` are told with the whole of both; a `GET /tools` refused, as it is without MCP servers, is not told. | `p3/proxy.rs` |
 
 ### E. The Ollama engine as shipped: document, planner, form, settings (WP3.7, 3.12)
 
@@ -1153,6 +1155,10 @@ Asked for on 2026-10-23 ("Lets stick to classic, but lets turn things around a b
 | I96 | 4.22 | ready | **Parakeet is suggested for the languages it knows, and another model for the rest** (C241). For each of its 25 languages it is suggested over Whisper base and small and over Omnilingual, and over Whisper large turbo for Maltese and Estonian alone. In use for a language it does not know, the model named for that language is suggested, else Whisper small, else Omnilingual for a language Whisper does not know; the page's sentence is true of the model in use. | `voice/settings.rs`; quickai_test TC-VOI-016 |
 | I97 | 4.22 | ready | **The speech model loads as someone begins to talk, and is let go when it is not used** (C243). With a stand-in program: asked to prepare, it starts with nothing written down yet; asked again, no second one starts; what is said is written by that same program; with nothing written down for a while it is told to end, and the next recording starts it again. A program that cannot be started is not spoken of until there is something to write down. | `voice/transcribe.rs` |
 | I98 | 4.22 | ready | **What speaks and hears ends with QuickAI, however QuickAI ends** (C243; Linux and Windows). A program that never looks at its input, started from a thread that ends at once, goes on while QuickAI runs, and ends when QuickAI is closed and when it is killed. | `runtime/process.rs` |
+| I99 | 4.22 | ready | **Every message between QuickAI and an MCP server is told to who watches** (C245): `initialize`, `tools/list` and `tools/call` with what was sent and what came back, the notifications, what the server asks or says by itself, and a server that failed to start. | `runtime/mcp_client.rs` |
+| I99b | 4.22 | ready | **What is told of an MCP server never holds its keys**: its command's environment, the headers and the address are in none of the messages. | `runtime/mcp_client.rs` |
+| I100 | 4.22 | ready | **The first messages of a server are shown whenever Live traffic is turned on** (C245): they are kept while the server runs, shown once, and shown again after a Start empties the tab; with Live traffic off nothing after them is kept. | `app/tools.rs` |
+| I101 | 4.22 | ready | **The Live tab shows the MCP servers' messages and the tools** (C245): a row `MCP: name` for each server, the tools offered to the model and the whole messages folded, what the model asks for with its arguments, and Copy with all of it. | `app/live_traffic.rs` |
 
 ### N. llama.cpp must not change
 
@@ -1166,7 +1172,7 @@ Phase 3 touches the supervisor, the installer, the feed and the proxy that llama
 | N04 | - | spec | Every `cfg` branch compiles for Windows and macOS: `quickai-core` is checked here for `x86_64-pc-windows-gnu`; the application crate by CI for Windows and by a release's build for macOS. | — |
 | N05 | - | spec | `cargo test --workspace` uses the network only in the tests that say so, and those pass when GitHub's anonymous allowance is used up (R08, the llama.cpp feed test). | — |
 
-**Counts** (`ready` / `red` / `manual` / `spec`): 839 / 0 / 20 / 5 (total 864). The test kit has 29 tests of its own and the Python fake
+**Counts** (`ready` / `red` / `manual` / `spec`): 845 / 0 / 20 / 5 (total 870). The test kit has 29 tests of its own and the Python fake
 22, none of them in the table (they are tests of the tests); the ready tests of the table are the ones that
 describe the application.
 

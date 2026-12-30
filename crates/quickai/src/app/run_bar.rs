@@ -147,6 +147,7 @@ impl App {
         self.run_reached_running = false;
         self.log_lines.clear();
         self.traffic.clear();
+        self.tools.say_hello_again();
         self.selected_session = None;
         // on another computer, the tunnel first: the run starts when it is open
         if remote {

@@ -203,6 +203,13 @@ For llama.cpp's chat page, the log below the page (the log button in the toolbar
 working server reports `MCP warmup: 'files' discovered 14 tools`, while `invalid argument: --mcp-servers-config` means
 that the llama.cpp build is too old for MCP servers (choose a newer one under **Settings → Program**).
 
+**To see every message,** turn on **Show live conversation traffic** under **Settings → General** and open the **Live
+traffic** tab at the bottom of the window. Each server has a row there, `MCP: name`: what QuickAI asked it and what it
+answered, starting with `initialize` (its abilities) and `tools/list` (its tools), then each `tools/call`. The model's
+rows show the tools it was offered, the ones it asked for and what it was given back. **Show the whole message** shows
+a message as it was sent, without your keys. For llama.cpp's own chat page, the tab shows what the page asks for and
+what it gets; llama-server talks to the servers itself, and those messages are not shown.
+
 To query a server at an address yourself, run the following in a terminal, with its address at the end:
 
 ```bash

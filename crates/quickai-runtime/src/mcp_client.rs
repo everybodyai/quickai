@@ -13,7 +13,8 @@ use crossbeam_channel::{Receiver, RecvTimeoutError};
 use quickai_core::mcp::{Reach, Server};
 use serde_json::{json, Value as Json};
 
-use crate::mcp_bridge::{answer_to, exchange, Session};
+use crate::mcp_bridge::{exchange, Session};
+use crate::mcp_watch::{Seer, Watch};
 use crate::runtime::process::Daemon;
 
 /// How long a server may take to answer that it is there: `npx` and `uvx` fetch a server the first time it is started.
@@ -42,6 +43,8 @@ pub struct Client {
     next_id: u64,
     /// The server said it offers resources: a file one of its tools links to can be read (`resources/read`).
     reads: bool,
+    /// Told of each message, for the Live traffic tab.
+    seer: Seer,
 }
 
 enum Transport {
@@ -62,8 +65,20 @@ enum Transport {
 impl Client {
     /// Starts `server` and says hello: the server is ready for `tools` and `call`, or why not.
     pub fn start(server: &Server) -> Result<Client, String> {
+        Client::start_watched(server, None)
+    }
+
+    /// The same, with `watch` told of every message between QuickAI and the server.
+    pub fn start_watched(server: &Server, watch: Option<Watch>) -> Result<Client, String> {
+        let seer = Seer::new(&server.name, watch);
         let transport = match &server.reach {
-            Reach::Command { command, args, env } => spawn(command, args, env)?,
+            Reach::Command { command, args, env } => {
+                spawn(command, args, env).inspect_err(|why| {
+                    // no message was sent: what is shown is that it did not start
+                    let id = seer.asked(false, "start", &Json::Null, true);
+                    seer.failed(id, why);
+                })?
+            }
             Reach::Url { url, headers } => Transport::Http {
                 agent: ureq::Agent::config_builder()
                     .http_status_as_error(false)
@@ -80,6 +95,7 @@ impl Client {
             transport,
             next_id: 1,
             reads: false,
+            seer,
         };
         let hello = client.request(
             "initialize",
@@ -156,29 +172,56 @@ impl Client {
         let id = self.next_id;
         self.next_id += 1;
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        let seen = self.seer.asked(false, method, &message, true);
+        let seer = &self.seer;
         let answer = match &mut self.transport {
             Transport::Http {
                 agent,
                 url,
                 headers,
                 session,
-            } => answer_to(agent, url, headers, session, &message)?,
+            } => exchange(
+                agent,
+                url,
+                headers,
+                session,
+                &message.to_string(),
+                Some(&json!(id)),
+            )
+            .and_then(|said| {
+                let mut answer = None;
+                for one in said {
+                    if one.get("id") == message.get("id") {
+                        answer = answer.or(Some(one));
+                    } else if let Some(method) = one.get("method").and_then(Json::as_str) {
+                        seer.asked(true, method, &one, false);
+                    }
+                }
+                answer.ok_or_else(|| "the server did not answer".to_string())
+            }),
             Transport::Stdio {
                 input,
                 lines,
                 errors,
                 ..
-            } => {
-                send_line(input, &message)?;
-                wait_for(id, input, lines, errors, timeout)?
-            }
-        };
-        Ok(answer.get("result").cloned().unwrap_or(Json::Null))
+            } => send_line(input, &message)
+                .and_then(|()| wait_for(id, input, lines, errors, timeout, seer)),
+        }
+        .inspect_err(|why| seer.failed(seen, why))?;
+        seer.answered(seen, method, &answer);
+        match answer.get("error") {
+            Some(error) => Err(error
+                .get("message")
+                .and_then(Json::as_str)
+                .map_or_else(|| error.to_string(), str::to_string)),
+            None => Ok(answer.get("result").cloned().unwrap_or(Json::Null)),
+        }
     }
 
     /// A notification: nothing is answered.
     fn notify(&mut self, method: &str) -> Result<(), String> {
         let message = json!({ "jsonrpc": "2.0", "method": method });
+        self.seer.asked(false, method, &message, false);
         match &mut self.transport {
             Transport::Http {
                 agent,
@@ -278,13 +321,14 @@ fn send_line(input: &mut ChildStdin, message: &Json) -> Result<(), String> {
 }
 
 /// Waits for the answer to the request `id`; a request the server makes meanwhile is answered (it is asked nothing
-/// QuickAI offers), and a notification is passed over.
+/// QuickAI offers), and a notification is passed over; `seer` is told of both. The answer may be an error of the server's.
 fn wait_for(
     id: u64,
     input: &mut ChildStdin,
     lines: &Receiver<Json>,
     errors: &Arc<Mutex<VecDeque<String>>>,
     timeout: Duration,
+    seer: &Seer,
 ) -> Result<Json, String> {
     let deadline = std::time::Instant::now() + timeout;
     loop {
@@ -315,16 +359,13 @@ fn wait_for(
                 } else {
                     json!({ "jsonrpc": "2.0", "id": asked, "error": { "code": -32601, "message": "not offered" } })
                 };
+                let seen = seer.asked(true, method, &message, true);
+                seer.answered(seen, method, &reply);
                 send_line(input, &reply)?;
             }
-            (Some(answered), None) if answered.as_u64() == Some(id) => {
-                if let Some(error) = message.get("error") {
-                    return Err(error
-                        .get("message")
-                        .and_then(Json::as_str)
-                        .map_or_else(|| error.to_string(), str::to_string));
-                }
-                return Ok(message);
+            (Some(answered), None) if answered.as_u64() == Some(id) => return Ok(message),
+            (None, Some(method)) => {
+                seer.asked(true, method, &message, false);
             }
             _ => {}
         }
@@ -702,5 +743,200 @@ for line in sys.stdin:
         };
         let why = Client::start(&server).err().unwrap();
         assert!(why.contains("could not be started"), "{why}");
+    }
+
+    /// A watch that writes down what it is told, one line a message, and whether it wants to be told.
+    fn written(on: Arc<std::sync::atomic::AtomicBool>) -> (Watch, Arc<Mutex<Vec<String>>>) {
+        use crate::events::TrafficEvent;
+        let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = lines.clone();
+        let watch = Watch {
+            wants: Arc::new(move || on.load(std::sync::atomic::Ordering::Relaxed)),
+            tell: Arc::new(move |event| {
+                let line = match event {
+                    TrafficEvent::McpAsked {
+                        server,
+                        from_server,
+                        method,
+                        answer_comes,
+                        whole,
+                        ..
+                    } => format!(
+                        "{} {server} {method}{}{}",
+                        if from_server { "<-" } else { "->" },
+                        if answer_comes { "?" } else { "" },
+                        if whole.is_some() { "" } else { " (no message)" },
+                    ),
+                    TrafficEvent::McpAnswered { words, .. } => match words {
+                        Ok(words) => format!("   {words}"),
+                        Err(why) => format!("   error: {why}"),
+                    },
+                    other => panic!("{other:?}"),
+                };
+                kept.lock().unwrap().push(line);
+            }),
+        };
+        (watch, lines)
+    }
+
+    /// I99 (C245): every message between QuickAI and a server is told, in the order it was said: the hello with what the
+    /// server can do, its tools, a tool that runs, and what the server asks or says on its own; nothing while it is not
+    /// wanted; and a server that does not start says why.
+    #[cfg(unix)]
+    #[test]
+    fn p3_i99_every_message_between_quickai_and_a_server_is_told() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let Some(python) = ["python3", "python"]
+            .into_iter()
+            .find(|p| Command::new(p).arg("--version").output().is_ok())
+        else {
+            return; // no Python on this computer: nothing to start the server with
+        };
+        let dir = crate::testkit::scratch("i99");
+        let script = dir.join("server.py");
+        std::fs::write(
+            &script,
+            r#"import json, sys
+def say(m): print(json.dumps({"jsonrpc": "2.0", **m}), flush=True)
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("method") == "initialize":
+        say({"id": m["id"], "result": {"capabilities": {"tools": {}, "logging": {}}, "serverInfo": {"name": "t", "version": "3"}}})
+    elif m.get("method") == "tools/list":
+        say({"id": "s1", "method": "roots/list"})
+        assert json.loads(sys.stdin.readline())["result"] == {"roots": []}
+        say({"id": m["id"], "result": {"tools": [{"name": "echo"}]}})
+    elif m.get("method") == "tools/call" and m["params"]["name"] == "echo":
+        say({"method": "notifications/message", "params": {"level": "info", "data": "working on it"}})
+        say({"id": m["id"], "result": {"content": [{"type": "text", "text": "done"}]}})
+    elif m.get("method") == "tools/call":
+        say({"id": m["id"], "error": {"code": -32602, "message": "no such tool"}})
+"#,
+        )
+        .unwrap();
+        let server = |command: &str| Server {
+            name: "files".into(),
+            reach: Reach::Command {
+                command: command.into(),
+                args: vec![script.display().to_string()],
+                env: BTreeMap::new(),
+            },
+            disabled: false,
+        };
+        let on = Arc::new(AtomicBool::new(true));
+        let (watch, lines) = written(on.clone());
+        let take = || std::mem::take(&mut *lines.lock().unwrap());
+        let mut client = Client::start_watched(&server(python), Some(watch.clone())).unwrap();
+        client.tools().unwrap();
+        assert_eq!(
+            take(),
+            [
+                "-> files initialize?",
+                "   t 3. It offers: logging, tools.",
+                "-> files notifications/initialized",
+                "-> files tools/list?",
+                "<- files roots/list?",
+                "   None are named.",
+                "   1 tool: echo",
+            ]
+        );
+        client.call("echo", &json!({})).unwrap();
+        assert_eq!(client.call("nope", &json!({})).unwrap_err(), "no such tool");
+        assert_eq!(
+            take(),
+            [
+                "-> files tools/call?",
+                "<- files notifications/message",
+                "   done",
+                "-> files tools/call?",
+                "   error: no such tool",
+            ]
+        );
+        on.store(false, Ordering::Relaxed);
+        client.call("echo", &json!({})).unwrap();
+        assert!(take().is_empty(), "told while it was not wanted");
+
+        on.store(true, Ordering::Relaxed);
+        let why = Client::start_watched(&server("/nowhere/server"), Some(watch))
+            .err()
+            .unwrap();
+        assert_eq!(
+            take(),
+            [
+                "-> files start? (no message)".to_string(),
+                format!("   error: {why}")
+            ]
+        );
+    }
+
+    /// The same for a server at an address, whose answer comes in a stream after what it says on its own.
+    #[test]
+    fn p3_i99b_the_messages_of_a_server_at_an_address_are_told_too_and_its_key_is_not() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/mcp?key=s3cret", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let answer = |kind: &str, body: &str| {
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+            };
+            for answer in [
+                answer("application/json", r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"tools":{}}}}"#),
+                "HTTP/1.1 202 Accepted\r\nconnection: close\r\ncontent-length: 0\r\n\r\n".to_string(),
+                answer(
+                    "text/event-stream",
+                    "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"message\":\"half\"}}\n\n\
+                     data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}\n\n",
+                ),
+            ] {
+                let Ok((stream, _)) = listener.accept() else { return };
+                let mut reader = BufReader::new(stream);
+                let (mut length, mut line) = (0, String::new());
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap_or(0);
+                    }
+                    line.clear();
+                }
+                let _ = reader.read_exact(&mut vec![0; length]);
+                let _ = reader.get_mut().write_all(answer.as_bytes());
+            }
+        });
+        let (mut watch, lines) = written(Arc::new(std::sync::atomic::AtomicBool::new(true)));
+        let shown: Arc<Mutex<String>> = Arc::default();
+        let (tell, all) = (watch.tell.clone(), shown.clone());
+        watch.tell = Arc::new(move |event| {
+            all.lock().unwrap().push_str(&format!("{event:?}"));
+            tell(event);
+        });
+        let server = Server {
+            name: "wiki".into(),
+            reach: Reach::Url {
+                url,
+                headers: BTreeMap::from([(
+                    "authorization".to_string(),
+                    "Bearer s3cret".to_string(),
+                )]),
+            },
+            disabled: false,
+        };
+        Client::start_watched(&server, Some(watch))
+            .unwrap()
+            .tools()
+            .unwrap();
+        assert_eq!(
+            *lines.lock().unwrap(),
+            [
+                "-> wiki initialize?",
+                "   It offers: tools.",
+                "-> wiki notifications/initialized",
+                "-> wiki tools/list?",
+                "<- wiki notifications/progress",
+                "   No tools.",
+            ]
+        );
+        assert!(!shown.lock().unwrap().contains("s3cret"), "a key is shown");
     }
 }

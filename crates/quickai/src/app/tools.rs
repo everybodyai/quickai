@@ -9,12 +9,15 @@
 //! servers; what the person said of each tool is kept in the settings (`settings::TOOL_PERMISSIONS_KEY`).
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
 use quickai_core::mcp::{self, Server};
+use quickai_runtime::events::TrafficEvent;
 use quickai_runtime::mcp_client::{Client, Tool, ToolOutput};
+use quickai_runtime::mcp_watch::Watch;
 use serde_json::{json, Value as Json};
 
 use super::chat::{CallState, Fate, ToolCall, Turn};
@@ -78,6 +81,17 @@ enum Event {
         ticket: u64,
         result: Result<ToolOutput, String>,
     },
+    /// What was said between QuickAI and a server, for the Live traffic tab.
+    Said { server: String, said: TrafficEvent },
+}
+
+/// What a server said when it started (what it can do, which tools it has), kept while it runs: it says it once, often
+/// before the Live traffic tab is looked at, and the tab is emptied at each Start of the engine.
+#[derive(Default)]
+struct Hello {
+    said: Vec<TrafficEvent>,
+    /// How many of them the tab has.
+    shown: usize,
 }
 
 /// A server's thread, as the window holds it: dropping it ends the thread, and the server's program with it.
@@ -92,6 +106,9 @@ pub struct Tools {
     workers: BTreeMap<String, Worker>,
     channel: Option<(Sender<Event>, Receiver<Event>)>,
     pub status: BTreeMap<String, ServerStatus>,
+    hello: BTreeMap<String, Hello>,
+    /// The Live traffic tab is on: what is said once a server has started is told too.
+    live: Arc<AtomicBool>,
     next_ticket: u64,
     /// Started (by the chat or the page of the servers): from then on a change of the list is followed.
     pub started: bool,
@@ -114,6 +131,7 @@ impl Tools {
             .retain(|name, worker| wanted.get(name) == Some(&worker.server));
         let running: Vec<String> = self.workers.keys().cloned().collect();
         self.status.retain(|name, _| running.contains(name));
+        self.hello.retain(|name, _| running.contains(name));
         for (name, server) in wanted {
             if self.workers.contains_key(&name) {
                 continue;
@@ -123,7 +141,8 @@ impl Tools {
                 Arc::new(move || ctx.request_repaint())
             };
             self.status.insert(name.clone(), ServerStatus::Starting);
-            let worker = spawn_worker(server, events.clone(), wake);
+            self.hello.insert(name.clone(), Hello::default());
+            let worker = spawn_worker(server, events.clone(), wake, self.live.clone());
             self.workers.insert(name, worker);
         }
         self.started = true;
@@ -145,12 +164,16 @@ impl Tools {
         Some(ticket)
     }
 
-    /// What the servers said since the last frame: their state is kept, the results of the calls come back.
-    fn poll(&mut self) -> Vec<(u64, Result<ToolOutput, String>)> {
+    /// What the servers said since the last frame: their state is kept, the results of the calls come back, and, with
+    /// the Live traffic tab on (`live`), what it is to show, in the order it was said.
+    #[allow(clippy::type_complexity)]
+    fn poll(&mut self, live: bool) -> (Vec<(u64, Result<ToolOutput, String>)>, Vec<TrafficEvent>) {
+        self.live.store(live, Ordering::Relaxed);
         let Some((_, events)) = &self.channel else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         let mut results = Vec::new();
+        let mut said_since = Vec::new();
         while let Ok(event) = events.try_recv() {
             match event {
                 Event::Status { server, status } => {
@@ -160,9 +183,33 @@ impl Tools {
                     }
                 }
                 Event::Result { ticket, result } => results.push((ticket, result)),
+                Event::Said { server, said } => {
+                    let starting = matches!(self.status.get(&server), Some(ServerStatus::Starting));
+                    match self.hello.get_mut(&server) {
+                        Some(hello) if starting => hello.said.push(said),
+                        _ => said_since.push(said),
+                    }
+                }
             }
         }
-        results
+        if !live {
+            return (results, Vec::new());
+        }
+        let mut show = Vec::new();
+        for hello in self.hello.values_mut() {
+            show.extend(hello.said[hello.shown..].iter().cloned());
+            hello.shown = hello.said.len();
+        }
+        show.append(&mut said_since);
+        (results, show)
+    }
+
+    /// The Live traffic tab was emptied for a new run: what the servers that go on running said when they started is
+    /// shown in it again.
+    pub(super) fn say_hello_again(&mut self) {
+        for hello in self.hello.values_mut() {
+            hello.shown = 0;
+        }
     }
 
     /// Whether a server is still starting.
@@ -179,6 +226,7 @@ fn spawn_worker(
     server: Server,
     events: Sender<Event>,
     wake: Arc<dyn Fn() + Send + Sync>,
+    live: Arc<AtomicBool>,
 ) -> Worker {
     let (commands, received) = crossbeam_channel::unbounded::<Command>();
     let given = server.clone();
@@ -188,10 +236,27 @@ fn spawn_worker(
             wake();
         };
         let name = given.name.clone();
-        let started = Client::start(&given).and_then(|mut client| {
+        // what is said while it starts is always told (the window keeps it), and the rest while the Live tab is on
+        let starting = Arc::new(AtomicBool::new(true));
+        let watch = Watch {
+            wants: {
+                let starting = starting.clone();
+                Arc::new(move || starting.load(Ordering::Relaxed) || live.load(Ordering::Relaxed))
+            },
+            tell: {
+                let (events, wake, server) = (events.clone(), wake.clone(), name.clone());
+                Arc::new(move |said| {
+                    let server = server.clone();
+                    let _ = events.send(Event::Said { server, said });
+                    wake();
+                })
+            },
+        };
+        let started = Client::start_watched(&given, Some(watch)).and_then(|mut client| {
             let tools = client.tools()?;
             Ok((client, tools))
         });
+        starting.store(false, Ordering::Relaxed);
         let (mut client, why) = match started {
             Ok((client, tools)) => {
                 tell(Event::Status {
@@ -494,7 +559,11 @@ impl App {
         {
             self.start_tools(ctx);
         }
-        for (ticket, result) in self.tools.poll() {
+        let (results, said) = self.tools.poll(self.enable_traffic_proxy);
+        for event in said {
+            self.apply_traffic_event(event);
+        }
+        for (ticket, result) in results {
             let found = self
                 .chat
                 .turns
@@ -2070,6 +2139,76 @@ for line in sys.stdin:
             .unwrap();
         assert!(plain.get("tools").is_none(), "{plain}");
         app.session.stop_blocking();
+    }
+
+    /// I100 (C245): with the Live traffic tab on, what QuickAI and an MCP server say is in it. What the server said when it
+    /// started is kept, so it is there when the tab is turned on later, and again after a Start empties the tab; with the
+    /// tab off, nothing said after that is kept.
+    #[cfg(unix)]
+    #[test]
+    fn p3_i100_what_quickai_and_a_server_say_is_in_the_live_tab_from_the_servers_start() {
+        let dir = scratch("i100");
+        let Some(echo) = echo_server(&dir) else {
+            return; // no Python on this computer to run the MCP server with
+        };
+        let mut app = app_with(&dir, "ollama", None, &[echo]);
+        let ctx = egui::Context::default();
+        let paths =
+            |app: &App| -> Vec<String> { app.traffic.iter().map(|t| t.path.clone()).collect() };
+        let hello = ["initialize", "notifications/initialized", "tools/list"];
+        let run = |app: &mut App, words: &str| {
+            let ticket = app
+                .tools
+                .call("echo", "say", json!({"words": words}))
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let (results, said) = app.tools.poll(app.enable_traffic_proxy);
+                said.into_iter().for_each(|e| app.apply_traffic_event(e));
+                if results.iter().any(|(t, _)| *t == ticket) {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "the tool never ran");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+
+        app.start_tools(&ctx);
+        until(&mut app, &ctx, "the server", |a| !a.tools.any_starting());
+        run(&mut app, "in private");
+        assert!(app.traffic.is_empty(), "shown with the tab off");
+
+        // turned on: the start is there, what was said meanwhile is not, and what follows is
+        app.enable_traffic_proxy = true;
+        frame(&mut app, &ctx);
+        assert_eq!(paths(&app), hello);
+        assert!(
+            app.traffic[0].response.contains("It offers: tools."),
+            "{}",
+            app.traffic[0].response
+        );
+        assert_eq!(app.traffic[2].response, "2 tools: say, count");
+        run(&mut app, "hi");
+        assert_eq!(paths(&app).last().map(String::as_str), Some("tools/call"));
+        let last = app.traffic.back().unwrap();
+        assert_eq!(
+            (last.prompt.as_deref(), last.response.as_str()),
+            (Some("Runs the tool say."), "HI!")
+        );
+        assert!(last
+            .asked_whole
+            .as_ref()
+            .unwrap()
+            .contains("\"words\": \"hi\""));
+        assert!(last.done && last.ended.is_some());
+        frame(&mut app, &ctx);
+        assert_eq!(app.traffic.len(), 4, "said twice");
+
+        // a new Start empties the tab, and the server, which goes on running, is in it again from its start
+        app.traffic.clear();
+        app.tools.say_hello_again();
+        frame(&mut app, &ctx);
+        assert_eq!(paths(&app), hello);
     }
 
     /// I52: Allow all tools on a card runs that call and every one after it without asking (Ask before a tool runs, off);

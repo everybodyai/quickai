@@ -995,12 +995,28 @@ fn decode(
         ("delta", &spec.delta),
         ("final", &spec.final_text),
         ("error", &spec.error),
+        ("calls", &spec.calls),
+        ("call_more", &spec.call_more),
     ] {
         for (i, p) in list.iter().enumerate() {
             ok &= pointer(&mut error, at.clone().key(key).index(i), p);
         }
     }
+    if let Some(p) = &spec.tools {
+        ok &= pointer(&mut error, at.clone().key("tools"), p);
+    }
     match (&spec.chat, &spec.prompt) {
+        _ if spec.messages => {
+            if spec.chat.is_some() || spec.prompt.is_some() {
+                error(
+                    at.clone(),
+                    "an API whose messages are shown as they are has no `prompt` and no `chat`"
+                        .to_string(),
+                    None,
+                );
+                ok = false;
+            }
+        }
         (Some(_), Some(_)) => {
             error(
                 at.clone(),
@@ -1052,6 +1068,7 @@ fn decode(
             role: c.role.clone(),
             content: c.content.clone(),
             skip_roles: c.skip_roles.clone(),
+            tool_roles: c.tool_roles.clone(),
             parts: c.parts.as_ref().map(|p| PartsShape {
                 kind: p.kind.clone(),
                 text: p.text.clone(),
@@ -1067,6 +1084,10 @@ fn decode(
         delta: spec.delta.clone(),
         final_text: spec.final_text.clone(),
         error: spec.error.clone(),
+        tools: spec.tools.clone(),
+        calls: spec.calls.clone(),
+        call_more: spec.call_more.clone(),
+        messages: spec.messages,
         chat,
     })
 }

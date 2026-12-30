@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Color32, CornerRadius, Margin, Stroke};
 
+use super::icons::{self, Icon};
 use super::theme::{self, Role};
 use super::{App, Tab, TrafficTurn};
 use crate::events::ServerState;
@@ -128,6 +129,7 @@ impl App {
                     self.selected_session = None;
                 }
                 for (i, key) in session_keys.iter().enumerate() {
+                    let who = who_is(session_keys, i);
                     let mine = || self.traffic.iter().filter(|t| &t.session == key);
                     let count = mine().count();
                     let preview = mine()
@@ -144,8 +146,8 @@ impl App {
                         .unwrap_or_default();
                     let last = mine().next_back().map(|t| t.ended.unwrap_or(t.started));
                     let row = Row {
-                        avatar: Some((i + 1, client_color(i, theme::is_dark()))),
-                        title: format!("Session {}", i + 1),
+                        title: who.name(),
+                        avatar: Some((who.clone(), client_color(i, theme::is_dark()))),
                         detail: format!(
                             "{count} message{} \u{b7} {}",
                             plural(count),
@@ -155,9 +157,14 @@ impl App {
                         live: mine().any(|t| !t.done),
                         selected: self.selected_session.as_deref() == Some(key.as_str()),
                     };
-                    if client_row(ui, &row)
-                        .on_hover_text(format!("Client at {key}"))
-                        .clicked()
+                    let hover = match &who {
+                        Who::Client(_) => format!("Client at {key}"),
+                        Who::Server(name) => format!(
+                            "What QuickAI and your MCP server {name} say to each other: what it can do, its tools, and \
+                             each tool that runs."
+                        ),
+                    };
+                    if client_row(ui, &row).on_hover_text(hover).clicked()
                     {
                         self.selected_session = Some(key.clone());
                     }
@@ -172,7 +179,7 @@ impl App {
         let shown = |t: &&TrafficTurn| selected.as_deref().is_none_or(|s| t.session == s);
         let number_of = |key: &str| session_keys.iter().position(|k| k == key);
         let which = match selected.as_deref().and_then(number_of) {
-            Some(i) => format!("Session {}", i + 1),
+            Some(i) => who_is(session_keys, i).name(),
             None => "All conversations".to_string(),
         };
         let nothing_to_copy = !self.traffic.iter().any(|t| shown(&t));
@@ -184,9 +191,10 @@ impl App {
             ui.label(egui::RichText::new("Live chat/completion traffic").strong())
                 .on_hover_text(
                     "Every chat/completion request hitting this model, from any client, shown as \
-                     it happens. Only chat/completion endpoints are shown here — other traffic \
-                     (the chat UI's own page assets, health checks, etc.) is relayed to \
-                     llama-server as normal but not logged.",
+                     it happens, with the tools it offers the model and the tools the model asks \
+                     for; and what QuickAI and your MCP servers say to each other. Other traffic \
+                     (the chat UI's own page assets, health checks, etc.) is passed on as normal \
+                     but not shown.",
                 );
             theme::chip(ui, &which, None);
             let copy = 60.0;
@@ -208,7 +216,7 @@ impl App {
                     self.traffic
                         .iter()
                         .filter(|t| shown(t))
-                        .map(|t| (t, number_of(&t.session).map(|i| i + 1))),
+                        .map(|t| (t, number_of(&t.session).map(|i| who_is(session_keys, i)))),
                 );
                 ui.ctx().copy_text(text);
             }
@@ -238,8 +246,9 @@ impl App {
                     for turn in self.traffic.iter().filter(|t| shown(t)) {
                         // with every client mixed together each exchange says whose it is
                         let tag = if selected.is_none() {
-                            number_of(&turn.session)
-                                .map(|i| (i + 1, client_color(i, theme::is_dark())))
+                            number_of(&turn.session).map(|i| {
+                                (who_is(session_keys, i), client_color(i, theme::is_dark()))
+                            })
                         } else {
                             None
                         };
@@ -363,10 +372,39 @@ impl App {
     }
 }
 
+/// Whose exchanges a row of the list has: a client's of the engine, by its number, or an MCP server's, by its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Who {
+    Client(usize),
+    Server(String),
+}
+
+impl Who {
+    fn name(&self) -> String {
+        match self {
+            Who::Client(number) => format!("Session {number}"),
+            Who::Server(name) => format!("MCP: {name}"),
+        }
+    }
+}
+
+/// Whose the session at `index` of `keys` is: the clients are numbered among themselves.
+fn who_is(keys: &[String], index: usize) -> Who {
+    match keys[index].strip_prefix("mcp ") {
+        Some(name) => Who::Server(name.to_string()),
+        None => Who::Client(
+            keys[..=index]
+                .iter()
+                .filter(|k| !k.starts_with("mcp "))
+                .count(),
+        ),
+    }
+}
+
 /// The face of a row of the list of clients.
 struct Row {
-    /// The number of the client and its colour; "All" has none.
-    avatar: Option<(usize, Color32)>,
+    /// Whose it is and its colour; "All" has none.
+    avatar: Option<(Who, Color32)>,
     title: String,
     detail: String,
     /// How long ago the client last did something, in a word or two.
@@ -404,16 +442,28 @@ fn client_row(ui: &mut egui::Ui, row: &Row) -> egui::Response {
     );
     let base = if row.selected { p.accent_soft } else { p.card };
     let mut left = rect.left() + 10.0;
-    if let Some((number, color)) = row.avatar {
+    if let Some((who, color)) = &row.avatar {
+        let color = *color;
         let centre = egui::pos2(left + 13.0, rect.center().y);
         painter.circle_filled(centre, 13.0, base.lerp_to_gamma(color, AVATAR_TINT));
-        painter.text(
-            centre,
-            egui::Align2::CENTER_CENTER,
-            number.to_string(),
-            egui::FontId::proportional(13.0),
-            client_ink(color, theme::is_dark()),
-        );
+        let ink = client_ink(color, theme::is_dark());
+        match who {
+            Who::Client(number) => {
+                painter.text(
+                    centre,
+                    egui::Align2::CENTER_CENTER,
+                    number.to_string(),
+                    egui::FontId::proportional(13.0),
+                    ink,
+                );
+            }
+            Who::Server(_) => icons::paint(
+                painter,
+                egui::Rect::from_center_size(centre, egui::vec2(15.0, 15.0)),
+                Icon::Wrench,
+                ink,
+            ),
+        }
         left += 26.0 + 10.0;
     }
     let right = rect.right() - 10.0;
@@ -503,9 +553,9 @@ fn client_ink(color: Color32, dark: bool) -> Color32 {
 }
 
 /// The small tag in front of an exchange that says whose it is: the client's number in its colour, and its name.
-fn client_tag(ui: &mut egui::Ui, number: usize, color: Color32) {
+fn client_tag(ui: &mut egui::Ui, who: &Who, color: Color32) {
     let p = theme::palette();
-    let text = format!("Session {number}");
+    let text = who.name();
     let font = egui::TextStyle::Small.resolve(ui.style());
     let ink = client_ink(color, theme::is_dark());
     let galley = ui.painter().layout_no_wrap(text, font, ink);
@@ -532,7 +582,7 @@ fn client_tag(ui: &mut egui::Ui, number: usize, color: Color32) {
 fn show_turn(
     ui: &mut egui::Ui,
     turn: &TrafficTurn,
-    tag: Option<(usize, Color32)>,
+    tag: Option<(Who, Color32)>,
     now: Instant,
     width: f32,
 ) {
@@ -541,8 +591,8 @@ fn show_turn(
     // at the end of the row when it fits, and on the next row when it does not
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        if let Some((number, color)) = tag {
-            client_tag(ui, number, color);
+        if let Some((who, color)) = &tag {
+            client_tag(ui, who, *color);
         }
         ui.label(
             egui::RichText::new(format!("{} {}", turn.method, turn.path))
@@ -550,7 +600,11 @@ fn show_turn(
                 .size(12.0)
                 .color(p.body),
         )
-        .on_hover_text("What the client asked of the server.");
+        .on_hover_text(match &turn.mcp {
+            None => "What the client asked of the server.".to_string(),
+            Some(mcp) if mcp.from_server => format!("What {} sent to QuickAI.", mcp.server),
+            Some(mcp) => format!("What QuickAI sent to {}.", mcp.server),
+        });
         ui.label(theme::muted(ago(
             now.saturating_duration_since(turn.started)
         )));
@@ -583,55 +637,68 @@ fn show_turn(
     });
     // what a bubble holds is measured first, so that it is as wide as its words (up to `width`) and is put where it goes
     let inner = (width - 2.0 * BUBBLE_PADDING).max(60.0);
-    let body = egui::TextStyle::Body.resolve(ui.style());
-    let small = egui::TextStyle::Small.resolve(ui.style());
-    if turn.prompt.is_some() || !turn.attachments.is_empty() {
-        let mut wide = 0.0_f32;
-        for attachment in &turn.attachments {
-            wide = wide.max(wrapped_width(
-                ui,
-                &format!("📎 {attachment}"),
-                small.clone(),
-                inner,
-            ));
-        }
-        if let Some(prompt) = &turn.prompt {
-            wide = wide.max(wrapped_width(ui, prompt, body.clone(), inner));
-        }
+    // what a client asked is on the right; so is what QuickAI says to an MCP server, and what the server sends is on the left
+    let asks_right = !turn.mcp.as_ref().is_some_and(|m| m.from_server);
+    let mut asked = Vec::new();
+    if let Some((names, list)) = &turn.tools {
+        asked.push(Piece::Fold(Fold {
+            id: egui::Id::new(("live_offered", turn.id)),
+            closed: offered_words(names),
+            open: offered_words(names),
+            text: list,
+        }));
+    }
+    for attachment in &turn.attachments {
+        asked.push(Piece::Note(format!("\u{1f4ce} {attachment}")));
+    }
+    if turn.from_tool {
+        asked.push(Piece::Note(FROM_TOOL.to_string()));
+    }
+    if let Some(prompt) = &turn.prompt {
+        asked.push(Piece::Words(prompt, p.text));
+    }
+    if let Some(whole) = &turn.asked_whole {
+        let alone = asked.is_empty();
+        asked.push(whole_message(("live_asked", turn.id), whole, alone));
+    }
+    if !asked.is_empty() {
         ui.add_space(4.0);
-        bubble(
+        pieces(
             ui,
-            true,
-            p.accent_soft,
-            Stroke::new(1.0, p.accent.gamma_multiply(0.7)),
-            wide,
-            |ui| {
-                for attachment in &turn.attachments {
-                    ui.label(theme::muted(format!("📎 {attachment}")));
-                }
-                if let Some(prompt) = &turn.prompt {
-                    ui.label(egui::RichText::new(prompt).color(p.text));
-                }
-            },
+            asks_right,
+            (
+                p.accent_soft,
+                Stroke::new(1.0, p.accent.gamma_multiply(0.7)),
+            ),
+            &asked,
+            false,
+            inner,
         );
     }
+    let error = turn.error.as_ref().map(|e| format!("error: {e}"));
+    let calls: Vec<(String, String)> = turn.calls.iter().map(call_words).collect();
+    let mut answered = Vec::new();
+    if !turn.response.is_empty() {
+        answered.push(Piece::Words(&turn.response, p.text));
+    }
+    for (title, arguments) in &calls {
+        answered.push(Piece::Words(title, p.text));
+        if !arguments.is_empty() {
+            answered.push(Piece::Code(arguments));
+        }
+    }
+    if let Some(error) = &error {
+        answered.push(Piece::Words(error, p.bad));
+    }
+    if let Some(whole) = &turn.answered_whole {
+        let alone = answered.is_empty();
+        answered.push(whole_message(("live_answered", turn.id), whole, alone));
+    }
     let waiting = !turn.done && turn.error.is_none();
-    if !turn.response.is_empty() || turn.error.is_some() || waiting {
-        let mut wide = if waiting { 34.0 } else { 0.0_f32 };
-        if !turn.response.is_empty() {
-            wide = wide.max(wrapped_width(ui, &turn.response, body.clone(), inner));
-        }
-        if let Some(err) = &turn.error {
-            wide = wide.max(wrapped_width(
-                ui,
-                &format!("error: {err}"),
-                body.clone(),
-                inner,
-            ));
-        }
+    if !answered.is_empty() || waiting {
         ui.add_space(6.0);
-        let failed = turn.error.is_some() && turn.response.is_empty();
-        let (fill, stroke) = if failed {
+        let failed = turn.error.is_some() && turn.response.is_empty() && turn.calls.is_empty();
+        let look = if failed {
             (
                 p.card.lerp_to_gamma(p.bad, 0.12),
                 Stroke::new(1.0, p.bad.gamma_multiply(0.45)),
@@ -639,18 +706,158 @@ fn show_turn(
         } else {
             (p.card, Stroke::new(1.0, p.line))
         };
-        bubble(ui, false, fill, stroke, wide, |ui| {
-            if !turn.response.is_empty() {
-                ui.label(egui::RichText::new(&turn.response).color(p.text));
-            }
-            if let Some(err) = &turn.error {
-                ui.label(egui::RichText::new(format!("error: {err}")).color(p.bad));
-            }
-            if waiting {
-                typing_dots(ui);
-            }
+        pieces(ui, !asks_right, look, &answered, waiting, inner);
+    }
+}
+
+/// What is said over the words of a message that a tool gave.
+const FROM_TOOL: &str = "What a tool gave back";
+
+/// The tools a request offers the model, in a few words.
+fn offered_words(names: &[String]) -> String {
+    match names.len() {
+        1 => "1 tool offered to the model".to_string(),
+        n => format!("{n} tools offered to the model"),
+    }
+}
+
+/// A tool the model asks for: the line that says so, and the arguments on lines (as they are while they are written, and
+/// none when there are none).
+fn call_words(call: &quickai_core::decode::CallPart) -> (String, String) {
+    let name = call.name.as_deref().unwrap_or("a tool with no name");
+    let arguments = match serde_json::from_str::<serde_json::Value>(&call.arguments) {
+        Ok(value) if value.as_object().is_some_and(|o| o.is_empty()) => String::new(),
+        Ok(value) => serde_json::to_string_pretty(&value).unwrap_or_default(),
+        Err(_) => call.arguments.trim().to_string(),
+    };
+    (format!("Asks for the tool {name}"), arguments)
+}
+
+/// The most lines of a message that is shown as it is when a bubble has nothing else.
+const SHORT: usize = 12;
+
+/// A message as it was sent: under a fold, or as it is when it is short and `alone` in its bubble, which would say nothing
+/// otherwise.
+fn whole_message<'a>(id: (&'static str, u64), text: &'a str, alone: bool) -> Piece<'a> {
+    if alone && text.lines().count() <= SHORT {
+        return Piece::Code(text);
+    }
+    Piece::Fold(Fold {
+        id: egui::Id::new(id),
+        closed: "Show the whole message".to_string(),
+        open: "Hide the whole message".to_string(),
+        text,
+    })
+}
+
+/// Something long a bubble has room for only when it is asked for: a line to click, and the text under it.
+struct Fold<'a> {
+    id: egui::Id,
+    closed: String,
+    open: String,
+    text: &'a str,
+}
+
+/// One thing in a bubble, in the order they are drawn.
+enum Piece<'a> {
+    Note(String),
+    Words(&'a str, Color32),
+    Code(&'a str),
+    Fold(Fold<'a>),
+}
+
+/// How a fold's line is drawn: a mark that points right, or down when it is open, before the words.
+const FOLD_MARK: f32 = 14.0;
+
+/// A bubble with `pieces` in it, one under the other, and the dots of an answer on its way under them (`waiting`).
+fn pieces(
+    ui: &mut egui::Ui,
+    right: bool,
+    (fill, stroke): (Color32, Stroke),
+    pieces: &[Piece],
+    waiting: bool,
+    inner: f32,
+) {
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let code = egui::FontId::monospace(12.0);
+    let is_open = |ui: &egui::Ui, id| ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let mut wide = if waiting { 34.0 } else { 0.0_f32 };
+    for piece in pieces {
+        wide = wide.max(match piece {
+            Piece::Note(text) => wrapped_width(ui, text, small.clone(), inner),
+            Piece::Words(text, _) => wrapped_width(ui, text, body.clone(), inner),
+            Piece::Code(text) => wrapped_width(ui, text, code.clone(), inner),
+            Piece::Fold(fold) if is_open(ui, fold.id) => inner,
+            Piece::Fold(fold) => wrapped_width(ui, &fold.closed, small.clone(), inner) + FOLD_MARK,
         });
     }
+    bubble(ui, right, fill, stroke, wide.min(inner), |ui| {
+        let p = theme::palette();
+        let written = |text: &str| egui::RichText::new(text).font(code.clone()).color(p.body);
+        for piece in pieces {
+            match piece {
+                Piece::Note(text) => {
+                    ui.label(theme::muted(text.as_str()));
+                }
+                Piece::Words(text, color) => {
+                    ui.label(egui::RichText::new(*text).color(*color));
+                }
+                Piece::Code(text) => {
+                    ui.label(written(text));
+                }
+                Piece::Fold(fold) => {
+                    let open = is_open(ui, fold.id);
+                    if fold_line(ui, if open { &fold.open } else { &fold.closed }, open) {
+                        ui.data_mut(|d| d.insert_temp(fold.id, !open));
+                    }
+                    if open {
+                        ui.label(written(fold.text));
+                    }
+                }
+            }
+        }
+        if waiting {
+            typing_dots(ui);
+        }
+    });
+}
+
+/// The line of a fold; whether it was clicked.
+fn fold_line(ui: &mut egui::Ui, words: &str, open: bool) -> bool {
+    let p = theme::palette();
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(words.to_string(), font, Color32::PLACEHOLDER);
+    let size = galley.size() + egui::vec2(FOLD_MARK, 4.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::CollapsingHeader, true, words));
+    if ui.is_rect_visible(rect) {
+        let color = if response.hovered() { p.text } else { p.body };
+        let mark = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 5.0, rect.center().y),
+            egui::vec2(10.0, 10.0),
+        );
+        let icon = if open {
+            Icon::Chevron
+        } else {
+            Icon::ChevronRight
+        };
+        icons::paint(ui.painter(), mark, icon, color);
+        ui.painter().galley(
+            egui::pos2(
+                rect.left() + FOLD_MARK,
+                rect.center().y - galley.size().y / 2.0,
+            ),
+            galley,
+            color,
+        );
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 /// How wide `text` is when it is wrapped at `wrap`: the widest of its lines.
@@ -829,24 +1036,50 @@ fn took(span: Duration) -> String {
 
 /// What the Copy button puts on the clipboard: for each exchange the client it came from and what it asked of the
 /// server, what the client asked, and the answer.
-fn transcript<'a>(turns: impl Iterator<Item = (&'a TrafficTurn, Option<usize>)>) -> String {
+fn transcript<'a>(turns: impl Iterator<Item = (&'a TrafficTurn, Option<Who>)>) -> String {
     let mut text = String::new();
-    for (turn, number) in turns {
+    for (turn, who) in turns {
         if !text.is_empty() {
             text.push('\n');
         }
-        match number {
-            Some(n) => text.push_str(&format!("[Session {n}] {} {}\n", turn.method, turn.path)),
+        match who {
+            Some(who) => {
+                text.push_str(&format!("[{}] {} {}\n", who.name(), turn.method, turn.path))
+            }
             None => text.push_str(&format!("{} {}\n", turn.method, turn.path)),
+        }
+        if let Some((names, _)) = &turn.tools {
+            text.push_str(&format!(
+                "({}: {})\n",
+                offered_words(names),
+                names.join(", ")
+            ));
         }
         for attachment in &turn.attachments {
             text.push_str(&format!("(attached: {attachment})\n"));
         }
+        if turn.from_tool {
+            text.push_str(&format!("({FROM_TOOL})\n"));
+        }
         if let Some(prompt) = &turn.prompt {
             text.push_str(&format!("> {}\n", prompt.replace('\n', "\n> ")));
         }
+        if let Some(whole) = &turn.asked_whole {
+            text.push_str(&format!("> {}\n", whole.replace('\n', "\n> ")));
+        }
         if !turn.response.is_empty() {
             text.push_str(&turn.response);
+            text.push('\n');
+        }
+        for call in &turn.calls {
+            let (title, arguments) = call_words(call);
+            text.push_str(&format!("{title}\n"));
+            if !arguments.is_empty() {
+                text.push_str(&format!("{arguments}\n"));
+            }
+        }
+        if let Some(whole) = &turn.answered_whole {
+            text.push_str(whole);
             text.push('\n');
         }
         if let Some(err) = &turn.error {
@@ -986,6 +1219,7 @@ mod tests {
             path: "/v1/chat/completions".to_string(),
             prompt: Some(prompt.to_string()),
             attachments: Vec::new(),
+            more: Default::default(),
         });
     }
 
@@ -993,6 +1227,7 @@ mod tests {
         app.apply_traffic_event(TrafficEvent::ResponseDone {
             id,
             full_text: Some(text.to_string()),
+            whole: None,
         });
     }
 
@@ -1232,24 +1467,193 @@ mod tests {
         assert_eq!(truncate_preview("ünïcödé text here", 7), "ünïcödé\u{2026}");
     }
 
+    /// I101 (C245): an MCP server is a row of its own beside the numbered clients; its messages are said in words, whole
+    /// when asked for; and an exchange with the model has the tools it was offered and the tools it asked for.
+    #[test]
+    fn p3_i101_an_mcp_server_has_a_row_and_the_tools_of_a_chat_are_shown() {
+        use quickai_core::decode::CallPart;
+        let dir = scratch("i101");
+        let mut app = app_in(&dir);
+        let ctx = egui::Context::default();
+        let mcp = |app: &mut App,
+                   id: u64,
+                   from_server: bool,
+                   method: &str,
+                   words: &str,
+                   answer: Option<&str>| {
+            app.apply_traffic_event(TrafficEvent::McpAsked {
+                id,
+                server: "files".into(),
+                from_server,
+                method: method.into(),
+                words: words.into(),
+                whole: Some(format!("{{ \"method\": \"{method}\" }}")),
+                answer_comes: answer.is_some(),
+                at: Instant::now(),
+            });
+            if let Some(words) = answer {
+                app.apply_traffic_event(TrafficEvent::McpAnswered {
+                    id,
+                    words: Ok(words.into()),
+                    whole: Some("{ \"result\": 1 }".into()),
+                    at: Instant::now(),
+                });
+            }
+        };
+        mcp(
+            &mut app,
+            1,
+            false,
+            "initialize",
+            "Says hello.",
+            Some("It offers: tools."),
+        );
+        app.apply_traffic_event(TrafficEvent::Request {
+            id: 2,
+            session: "10.0.0.1:1".into(),
+            method: "POST".into(),
+            path: "/v1/chat/completions".into(),
+            prompt: Some("what is in it?".into()),
+            attachments: Vec::new(),
+            more: crate::events::RequestMore {
+                tools: Some((
+                    vec!["files_read".into(), "files_write".into()],
+                    "[ the list ]".into(),
+                )),
+                ..Default::default()
+            },
+        });
+        // a call that comes in pieces, and a second one
+        let part = |index, name: Option<&str>, arguments: &str| CallPart {
+            index: Some(index),
+            name: name.map(str::to_string),
+            arguments: arguments.into(),
+        };
+        for calls in [
+            vec![part(0, Some("files_read"), "")],
+            vec![part(0, None, "{\"path\":")],
+            vec![
+                part(0, None, "\"a.txt\"}"),
+                part(1, Some("files_write"), "{}"),
+            ],
+        ] {
+            app.apply_traffic_event(TrafficEvent::ResponseCalls { id: 2, calls });
+        }
+        app.apply_traffic_event(TrafficEvent::ResponseDone {
+            id: 2,
+            full_text: None,
+            whole: None,
+        });
+        let found = settled(&mut app, &ctx);
+        // the server's name on its row and on its exchange; the client is the first client, though it came second
+        assert_eq!(painted(&found, "MCP: files"), 2, "{found:?}");
+        assert_eq!(painted(&found, "Session 1"), 2, "{found:?}");
+        assert_eq!(painted(&found, "Session 2"), 0, "{found:?}");
+        for text in [
+            "MCP initialize",
+            "It offers: tools.",
+            "2 tools offered to the model",
+            "what is in it?",
+            "Asks for the tool files_read",
+            "{\n  \"path\": \"a.txt\"\n}",
+            "Asks for the tool files_write",
+        ] {
+            at(&found, text);
+        }
+        assert_eq!(painted(&found, "live"), 0, "{found:?}");
+        // the list and a whole message are there when they are asked for, and go again
+        assert_eq!(painted(&found, "[ the list ]"), 0);
+        click(
+            &mut app,
+            &ctx,
+            at(&found, "2 tools offered to the model").center(),
+        );
+        let found = settled(&mut app, &ctx);
+        let line = at(&found, "2 tools offered to the model");
+        assert!(at(&found, "[ the list ]").top() >= line.bottom() - 1.0);
+        click(&mut app, &ctx, line.center());
+        assert_eq!(painted(&settled(&mut app, &ctx), "[ the list ]"), 0);
+
+        // what the server says on its own is on the left, where what QuickAI says to it is on the right
+        app.selected_session = Some("mcp files".into());
+        mcp(
+            &mut app,
+            3,
+            true,
+            "notifications/message",
+            "working on it",
+            None,
+        );
+        let found = settled(&mut app, &ctx);
+        assert_eq!(painted(&found, "what is in it?"), 0, "{found:?}");
+        assert!(
+            at(&found, "Says hello.").left() > at(&found, "working on it").left() + 100.0,
+            "{found:?}"
+        );
+        click(
+            &mut app,
+            &ctx,
+            at(&found, "Show the whole message").center(),
+        );
+        at(&settled(&mut app, &ctx), "{ \"method\": \"initialize\" }");
+
+        // a message with nothing said of it is there without a click when it is short, and under its fold when it is long
+        app.selected_session = Some("10.0.0.9:1".into());
+        app.apply_traffic_event(TrafficEvent::Request {
+            id: 4,
+            session: "10.0.0.9:1".into(),
+            method: "POST".into(),
+            path: "/tools".into(),
+            prompt: None,
+            attachments: Vec::new(),
+            more: crate::events::RequestMore {
+                whole: Some("{ \"tool\": \"files_read\" }".into()),
+                ..Default::default()
+            },
+        });
+        app.apply_traffic_event(TrafficEvent::ResponseDone {
+            id: 4,
+            full_text: None,
+            whole: Some("a line\n".repeat(SHORT + 1)),
+        });
+        let found = settled(&mut app, &ctx);
+        at(&found, "{ \"tool\": \"files_read\" }");
+        assert_eq!(painted(&found, "Show the whole message"), 1, "{found:?}");
+
+        // Copy has all of it, folded or not
+        let keys = app.session_keys();
+        let text = transcript(app.traffic.iter().map(|t| {
+            let i = keys.iter().position(|k| k == &t.session);
+            (t, i.map(|i| who_is(&keys, i)))
+        }));
+        for line in [
+            "[MCP: files] MCP initialize\n> Says hello.\n> { \"method\": \"initialize\" }\nIt offers: tools.\n{ \"result\": 1 }\n",
+            "[Session 1] POST /v1/chat/completions\n(2 tools offered to the model: files_read, files_write)\n",
+            "Asks for the tool files_read\n{\n  \"path\": \"a.txt\"\n}\nAsks for the tool files_write\n",
+        ] {
+            assert!(text.contains(line), "{line:?} is not in {text}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn p3_i23_what_copy_puts_on_the_clipboard_is_the_conversation_as_plain_text() {
         let turn = |prompt: Option<&str>, response: &str, error: Option<&str>| TrafficTurn {
-            id: 1,
-            session: "10.0.0.1:1".to_string(),
-            method: "POST".to_string(),
-            path: "/v1/chat/completions".to_string(),
             prompt: prompt.map(str::to_string),
             attachments: vec!["image: cat.png".to_string()],
             response: response.to_string(),
             done: true,
             error: error.map(str::to_string),
-            started: Instant::now(),
-            ended: None,
+            ..TrafficTurn::new(
+                1,
+                "10.0.0.1:1".to_string(),
+                "POST".to_string(),
+                "/v1/chat/completions".to_string(),
+            )
         };
         let one = turn(Some("line one\nline two"), "the answer", None);
         let two = turn(None, "", Some("it broke"));
-        let text = transcript([(&one, Some(2)), (&two, None)].into_iter());
+        let text = transcript([(&one, Some(Who::Client(2))), (&two, None)].into_iter());
         assert_eq!(
             text,
             "[Session 2] POST /v1/chat/completions\n\

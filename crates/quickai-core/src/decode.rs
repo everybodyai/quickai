@@ -58,6 +58,8 @@ pub struct ChatShape {
     pub content: String,
     /// Messages of these roles are not what the person asked (the system's).
     pub skip_roles: Vec<String>,
+    /// Messages of these roles are what a tool gave back (`tool`), not what the person said.
+    pub tool_roles: Vec<String>,
     /// Within a part of a list: its type and its text.
     pub parts: Option<PartsShape>,
     /// Within a message: base64 images (Ollama's native chat).
@@ -86,6 +88,14 @@ pub struct ApiDecoder {
     pub final_text: Vec<String>,
     /// In a reply or an event: where the engine says what went wrong.
     pub error: Vec<String>,
+    /// In a request: the list of the tools the model is offered.
+    pub tools: Option<String>,
+    /// In an event or a reply that comes whole: the tools the model asks for.
+    pub calls: Vec<String>,
+    /// In an event that names no call: more of the arguments of the last one.
+    pub call_more: Vec<String>,
+    /// Not a conversation: its requests and replies are shown as the messages they are.
+    pub messages: bool,
     pub chat: Option<ChatShape>,
 }
 
@@ -94,6 +104,26 @@ pub struct ApiDecoder {
 pub struct RequestSummary {
     pub text: Option<String>,
     pub attachments: Vec<Attachment>,
+    /// The text is what a tool gave back, not what the person said.
+    pub from_tool: bool,
+}
+
+/// The tools a request offers the model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolsOffered {
+    pub names: Vec<String>,
+    /// The list as the request has it: each tool's name, what it does and what it takes.
+    pub list: Value,
+}
+
+/// A tool the model asks for, or a part of one: a stream gives a call's arguments in pieces.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CallPart {
+    /// Which call of the reply it belongs to, when the API numbers them.
+    pub index: Option<u64>,
+    /// `None` in a part that only goes on with the arguments.
+    pub name: Option<String>,
+    pub arguments: String,
 }
 
 /// Something that came with the text, described and not kept.
@@ -145,6 +175,9 @@ impl ApiDecoder {
     /// goes through the same path as a prompt and says none (`keep_alive` and nothing else), and
     /// must not appear as an empty chat. A body that is not JSON is shown as it always was, blank.
     pub fn request(&self, body: Option<&Value>) -> Option<RequestSummary> {
+        if self.messages {
+            return Some(RequestSummary::default());
+        }
         let Some(body) = body else {
             return Some(RequestSummary::default());
         };
@@ -159,7 +192,13 @@ impl ApiDecoder {
                             let role = m.pointer(&chat.role).and_then(Value::as_str);
                             !role.is_some_and(|r| chat.skip_roles.iter().any(|s| s == r))
                         })
-                        .map(|message| summarize_message(chat, message))
+                        .map(|message| RequestSummary {
+                            from_tool: message
+                                .pointer(&chat.role)
+                                .and_then(Value::as_str)
+                                .is_some_and(|r| chat.tool_roles.iter().any(|t| t == r)),
+                            ..summarize_message(chat, message)
+                        })
                         .unwrap_or_default(),
                 ),
                 _ => Some(RequestSummary::default()),
@@ -170,7 +209,7 @@ impl ApiDecoder {
             Some(Value::String(text)) if text.is_empty() => None,
             Some(Value::String(text)) => Some(RequestSummary {
                 text: Some(text.clone()),
-                attachments: Vec::new(),
+                ..RequestSummary::default()
             }),
             Some(_) => Some(RequestSummary::default()),
             None => None,
@@ -201,6 +240,63 @@ impl ApiDecoder {
         None
     }
 
+    /// The tools the request offers the model, when it offers any.
+    pub fn tools(&self, body: Option<&Value>) -> Option<ToolsOffered> {
+        let list = body?.pointer(self.tools.as_ref()?)?;
+        let tools = list.as_array().filter(|t| !t.is_empty())?;
+        Some(ToolsOffered {
+            names: tools
+                .iter()
+                .map(|t| named(t).unwrap_or("a tool with no name").to_string())
+                .collect(),
+            list: list.clone(),
+        })
+    }
+
+    /// The tools the model asks for in one event of a stream, or in a reply that came whole.
+    pub fn calls(&self, value: &Value) -> Vec<CallPart> {
+        let mut parts = Vec::new();
+        for found in self.calls.iter().filter_map(|p| value.pointer(p)) {
+            let items = match found {
+                Value::Array(items) => items.as_slice(),
+                one => std::slice::from_ref(one),
+            };
+            for item in items {
+                // a list of blocks holds the text of the reply too (Anthropic's)
+                let kind = item.get("type").and_then(Value::as_str);
+                if !item.is_object() || kind.is_some_and(|k| k != "function" && k != "tool_use") {
+                    continue;
+                }
+                let inside = item.get("function").unwrap_or(item);
+                let arguments = match inside.get("arguments").or_else(|| inside.get("input")) {
+                    Some(Value::String(text)) => text.clone(),
+                    Some(Value::Object(map)) if !map.is_empty() => {
+                        Value::Object(map.clone()).to_string()
+                    }
+                    _ => String::new(),
+                };
+                parts.push(CallPart {
+                    index: item
+                        .get("index")
+                        .or_else(|| value.get("index"))
+                        .and_then(Value::as_u64),
+                    name: named(item).map(str::to_string),
+                    arguments,
+                });
+            }
+        }
+        if parts.is_empty() {
+            if let Some(more) = first_text(value, &self.call_more).filter(|m| !m.is_empty()) {
+                parts.push(CallPart {
+                    index: value.get("index").and_then(Value::as_u64),
+                    name: None,
+                    arguments: more,
+                });
+            }
+        }
+        parts
+    }
+
     /// The new text of one event of a stream (possibly empty).
     pub fn delta(&self, event: &Value) -> Option<String> {
         first_text(event, &self.delta)
@@ -221,6 +317,14 @@ impl ApiDecoder {
     }
 }
 
+/// The name of a tool, in a list of tools or in a call: OpenAI's shape has it one level down.
+fn named(tool: &Value) -> Option<&str> {
+    tool.pointer("/function/name")
+        .or_else(|| tool.get("name"))
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty())
+}
+
 fn first_text(value: &Value, pointers: &[String]) -> Option<String> {
     pointers
         .iter()
@@ -233,7 +337,7 @@ fn summarize_message(chat: &ChatShape, message: &Value) -> RequestSummary {
     let mut summary = match message.pointer(&chat.content) {
         Some(Value::String(text)) => RequestSummary {
             text: Some(text.clone()),
-            attachments: Vec::new(),
+            ..RequestSummary::default()
         },
         Some(Value::Array(parts)) => summarize_parts(chat, parts),
         _ => RequestSummary::default(),
@@ -273,6 +377,7 @@ fn summarize_parts(chat: &ChatShape, parts: &[Value]) -> RequestSummary {
     RequestSummary {
         text: (!text.is_empty()).then(|| text.join(" ")),
         attachments,
+        from_tool: false,
     }
 }
 
@@ -363,6 +468,7 @@ mod tests {
             role: "/role".into(),
             content: "/content".into(),
             skip_roles: vec!["system".into()],
+            tool_roles: vec!["tool".into()],
             parts: parts.then(|| PartsShape {
                 kind: "/type".into(),
                 text: "/text".into(),
@@ -380,8 +486,72 @@ mod tests {
             delta: vec!["/choices/0/delta/content".into(), "/message/content".into()],
             final_text: vec!["/choices/0/message/content".into()],
             error: vec!["/error".into()],
+            tools: Some("/tools".into()),
+            calls: vec![
+                "/choices/0/delta/tool_calls".into(),
+                "/message/tool_calls".into(),
+                "/content".into(),
+                "/content_block".into(),
+            ],
+            call_more: vec!["/delta/partial_json".into()],
+            messages: false,
             chat,
         }
+    }
+
+    #[test]
+    fn the_tools_offered_and_the_tools_asked_for_are_read_in_each_apis_shape() {
+        use serde_json::json;
+        let d = decoder(None, None, &[Framing::Sse]);
+        let offered = d
+            .tools(Some(&json!({"tools": [
+                {"type": "function", "function": {"name": "files_read"}},
+                {"name": "wiki_ask", "input_schema": {}},
+            ]})))
+            .unwrap();
+        assert_eq!(offered.names, ["files_read", "wiki_ask"]);
+        assert!(d.tools(Some(&json!({"tools": []}))).is_none());
+        assert!(d.tools(Some(&json!({"messages": []}))).is_none());
+
+        let part = |index, name: Option<&str>, arguments: &str| CallPart {
+            index,
+            name: name.map(str::to_string),
+            arguments: arguments.to_string(),
+        };
+        // OpenAI's: the name first, then the arguments in pieces, under the call's number
+        assert_eq!(
+            d.calls(&json!({"choices": [{"delta": {"tool_calls": [
+                {"index": 1, "id": "c", "type": "function", "function": {"name": "say", "arguments": ""}}]}}]})),
+            [part(Some(1), Some("say"), "")]
+        );
+        assert_eq!(
+            d.calls(&json!({"choices": [{"delta": {"tool_calls": [
+                {"index": 1, "function": {"arguments": "{\"a\":"}}]}}]})),
+            [part(Some(1), None, "{\"a\":")]
+        );
+        // Ollama's: each call at once, its arguments an object
+        assert_eq!(
+            d.calls(&json!({"message": {"tool_calls": [{"function": {"name": "say", "arguments": {"a": 1}}}]}})),
+            [part(None, Some("say"), "{\"a\":1}")]
+        );
+        // Anthropic's: blocks among those of the text, or a block that opens and its arguments after it
+        assert_eq!(
+            d.calls(&json!({"content": [{"type": "text", "text": "Let me see"}, {"type": "tool_use", "name": "say", "input": {"a": 1}}]})),
+            [part(None, Some("say"), "{\"a\":1}")]
+        );
+        assert_eq!(
+            d.calls(&json!({"index": 2, "content_block": {"type": "tool_use", "name": "say", "input": {}}})),
+            [part(Some(2), Some("say"), "")]
+        );
+        assert_eq!(
+            d.calls(
+                &json!({"index": 2, "delta": {"type": "input_json_delta", "partial_json": "{}"}})
+            ),
+            [part(Some(2), None, "{}")]
+        );
+        assert!(d
+            .calls(&json!({"choices": [{"delta": {"content": "hi"}}]}))
+            .is_empty());
     }
 
     #[test]
