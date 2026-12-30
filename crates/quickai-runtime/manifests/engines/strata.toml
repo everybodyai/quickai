@@ -15,7 +15,7 @@
 schema = 1
 kind = "engine"
 id = "strata"
-requires = { primitives = ["locate.setting@1", "locate.installed@1", "exec.probe@1", "feed.github_release@1", "install.archive@1", "spawn@1", "probe.http@1"] }
+requires = { primitives = ["locate.setting@1", "locate.installed@1", "exec.probe@1", "feed.github_release@1", "lookup.huggingface_gguf@1", "lookup.modelscope_gguf@1", "install.archive@1", "spawn@1", "probe.http@1"] }
 
 [engine]
 name = "Strata"
@@ -258,6 +258,24 @@ pattern = '''^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$'''
 share = "yes"
 visible_when = "false"
 
+# A build the person found and added (C242): its file, by its path in the models folder (the first, for a model in parts),
+# and its name. Strata's setup is then given them (`own` of `[models.prepare]`) with the family and the pack whose layout
+# it has, and writes a run config of its own for it. The configuration of the build sets them; the person does not see them.
+[[field]]
+id = "own_file"
+type = "text"
+optional = true
+pattern = '''^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,199}){0,3}$'''
+share = "yes"
+visible_when = "false"
+
+[[field]]
+id = "own_name"
+type = "text"
+optional = true
+share = "yes"
+visible_when = "false"
+
 # The longest context of the model (Qwen3.6 and Ornith: 256K, Qwen3.8 Flash Next: 512K), which a configuration of
 # Strata's list sets: the lengths above it are greyed, and Strata's setup is never given a longer one, since it caps it
 # for some families and not for others.
@@ -305,6 +323,69 @@ repos = [
 ]
 field = "download_source"
 
+# Finding a build that is not in Strata's list (C242): a search of the GGUF repositories of Hugging Face, or of ModelScope
+# while the person has chosen it in `download_source` (decision D4: it is not contacted before). Strata runs only a few
+# models, so only repositories of those are shown (`names`), and a model in parts is one download (`sets`). Of Qwen4 35B
+# and Hy4 Flash Strata 0.2.30 takes only the files its own list has: those are offered, and Get then gets the list's.
+[[models.lookup]]
+id = "huggingface"
+use = "huggingface_gguf"
+popular = 8
+keyword = 12
+words = ["Inkling-2-Mini", "Qwen3.6-35B-A3B", "Ornith-1.5-35B-A3B", "Qwen3.8-Flash-Next", "Qwen4-35B-A3B", "Hy4-flash"]
+names = ["inkling-2-mini", "qwen3.6-35b", "ornith-1.5-35b", "qwen3.8-flash-next"]
+sets = true
+skip = ["mtp/*", "mtp-*", "*-mtp.gguf", "*mmproj*", "*imatrix*", "*dflash*", "*dspark*", "*eagle3*", "*draft*", "*vision*", "lora/*", "*-lora*"]
+prefer = ["IQ4_XS", "IQ3_XXS", "Q4_K_M", "Q4_K_XL", "Q4_K_S", "IQ3_S", "IQ2_XS"]
+show_variants = 12
+
+[[models.lookup]]
+id = "modelscope"
+use = "modelscope_gguf"
+mirror = "modelscope"
+popular = 8
+keyword = 12
+words = ["Inkling-2-Mini", "Qwen3.6-35B-A3B", "Ornith-1.5-35B-A3B", "Qwen3.8-Flash-Next", "Qwen4-35B-A3B", "Hy4-flash"]
+names = ["inkling-2-mini", "qwen3.6-35b", "ornith-1.5-35b", "qwen3.8-flash-next"]
+sets = true
+skip = ["mtp/*", "mtp-*", "*-mtp.gguf", "*mmproj*", "*imatrix*", "*dflash*", "*dspark*", "*eagle3*", "*draft*", "*vision*", "lora/*", "*-lora*"]
+prefer = ["IQ4_XS", "IQ3_XXS", "Q4_K_M", "Q4_K_XL", "Q4_K_S", "IQ3_S", "IQ2_XS"]
+show_variants = 12
+
+# Whether Strata runs a build, asked before it is downloaded: QuickAI reads the headers of its files from the site and
+# Strata's own check (`strata models import --plan`, which writes nothing) says which of its models has their layout. The
+# layouts are named here too, since that check goes by the architecture and the types of the experts alone: it takes
+# Ornith 1.5 397B, which has 61 layers of twice the width, for Qwen3.6 35B.
+[models.check]
+exec = ["${binary}", "models", "import", "${file}", "--plan", "--output", "json"]
+cannot = "Strata only runs the models its engine was built for."
+ok = "/ok"
+why = "/plan/plain_issues"
+take = [ { field = "family", at = "/plan/candidate_selection/family" }, { field = "pack", at = "/plan/candidate_selection/model" } ]
+file = "own_file"
+name = "own_name"
+timeout = "120s"
+
+[[models.check.layout]]           # Inkling 2 Mini
+architecture = ["inkling2_loop", "inkling2"]
+blocks = [24]
+width = 2304
+
+[[models.check.layout]]           # Qwen3.6 35B A3B and Ornith 1.5 35B A3B
+architecture = ["qwen35moe"]
+blocks = [40]
+width = 2048
+
+[[models.check.layout]]           # Qwen3.8 Flash Next, with the models made from it (Coder, Swift)
+architecture = ["qwen4exp"]
+blocks = [48]
+width = 2560
+
+[[models.check.layout]]           # Qwen4 35B A3B
+architecture = ["qwen4exp"]
+width = 2048
+cannot = "Strata runs Qwen4 35B A3B only in the builds of its own list, which are on its page."
+
 # What Strata's setup makes of a pack once QuickAI has downloaded every file of it (C238 S3c, decision D3): the pack the
 # engine reads, the tokenizer, the view of the model's trunk, the draft layer; then the run config `strata serve` takes,
 # in Strata's install folder (where the models list finds it), named in its last line. Its download addresses (Hugging
@@ -321,6 +402,7 @@ field = "download_source"
 [models.prepare]
 label = "Strata prepares the files"
 exec = ["${binary}", "install", "--family", "${field.family}", "--model", "${field.pack}", "--yes", "--no-start", "--output", "jsonl", "--models-dir", "${field.models_dir}", "--data-dir", "${data}/strata/data", "--source", "${field.download_source}", "--context", "${min(int(field.context), field.longest)}", "--vision", "${choose(field.pictures == 'yes' and field.family == 'inkling-2-mini' and has(gpu.vendors, 'amd') and not has(gpu.vendors, 'nvidia'), 'gpu', field.pictures)}", "--mtp", "${choose(field.guess, 'on', 'off')}", "--vram-reserve-mib", "${choose(field.leave_room, 3072, 700)}"]
+own = ["--gguf-dir", "${field.models_dir}/${field.own_file}", "--custom-label", "${field.own_name}"]
 env = [ { name = "STRATA_FEED_MODELS", value = "0" }, { name = "QUICKAI_CONVERSATIONS_GB", value = "${choose(field.keep_conversations, 8, 0)}" } ]
 unset = ["STRATA_NO_ACQUIRE"]
 hub = [
@@ -336,7 +418,7 @@ write = [ { path = "${data}/strata/install/setup.py", text = """
 # STRATA_INSTALL_DIR names, where QuickAI keeps Strata's run configs; this runs the setup of the Terminal whose Python
 # runs it, and then says in the run config of Inkling 2 Mini how much of the drive its conversations may take (none,
 # unless they are to be kept: Keep conversations on disk).
-import json, os, runpy, sys
+import glob, json, os, runpy, sys
 here = os.path.dirname(os.path.realpath(sys.executable))
 while not (os.path.isfile(os.path.join(here, "setup.py")) and os.path.isfile(os.path.join(here, "VERSION"))):
     if os.path.dirname(here) == here:
@@ -354,6 +436,9 @@ except SystemExit as ended:
     if ended.code:
         raise
 if words.get("--family") == "inkling-2-mini":
+    if "--custom-label" in words:
+        # a build the person added has a run config of its own, named after it: the one the setup has just written
+        config = max(glob.glob(os.path.join(os.path.dirname(config), "strata-inkling-2-mini-custom-*.json")), key=os.path.getmtime)
     with open(config, encoding="utf-8") as f:
         kept = json.load(f)
     kept["conversation_cache_gb"] = int(os.environ["QUICKAI_CONVERSATIONS_GB"])

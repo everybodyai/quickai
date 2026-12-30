@@ -94,9 +94,15 @@ pub struct Entry {
 /// The engine whose list of models a configuration is part of: one built into the application in
 /// `profiles/<engine>/`, the folder of its engine (Strata's packs, C238 S3b). Such a configuration is not one a person
 /// keeps: its engine's page of models shows it, and it is run by its id. Once the person saves one as theirs, it is.
-pub fn list_of(origin: Origin, file: &str, engine: &str) -> Option<String> {
+///
+/// A build the person found and added to such a list (`[meta] added`) is part of it too, as a file of their own.
+pub fn list_of(origin: Origin, file: &str, configuration: &Configuration) -> Option<String> {
+    let engine = &configuration.engine;
+    if origin == Origin::Yours && configuration.meta.added.is_some() {
+        return Some(engine.clone());
+    }
     let folder = format!("embedded:{PROFILES_DIR}/{engine}/");
-    (origin == Origin::BuiltIn && file.starts_with(&folder)).then(|| engine.to_string())
+    (origin == Origin::BuiltIn && file.starts_with(&folder)).then(|| engine.clone())
 }
 
 fn entry_of(p: &quickai_core::registry::profile::ProfileEntry) -> Entry {
@@ -108,7 +114,7 @@ fn entry_of(p: &quickai_core::registry::profile::ProfileEntry) -> Entry {
         file: p.file.clone(),
         configuration: p.configuration.clone(),
         notes: p.notes.clone(),
-        list: list_of(origin, &p.file, &p.configuration.engine),
+        list: list_of(origin, &p.file, &p.configuration),
     }
 }
 
@@ -124,7 +130,16 @@ pub fn entries(registry: &Registry) -> Vec<Entry> {
     all
 }
 
-/// The configurations of `engine`'s list of models, in the order of the files that hold them.
+/// The configurations of `engine`'s own list of models, without the builds the person added to it: what the application
+/// itself says of where files come from and which folders they go in.
+pub fn built_in_list(registry: &Registry, engine: &str) -> Vec<Entry> {
+    let mut all = listed(registry, engine);
+    all.retain(|e| e.origin == Origin::BuiltIn);
+    all
+}
+
+/// The configurations of `engine`'s list of models, in the order of the files that hold them, and the builds the person
+/// added to it.
 pub fn listed(registry: &Registry, engine: &str) -> Vec<Entry> {
     let mut all: Vec<Entry> = registry
         .profiles()
@@ -141,7 +156,7 @@ pub fn listed(registry: &Registry, engine: &str) -> Vec<Entry> {
 pub fn folders(registry: &Registry, engine: &Engine) -> Vec<String> {
     with_places(
         quickai_core::models::folders(engine),
-        &listed(registry, &engine.id),
+        &built_in_list(registry, &engine.id),
     )
 }
 
@@ -454,6 +469,43 @@ pub fn save(
     .configuration;
     stamp(&mut configuration, host);
     write(dirs, registry, &configuration)
+}
+
+/// Writes a build the person found (`quickai_core::added`) as a configuration of its engine's list, under a name and an
+/// id nothing has. Returns its id.
+pub fn add(
+    dirs: &ConfigDirs,
+    registry: &Registry,
+    mut configuration: Configuration,
+    owner: Option<&str>,
+    host: &Host,
+) -> Result<String, StoreError> {
+    let name = check_name(&configuration.name)?;
+    let numbered = |n: usize| {
+        let end = match (n, owner) {
+            (1, _) => String::new(),
+            (2, Some(owner)) => format!(" ({owner})"),
+            _ => format!(" ({n})"),
+        };
+        let end: String = end.chars().take(MAX_NAME_CHARS / 2).collect();
+        let head: String = name
+            .chars()
+            .take(MAX_NAME_CHARS - end.chars().count())
+            .collect();
+        format!("{}{end}", head.trim_end())
+    };
+    let name = (1..)
+        .map(numbered)
+        .find(|n| !name_in_use(registry, n, None))
+        .expect("an unbounded count finds a free name");
+    let id = free_id(&format!("{} {name}", configuration.engine), |id| {
+        id_taken(dirs, registry, id)
+    });
+    configuration.id = id.clone();
+    configuration.name = name;
+    stamp(&mut configuration, host);
+    write(dirs, registry, &configuration)?;
+    Ok(id)
 }
 
 /// Saves the working state as a new configuration with this name. Returns its id.

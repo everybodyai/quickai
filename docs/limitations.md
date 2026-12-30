@@ -45,5 +45,9 @@ What QuickAI does not do, or does less well than you may expect. The application
 - **Large pictures are made smaller.** When Inkling 2 Mini reads them, pictures above 0.8 megapixels are usually reduced
   to that size first, so small print can be misread.
 - **Qwen4 on an AMD card reads no pictures.** Strata leaves pictures off for it there.
+- **Builds you add yourself are not tested by Strata.** A build found in Add a model is added only if Strata's own check
+  says it can run it, but that check looks at the model's layout, not at the quality of its answers. The memory shown
+  for it is an estimate. Qwen4 35B A3B and Hy4 Flash can only be run in the builds of Strata's own list, and builds can be
+  added on this computer only, not on another one QuickAI sets up.
 - **A change prepares the model again.** This applies to the context length, pictures and the other Strata choices under
   How it runs.

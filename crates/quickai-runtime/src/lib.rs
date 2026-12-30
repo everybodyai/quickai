@@ -11,6 +11,7 @@
 //! (`tests/purity.rs`), as the core is held to having no effects. What a client is told arrives as
 //! events on channels, and the client decides how to show them.
 
+pub mod added;
 pub mod assets;
 pub mod bundles;
 pub mod chats;

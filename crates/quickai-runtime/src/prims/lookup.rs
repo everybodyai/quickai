@@ -24,7 +24,7 @@ use quickai_core::lookup::present::{Entry, OwnedRules};
 pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 /// A page of the search is about a hundred kilobytes; a reply of more is not that page.
 const MAX_PAGE_BYTES: u64 = 2 * 1024 * 1024;
-pub(super) const USER_AGENT: &str = concat!("quickai/", env!("CARGO_PKG_VERSION"));
+pub(crate) const USER_AGENT: &str = concat!("quickai/", env!("CARGO_PKG_VERSION"));
 
 /// What a look-up reports, in order: a status line (more than one while it works), a `Found` for
 /// each model, and `Done`.
@@ -33,6 +33,9 @@ pub enum LookupEvent {
     /// Something about what was typed that the results do not say, shown above them until the next look-up: a
     /// repository typed that QuickAI cannot run, and why. A later note takes the place of the earlier one.
     Note(String),
+    /// The repository typed is of a model the engine does not run (an engine that runs only a few): `owner/name`.
+    /// Nothing else is looked for.
+    Cannot(String),
     /// A model, made into what the window shows. A model with nothing to fetch is not reported.
     Found(Entry),
     /// The look-up could not be made: the status line before it says why, and an interface must
@@ -152,7 +155,7 @@ fn run(
 }
 
 /// What a request asks for, and how much of the answer is believed.
-pub(super) struct Request<'a> {
+pub(crate) struct Request<'a> {
     pub accept: &'a str,
     pub max_bytes: u64,
     pub timeout: Duration,
@@ -160,7 +163,7 @@ pub(super) struct Request<'a> {
 
 /// Why the answer did not come.
 #[derive(Debug)]
-pub(super) enum FetchError {
+pub(crate) enum FetchError {
     /// No answer: the name did not resolve, nothing listened, it took too long, the connection broke.
     Unreachable(String),
     /// The site is turning this network away (HTTP 429).
@@ -174,7 +177,7 @@ pub(super) enum FetchError {
 impl FetchError {
     /// What the person is told. `thing` is what the answer should have been (`a page of its
     /// search`) and `still` what can be done without the look-up.
-    pub(super) fn sentence(
+    pub(crate) fn sentence(
         &self,
         host: &str,
         request: &Request<'_>,
@@ -199,7 +202,7 @@ impl FetchError {
     }
 }
 
-pub(super) fn fetch(url: &str, request: &Request<'_>) -> Result<String, FetchError> {
+pub(crate) fn fetch(url: &str, request: &Request<'_>) -> Result<String, FetchError> {
     // a status is an answer here: a 429 and a 503 are told apart
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
@@ -282,7 +285,7 @@ mod tests {
                 Ok(LookupEvent::Status(s)) => said.statuses.push(s),
                 Ok(LookupEvent::Found(m)) => said.models.push(m),
                 Ok(LookupEvent::Failed) => said.failed = true,
-                Ok(LookupEvent::Note(_)) => {}
+                Ok(LookupEvent::Note(_) | LookupEvent::Cannot(_)) => {}
                 Ok(LookupEvent::Done) => {
                     said.done = true;
                     break;

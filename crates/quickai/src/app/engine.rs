@@ -150,6 +150,7 @@ impl App {
     pub(super) fn engine_locked(&self) -> bool {
         self.session.is_active()
             || self.download.is_some()
+            || self.adding.is_some()
             || self.runtime.install.is_some()
             || self.runtime.delete.is_some()
             || self.named.pull.is_some()
@@ -3126,6 +3127,7 @@ files = [ {{ file = "huge-Q4_K_M.gguf", size = 600000000000, sha256 = "{zero}" }
             // every row of the shipped list, open, one under the other, as wide as Add a model's list is
             let installed = |_: &quickai_core::lookup::present::Offer| false;
             let look = super::super::model_row::RowLook {
+                from_drive: None,
                 installed: &installed,
                 ram: 16 * GB,
                 busy: false,

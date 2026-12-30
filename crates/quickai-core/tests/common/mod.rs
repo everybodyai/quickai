@@ -34,6 +34,7 @@ pub const PROVIDED: &[&str] = &[
     "decode@1",
     "lookup.ollama_library@1",
     "lookup.huggingface_gguf@1",
+    "lookup.modelscope_gguf@1",
     "prerequisite@1",
 ];
 

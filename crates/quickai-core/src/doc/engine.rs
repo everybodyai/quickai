@@ -762,6 +762,58 @@ pub struct Models {
     /// What the engine's own program makes of a model's files once they are all downloaded, before it can run them
     /// (C238 S3c: Strata's setup prepares a pack and writes the run config `strata serve` takes).
     pub prepare: Option<ModelPrepare>,
+    /// How the engine's own program says whether it runs a model file of anyone's, for an engine that runs only a few
+    /// models (Strata): asked before a build a person found themselves is downloaded.
+    pub check: Option<ModelCheck>,
+}
+
+/// How a build a person found is checked before it is downloaded (`[models.check]`). QuickAI reads the first bytes of its
+/// files from the site and makes empty files of their real size that begin with them, which is enough for the engine's
+/// program to say which of its models they are; nothing else is downloaded until it has said yes.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ModelCheck {
+    /// The engine's executable (`${binary}`), then its arguments; `${file}` is the model's file (the first, for a model
+    /// in parts).
+    pub exec: Vec<String>,
+    /// What is said of a model it does not run (`Strata only runs the models its engine was built for.`).
+    pub cannot: String,
+    /// Where its answer, one JSON object, says yes (`/ok`): a JSON pointer.
+    pub ok: String,
+    /// What of the answer the configuration of the build takes as its values, the one that says most first.
+    #[serde(default)]
+    pub take: Vec<CheckTake>,
+    /// Where it says why not, a text or a list of them.
+    pub why: Option<String>,
+    /// The field that is given the build's file, by its path in the models folder, and the one that is given its name.
+    pub file: String,
+    pub name: String,
+    /// How long it may take (default `120s`).
+    pub timeout: Option<String>,
+    /// The layouts the engine runs: a model of none of them is refused without asking its program.
+    #[serde(default)]
+    pub layout: Vec<CheckLayout>,
+}
+
+/// A value of the answer and the field of the engine that takes it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CheckTake {
+    pub field: String,
+    /// A JSON pointer (`/plan/candidate_selection/family`).
+    pub at: String,
+}
+
+/// A layout of a model, by what the header of its file says.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CheckLayout {
+    /// `general.architecture`, any of these.
+    pub architecture: Vec<String>,
+    /// `block_count`, any of these; none given is any.
+    #[serde(default)]
+    pub blocks: Vec<u64>,
+    /// `embedding_length`.
+    pub width: Option<u64>,
+    /// The engine runs this model only in the builds of its own list, and what is said of another.
+    pub cannot: Option<String>,
 }
 
 /// How the engine's program prepares the files of a configuration of its list (`[models.prepare]`): a command of the
@@ -777,6 +829,10 @@ pub struct ModelPrepare {
     /// The command: the engine's executable (`${binary}`), then its arguments, each a template over the engine's fields
     /// (`${field.pack}`) and `${models_dir}`, the folder the files are in.
     pub exec: Vec<String>,
+    /// More arguments, for a build of the person's own (`[models.check]`): added after the others when every one of them
+    /// comes out non-empty.
+    #[serde(default)]
+    pub own: Vec<String>,
     /// More variables of its environment, besides the engine's own (`STRATA_FEED_MODELS = 0`).
     #[serde(default)]
     pub env: Vec<PrepareEnv>,

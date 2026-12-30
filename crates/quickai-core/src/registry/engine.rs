@@ -189,6 +189,8 @@ pub struct CompiledModels {
     pub mirrors: Vec<Mirror>,
     /// How the engine's program prepares a model's files once they are downloaded (`[models.prepare]`, C238 S3c).
     pub prepare: Option<Prepare>,
+    /// How the engine's program says whether it runs a build a person found (`[models.check]`).
+    pub check: Option<Check>,
     /// Where an engine whose models are files finds them, in the order the document gives them.
     pub sources: Vec<CompiledSource>,
     /// Where a file fetched for the engine is put, for an engine that says (`[models.acquire]`).
@@ -213,6 +215,8 @@ pub struct Mirror {
 pub struct Prepare {
     pub label: String,
     pub args: Vec<Template>,
+    /// The arguments added for a build of the person's own.
+    pub own: Vec<Template>,
     pub env: Vec<(String, Template)>,
     pub unset: Vec<String>,
     /// `(variable, site, path)`: `huggingface` or the id of one of the engine's mirrors, and what follows its address.
@@ -223,6 +227,57 @@ pub struct Prepare {
     /// A JSON pointer.
     pub result: String,
     pub timeout: Duration,
+}
+
+/// `[models.check]`, checked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Check {
+    /// The arguments after the executable; the one that is `${file}` is the model's file.
+    pub args: Vec<String>,
+    pub cannot: String,
+    /// JSON pointers.
+    pub ok: String,
+    pub why: Option<String>,
+    /// `(field, pointer)`, the one that says most first.
+    pub take: Vec<(String, String)>,
+    /// The fields the file and the name of the build go in.
+    pub file: String,
+    pub name: String,
+    pub timeout: Duration,
+    pub layouts: Vec<crate::doc::engine::CheckLayout>,
+}
+
+impl PartialEq for crate::doc::engine::CheckLayout {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.architecture, &self.blocks, self.width, &self.cannot)
+            == (
+                &other.architecture,
+                &other.blocks,
+                other.width,
+                &other.cannot,
+            )
+    }
+}
+
+impl Check {
+    /// Whether the engine runs a model of this shape, as far as its header says: what is said of it when not.
+    pub fn runs(&self, shape: &crate::gguf::Shape) -> Result<(), String> {
+        if self.layouts.is_empty() {
+            return Ok(());
+        }
+        let fits = |l: &&crate::doc::engine::CheckLayout| {
+            shape
+                .architecture
+                .as_ref()
+                .is_some_and(|a| l.architecture.contains(a))
+                && (l.blocks.is_empty() || shape.blocks.is_some_and(|n| l.blocks.contains(&n)))
+                && (l.width.is_none() || l.width == shape.width)
+        };
+        match self.layouts.iter().find(fits) {
+            Some(layout) => layout.cannot.clone().map_or(Ok(()), Err),
+            None => Err(self.cannot.clone()),
+        }
+    }
 }
 
 /// How long a preparation may take when its document does not say.
@@ -267,6 +322,9 @@ pub struct CompiledFiles {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompiledLookup {
     pub id: String,
+    /// The mirror of the engine (`[[models.mirror]]`) while which is chosen this look-up is the one used, in place of the
+    /// first that names none.
+    pub mirror: Option<String>,
     pub kind: LookupKind,
 }
 
@@ -289,25 +347,47 @@ pub enum LookupKind {
         words: Vec<String>,
         read: ReadSettings,
     },
+    /// `use = "modelscope_gguf"` (`lookup.modelscope_gguf@1`): the same of the repositories of ModelScope at `site`.
+    ModelScope {
+        site: String,
+        popular: usize,
+        keyword: usize,
+        words: Vec<String>,
+        read: ReadSettings,
+    },
 }
 
 impl LookupKind {
     pub fn site(&self) -> &str {
         match self {
-            LookupKind::OllamaLibrary { site, .. } | LookupKind::HuggingFace { site, .. } => site,
+            LookupKind::OllamaLibrary { site, .. }
+            | LookupKind::HuggingFace { site, .. }
+            | LookupKind::ModelScope { site, .. } => site,
         }
     }
 
     /// How what it found is read into entries.
     pub fn read(&self) -> &ReadSettings {
         match self {
-            LookupKind::OllamaLibrary { read, .. } | LookupKind::HuggingFace { read, .. } => read,
+            LookupKind::OllamaLibrary { read, .. }
+            | LookupKind::HuggingFace { read, .. }
+            | LookupKind::ModelScope { read, .. } => read,
+        }
+    }
+
+    /// The site of repositories it asks, for one that asks such a site.
+    pub fn api(&self) -> Option<crate::lookup::site::Api> {
+        use crate::lookup::site::Api;
+        match self {
+            LookupKind::OllamaLibrary { .. } => None,
+            LookupKind::HuggingFace { .. } => Some(Api::HuggingFace),
+            LookupKind::ModelScope { .. } => Some(Api::ModelScope),
         }
     }
 }
 
 /// The look-ups this version has, by the name `use` gives them.
-pub const LOOKUP_KINDS: &[&str] = &["ollama_library", "huggingface_gguf"];
+pub const LOOKUP_KINDS: &[&str] = &["ollama_library", "huggingface_gguf", "modelscope_gguf"];
 
 #[derive(Clone, Debug)]
 pub struct CompiledList {
@@ -3468,7 +3548,7 @@ fn compile_models(
         pull: pull.flatten(),
         remove,
         input_rules: compile_input_rules(c, &at, &models.input_rules),
-        lookups: compile_lookups(c, &at, &models.lookup, &bundles),
+        lookups: compile_lookups(c, &at, &models.lookup, &bundles, &models.mirror),
         bundles,
         modes: compile_modes(c, &at, &models.mode),
         mirrors: compile_mirrors(c, doc, &at, &models.mirror),
@@ -3476,6 +3556,10 @@ fn compile_models(
             .prepare
             .as_ref()
             .and_then(|prepare| compile_prepare(c, doc, &at, prepare)),
+        check: models
+            .check
+            .as_ref()
+            .and_then(|check| compile_check(c, doc, &at, check)),
         sources,
         files,
     }
@@ -3513,6 +3597,10 @@ fn compile_prepare(
     let mut args = Vec::new();
     for (i, text) in prepare.exec.iter().enumerate().skip(1) {
         args.push(c.template(&at.clone().key("exec").index(i), text, &schema)?);
+    }
+    let mut own = Vec::new();
+    for (i, text) in prepare.own.iter().enumerate() {
+        own.push(c.template(&at.clone().key("own").index(i), text, &schema)?);
     }
     let name_ok = |name: &str| {
         !name.is_empty()
@@ -3593,6 +3681,7 @@ fn compile_prepare(
     Some(Prepare {
         label: prepare.label.clone(),
         args,
+        own,
         env,
         unset: prepare.unset.clone(),
         hub,
@@ -3600,6 +3689,106 @@ fn compile_prepare(
         progress: prepare.progress.clone(),
         result: prepare.result.clone(),
         timeout,
+    })
+}
+
+/// `[models.check]`: a command of the engine's own executable with one place for the file; JSON pointers; fields of the
+/// document that hold a text; layouts that name an architecture.
+fn compile_check(
+    c: &mut Checker,
+    doc: &EngineDoc,
+    at: &DocPath,
+    check: &crate::doc::engine::ModelCheck,
+) -> Option<Check> {
+    let at = at.clone().key("check");
+    let args: Vec<String> = check.exec.iter().skip(1).cloned().collect();
+    let runs_itself = matches!(
+        check.exec.first().map(String::as_str),
+        Some("${binary}") | Some("${runtime.binary}")
+    );
+    let files = args.iter().filter(|a| *a == "${file}").count();
+    let holes = args.iter().filter(|a| a.contains("${")).count();
+    if !runs_itself || files != 1 || holes != 1 {
+        c.error_hint(
+            &at.clone().key("exec"),
+            "a check runs the engine's own executable on one file".to_string(),
+            "exec = [\"${binary}\", \"check\", \"${file}\"]: `${file}` once, as an argument of its own, and no other template",
+        );
+        return None;
+    }
+    if check.cannot.trim().is_empty() {
+        c.error(
+            &at.clone().key("cannot"),
+            "a check says what is said of a model the engine does not run".to_string(),
+        );
+        return None;
+    }
+    let mut pointers = vec![(at.clone().key("ok"), &check.ok)];
+    pointers.extend(check.why.iter().map(|p| (at.clone().key("why"), p)));
+    for (i, take) in check.take.iter().enumerate() {
+        pointers.push((at.clone().key("take").index(i).key("at"), &take.at));
+    }
+    for (at, pointer) in pointers {
+        if !pointer.starts_with('/') {
+            c.error_hint(
+                &at,
+                format!("`{pointer}` is not a JSON pointer"),
+                "such as /ok",
+            );
+            return None;
+        }
+    }
+    let mut fields = vec![
+        (at.clone().key("file"), &check.file),
+        (at.clone().key("name"), &check.name),
+    ];
+    for (i, take) in check.take.iter().enumerate() {
+        fields.push((at.clone().key("take").index(i).key("field"), &take.field));
+    }
+    for (at, field) in fields {
+        if !doc
+            .fields
+            .iter()
+            .any(|f| &f.id == field && f.ty == FieldType::Text)
+        {
+            c.error(
+                &at,
+                format!("`{field}` is not a field of this document that holds a text"),
+            );
+            return None;
+        }
+    }
+    if let Some(i) = check.layout.iter().position(|l| l.architecture.is_empty()) {
+        c.error(
+            &at.clone().key("layout").index(i).key("architecture"),
+            "a layout names the architectures it is of".to_string(),
+        );
+        return None;
+    }
+    let timeout = match check.timeout.as_deref() {
+        None => Duration::from_secs(120),
+        Some(text) => match crate::doc::duration::parse_duration(text) {
+            Ok(d) => d,
+            Err(e) => {
+                c.error(&at.clone().key("timeout"), e.to_string());
+                return None;
+            }
+        },
+    };
+    Some(Check {
+        args,
+        cannot: check.cannot.trim().to_string(),
+        ok: check.ok.clone(),
+        why: check.why.clone(),
+        take: check
+            .take
+            .iter()
+            .map(|t| (t.field.clone(), t.at.clone()))
+            .collect(),
+        file: check.file.clone(),
+        name: check.name.clone(),
+        timeout,
+        layouts: check.layout.clone(),
     })
 }
 
@@ -3958,6 +4147,7 @@ fn compile_lookups(
     at: &DocPath,
     lookups: &[ModelLookup],
     bundles: &[Bundle],
+    mirrors: &[crate::doc::engine::ModelMirror],
 ) -> Vec<CompiledLookup> {
     let mut compiled: Vec<CompiledLookup> = Vec::new();
     for (i, lookup) in lookups.iter().enumerate() {
@@ -4000,6 +4190,36 @@ fn compile_lookups(
                     "show_variants",
                     "types",
                     "alone",
+                    "sets",
+                    "names",
+                ],
+                ReadSettings {
+                    prefer: [
+                        "Q4_K_M", "Q4_K_S", "Q5_K_M", "Q4_0", "Q8_0", "Q6_K", "Q3_K_M",
+                    ]
+                    .map(String::from)
+                    .to_vec(),
+                    skip: ["*-?????-of-?????*", "mtp/*", "mtp-*", "imatrix*"]
+                        .map(String::from)
+                        .to_vec(),
+                    show_variants: 4,
+                    ..ReadSettings::default()
+                },
+            ),
+            "modelscope_gguf" => (
+                crate::lookup::modelscope::SITE,
+                &[
+                    "site",
+                    "mirror",
+                    "popular",
+                    "keyword",
+                    "words",
+                    "prefer",
+                    "skip",
+                    "show_variants",
+                    "types",
+                    "sets",
+                    "names",
                 ],
                 ReadSettings {
                     prefer: [
@@ -4048,6 +4268,29 @@ fn compile_lookups(
                 );
                 continue;
             }
+        };
+        // a site besides the first is asked only while the person has chosen it: the mirror says by which field
+        let mirror = match lookup.settings.get("mirror") {
+            None if lookup.kind == "modelscope_gguf" => {
+                c.error_hint(
+                    &at.clone().key("mirror"),
+                    "this look-up asks a site the person has to choose".to_string(),
+                    "mirror = the id of one of the engine's [[models.mirror]]",
+                );
+                continue;
+            }
+            Some(toml::Value::String(id)) if mirrors.iter().any(|m| &m.id == id) => {
+                Some(id.clone())
+            }
+            Some(other) if lookup.kind == "modelscope_gguf" => {
+                c.error_hint(
+                    &at.clone().key("mirror"),
+                    format!("`{other}` is not a mirror of this engine"),
+                    "the id of one of its [[models.mirror]]",
+                );
+                continue;
+            }
+            _ => None,
         };
         let Some(read) = read_settings(c, &at, lookup, base) else {
             continue;
@@ -4109,19 +4352,30 @@ fn compile_lookups(
                 if !known {
                     continue;
                 }
-                LookupKind::HuggingFace {
-                    site,
-                    popular,
-                    keyword,
-                    similar,
-                    pipelines,
-                    words,
-                    read,
+                if lookup.kind == "modelscope_gguf" {
+                    LookupKind::ModelScope {
+                        site,
+                        popular,
+                        keyword,
+                        words,
+                        read,
+                    }
+                } else {
+                    LookupKind::HuggingFace {
+                        site,
+                        popular,
+                        keyword,
+                        similar,
+                        pipelines,
+                        words,
+                        read,
+                    }
                 }
             }
         };
         compiled.push(CompiledLookup {
             id: lookup.id.clone(),
+            mirror,
             kind,
         });
     }
@@ -4166,13 +4420,13 @@ fn pipeline_list(c: &mut Checker, at: &DocPath, lookup: &ModelLookup) -> Option<
     }
 }
 
-/// The `words` of a Hugging Face look-up: what the plain list is also searched for, at most four, each a
+/// The `words` of a Hugging Face look-up: what the plain list is also searched for, at most eight, each a
 /// few plain words. `None` (with the errors) when one is not.
 fn plain_words(c: &mut Checker, at: &DocPath, lookup: &ModelLookup) -> Option<Vec<String>> {
     let key_at = at.clone().key("words");
     match lookup.settings.get("words") {
         None => Some(Vec::new()),
-        Some(toml::Value::Array(items)) if items.len() <= 4 => {
+        Some(toml::Value::Array(items)) if items.len() <= 8 => {
             let mut out: Vec<String> = Vec::new();
             for (n, item) in items.iter().enumerate() {
                 let words = match item {
@@ -4196,7 +4450,7 @@ fn plain_words(c: &mut Checker, at: &DocPath, lookup: &ModelLookup) -> Option<Ve
         Some(other) => {
             c.error_hint(
                 &key_at,
-                format!("`{other}` is not a list of at most four searches"),
+                format!("`{other}` is not a list of at most eight searches"),
                 "words = [\"encoder\"]",
             );
             None
@@ -4245,7 +4499,7 @@ fn read_settings(
             }
         }
     };
-    for key in ["prefer", "skip", "types", "alone"] {
+    for key in ["prefer", "skip", "types", "alone", "names"] {
         if !lookup.settings.contains_key(key) {
             continue;
         }
@@ -4254,9 +4508,28 @@ fn read_settings(
                 "prefer" => read.prefer = list,
                 "skip" => read.skip = list,
                 "alone" => read.alone = list,
+                "names" => read.names = list,
                 _ => read.types = list,
             },
             _ => ok = false,
+        }
+    }
+    match lookup.settings.get("sets") {
+        None => {}
+        Some(toml::Value::Boolean(on)) => {
+            read.sets = *on;
+            // what is offered whole is not left out by the default list of what is not weights
+            if *on && !lookup.settings.contains_key("skip") {
+                read.skip.retain(|p| p != "*-?????-of-?????*");
+            }
+        }
+        Some(other) => {
+            c.error_hint(
+                &at.clone().key("sets"),
+                format!("`{other}` is neither true nor false"),
+                "sets = true",
+            );
+            ok = false;
         }
     }
     match lookup.settings.get("show_variants") {

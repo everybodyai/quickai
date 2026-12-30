@@ -364,7 +364,7 @@ application shows the same list under **About › Limitations**. In short:
   from GitHub and the Comfy Registry each time ComfyUI starts. Custom nodes it installs are third-party software.
 - If you install Strata, its program downloads the engine for your graphics card from Strata's signed list of
   releases on GitHub. Its models come from Hugging Face, or from ModelScope only if you choose it on **Models for
-  Strata**.
+  Strata** or in **Add a model**.
 - Everything QuickAI stores (settings, configurations and downloaded models) remains in your own folders.
 - QuickAI is designed so that nothing leaves your computer without your request. We take care to ensure this, but as
   no software is free of defects, it cannot be guaranteed; see [PRIVACY.md](PRIVACY.md#limitations).

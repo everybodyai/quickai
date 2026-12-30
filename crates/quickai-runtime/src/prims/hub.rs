@@ -16,10 +16,10 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
 use quickai_core::lookup::huggingface::{
-    candidate, parse_repo, parse_search, quantized_of_url, repo_url, search_url, search_url_in,
-    search_words, similar_terms, typed_repo, Hit, Repo,
+    candidate_on, relevance, search_words, similar_terms, typed_repo, Hit, Repo,
 };
 use quickai_core::lookup::present::{Entry, OwnedRules};
+use quickai_core::lookup::site::Api;
 
 use super::lookup::{fetch, host_of, FetchError, LookupEvent, Request, CALL_TIMEOUT};
 
@@ -30,7 +30,12 @@ const MAX_ANSWER_BYTES: u64 = 4 * 1024 * 1024;
 /// What the document says to ask.
 #[derive(Clone, Debug)]
 pub struct HubSpec {
+    /// Whose words the site speaks: Hugging Face's, or ModelScope's (`lookup.modelscope_gguf@1`).
+    pub api: Api,
     pub site: String,
+    /// The name of an engine that runs only a few models (the rules name them), for the sentences. What is typed is
+    /// searched with the names of its models too, and nothing is looked for that it does not run.
+    pub only_for: Option<String>,
     /// How many repositories to look into for the plain list, for the words typed, and for each of
     /// their words alone.
     pub popular: usize,
@@ -99,6 +104,7 @@ fn run(
     };
     let host = host_of(&spec.site);
     let words = search_words(query);
+    let api = spec.api;
     let request = Request {
         accept: "application/json",
         max_bytes: MAX_ANSWER_BYTES,
@@ -119,7 +125,10 @@ fn run(
         .to_string();
     send(LookupEvent::Status(match &typed {
         Some(id) => format!("Looking up {id} on {host}..."),
-        None if words.is_empty() => format!("Searching {host} for GGUF models..."),
+        None if words.is_empty() => match &spec.only_for {
+            Some(engine) => format!("Searching {host} for models {engine} can run..."),
+            None => format!("Searching {host} for GGUF models..."),
+        },
         None => format!("Searching {host} for \"{words}\"..."),
     }));
 
@@ -127,8 +136,13 @@ fn run(
     let mut tally = Tally::default();
     if let Some(id) = &typed {
         let mut cannot: Option<Repo> = None;
-        match fetch(&repo_url(&spec.site, id), &request) {
-            Ok(body) => match parse_repo(&body) {
+        match fetch(&api.repo_url(&spec.site, id), &request) {
+            Ok(body) => match api.parse_repo(&body) {
+                Ok(repo) if !rules.settings.runs(id, &repo.tags) => {
+                    send(LookupEvent::Cannot(id.clone()));
+                    send(LookupEvent::Done);
+                    return;
+                }
                 Ok(repo) if repo.gated => {
                     seen.insert(id.clone());
                     tally.gated += 1;
@@ -146,7 +160,8 @@ fn run(
                         pipeline: repo.pipeline.clone(),
                         tags: repo.tags.clone(),
                     };
-                    let entry: Entry = rules.present(&candidate(&spec.site, &hit, &repo));
+                    let entry: Entry =
+                        rules.present(&candidate_on(spec.api, &spec.site, &hit, &repo));
                     if entry.offers.is_empty() {
                         send(LookupEvent::Note(cannot_run(id, &repo, None)));
                         cannot = Some(repo);
@@ -170,9 +185,10 @@ fn run(
             )));
             let before = tally.found;
             // a search that cannot be made loses the versions, not the look-up
-            let hits = fetch(&quantized_of_url(&spec.site, id), &request)
-                .ok()
-                .and_then(|body| parse_search(&body).ok())
+            let hits = api
+                .quantized_of_url(&spec.site, id)
+                .and_then(|url| fetch(&url, &request).ok())
+                .and_then(|body| api.parse_search(&body).ok())
                 .unwrap_or_default();
             inspect(
                 spec,
@@ -205,7 +221,24 @@ fn run(
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    let searches: Vec<(Option<&str>, Option<&str>)> = if words.is_empty() {
+    // an engine that runs only a few models: the words are searched with the names of those as well (`heretic` alone finds
+    // the most downloaded of any kind): of the ones the words are about, else of all of them
+    let with_names: Vec<String> = if spec.only_for.is_some() && !words.is_empty() {
+        let about: Vec<&String> = spec
+            .words
+            .iter()
+            .filter(|w| relevance(&phrase, w) > 0)
+            .collect();
+        let about = if about.is_empty() {
+            spec.words.iter().collect()
+        } else {
+            about
+        };
+        about.into_iter().map(|w| format!("{w} {phrase}")).collect()
+    } else {
+        Vec::new()
+    };
+    let mut searches: Vec<(Option<&str>, Option<&str>)> = if words.is_empty() {
         if spec.pipelines.is_empty() && spec.words.is_empty() {
             vec![(None, None)]
         } else {
@@ -220,6 +253,7 @@ fn run(
     } else {
         vec![(None, Some(phrase.as_str()))]
     };
+    searches.extend(with_names.iter().map(|w| (None, Some(w.as_str()))));
     let inspected = if words.is_empty() {
         spec.popular
     } else {
@@ -241,9 +275,9 @@ fn run(
         // the first request is the look-up's: its failure is said; a search after it that cannot be made loses its
         // models and not the look-up
         let later = n > 0 || typed.is_some();
-        let url = search_url_in(&spec.site, *searched, *pipeline);
+        let url = api.search_url(&spec.site, *searched, *pipeline);
         let hits = match fetch(&url, &request) {
-            Ok(body) => match parse_search(&body) {
+            Ok(body) => match api.parse_search(&body) {
                 Ok(hits) => hits,
                 Err(_) if later => continue,
                 Err(_) => {
@@ -262,7 +296,7 @@ fn run(
         );
     }
 
-    if !words.is_empty() && !tally.limited {
+    if !words.is_empty() && !tally.limited && spec.only_for.is_none() {
         let terms: Vec<String> = similar_terms(&phrase)
             .into_iter()
             .filter(|t| !t.eq_ignore_ascii_case(&phrase) && !t.eq_ignore_ascii_case(&spaced))
@@ -277,10 +311,10 @@ fn run(
                 break;
             }
             // a pass that cannot be made loses the models of that word, not the look-up
-            let Ok(body) = fetch(&search_url(&spec.site, Some(&term)), &request) else {
+            let Ok(body) = fetch(&api.search_url(&spec.site, Some(&term), None), &request) else {
                 continue;
             };
-            if let Ok(hits) = parse_search(&body) {
+            if let Ok(hits) = api.parse_search(&body) {
                 inspect(
                     spec,
                     &request,
@@ -306,7 +340,12 @@ fn run(
         };
         return fail(why);
     }
-    send(LookupEvent::Status(final_sentence(&host, &words, &tally)));
+    send(LookupEvent::Status(final_sentence(
+        &host,
+        &words,
+        &tally,
+        spec.only_for.as_deref(),
+    )));
     send(LookupEvent::Done);
 }
 
@@ -326,13 +365,14 @@ fn inspect(
     let host = host_of(&spec.site);
     for hit in hits
         .into_iter()
+        .filter(|h| rules.settings.runs(&h.id, &h.tags))
         .filter(|h| seen.insert(h.id.clone()))
         .take(limit)
     {
         if tally.limited {
             return;
         }
-        let body = match fetch(&repo_url(&spec.site, &hit.id), request) {
+        let body = match fetch(&spec.api.repo_url(&spec.site, &hit.id), request) {
             Ok(body) => body,
             Err(FetchError::Limited) => {
                 tally.limited = true;
@@ -346,7 +386,7 @@ fn inspect(
                 continue;
             }
         };
-        let Ok(repo) = parse_repo(&body) else {
+        let Ok(repo) = spec.api.parse_repo(&body) else {
             tally.skipped += 1;
             continue;
         };
@@ -354,7 +394,7 @@ fn inspect(
             tally.gated += 1;
             continue;
         }
-        let entry: Entry = rules.present(&candidate(&spec.site, &hit, &repo));
+        let entry: Entry = rules.present(&candidate_on(spec.api, &spec.site, &hit, &repo));
         if entry.offers.is_empty() {
             continue;
         }
@@ -363,9 +403,15 @@ fn inspect(
     }
 }
 
-fn final_sentence(host: &str, words: &str, tally: &Tally) -> String {
+fn final_sentence(host: &str, words: &str, tally: &Tally, only_for: Option<&str>) -> String {
     let mut sentence = if tally.found == 0 {
-        if words.is_empty() {
+        if let Some(engine) = only_for {
+            if words.is_empty() {
+                format!("No model {engine} can run was found on {host}.")
+            } else {
+                format!("No model {engine} can run was found on {host} for \"{words}\".")
+            }
+        } else if words.is_empty() {
             format!("{host} lists no GGUF models.")
         } else {
             format!("No models found on {host} for \"{words}\".")
@@ -475,6 +521,8 @@ mod tests {
 
     fn spec(site: &str) -> HubSpec {
         HubSpec {
+            api: Api::HuggingFace,
+            only_for: None,
             site: site.to_string(),
             popular: 30,
             keyword: 20,
@@ -489,6 +537,7 @@ mod tests {
     struct Said {
         statuses: Vec<String>,
         notes: Vec<String>,
+        cannot: Vec<String>,
         entries: Vec<Entry>,
         failed: bool,
         done: bool,
@@ -502,6 +551,7 @@ mod tests {
                 Ok(LookupEvent::Status(s)) => said.statuses.push(s),
                 Ok(LookupEvent::Found(e)) => said.entries.push(e),
                 Ok(LookupEvent::Failed) => said.failed = true,
+                Ok(LookupEvent::Cannot(repo)) => said.cannot.push(repo),
                 Ok(LookupEvent::Note(n)) => said.notes.push(n),
                 Ok(LookupEvent::Done) => {
                     said.done = true;
@@ -623,6 +673,8 @@ mod tests {
         let hub = FakeHub::start();
         let said = collect(&spawn_hub_lookup(
             HubSpec {
+                api: Api::HuggingFace,
+                only_for: None,
                 site: hub.base(),
                 popular: 30,
                 keyword: 2,
@@ -1102,6 +1154,8 @@ mod tests {
 
     fn comfy_spec(site: &str) -> HubSpec {
         HubSpec {
+            api: Api::HuggingFace,
+            only_for: None,
             site: site.to_string(),
             popular: 6,
             keyword: 20,
@@ -1294,6 +1348,8 @@ mod tests {
         let look = |query: &str| {
             collect(&spawn_hub_lookup(
                 HubSpec {
+                    api: Api::HuggingFace,
+                    only_for: None,
                     site: site.clone(),
                     popular,
                     keyword,
@@ -1399,5 +1455,183 @@ mod tests {
             "{kinds:?}"
         );
         assert!(!kinds.contains("chat"), "{kinds:?}");
+    }
+
+    /// The rules and the look-up of an engine that runs only a few models, of the document of Strata's.
+    fn of_a_few(api: Api, site: &str) -> (HubSpec, OwnedRules) {
+        use quickai_core::registry::engine::LookupKind;
+        let registry = crate::config::build_registry(&crate::config::ConfigDirs::default());
+        let engine = registry.engine("strata").expect("Strata's document");
+        let lookup = quickai_core::models::lookups(engine)
+            .iter()
+            .find(|l| l.kind.api() == Some(api))
+            .expect("a look-up of the site");
+        let (LookupKind::HuggingFace { words, .. } | LookupKind::ModelScope { words, .. }) =
+            &lookup.kind
+        else {
+            unreachable!()
+        };
+        let mut rules = quickai_core::models::lookup_rules(&registry, engine, lookup);
+        // of a model it runs in no other build, the files of its own list
+        rules.settings.only = [(
+            "maker/Qwen4-35B-A3B-GGUF".to_string(),
+            vec!["Qwen4-35B-A3B-UD-Q4_K_XL.gguf".to_string()],
+        )]
+        .into();
+        let spec = HubSpec {
+            api,
+            only_for: Some("Strata".into()),
+            words: words.clone(),
+            ..spec(site)
+        };
+        (spec, rules)
+    }
+
+    const GB: u64 = 1_000_000_000;
+
+    #[test]
+    fn a_look_up_for_an_engine_of_a_few_models_shows_only_those_and_says_what_it_cannot_run() {
+        let hub = FakeHub::start();
+        hub.only(&[]);
+        hub.add_repo(
+            "a/Inkling-2-Mini-GGUF",
+            None,
+            &["gguf"],
+            &[
+                ("Inkling-2-Mini-Q4_K_M-00001-of-00002.gguf", 9 * GB),
+                ("Inkling-2-Mini-Q4_K_M-00002-of-00002.gguf", 8 * GB),
+                ("Inkling-2-Mini-IQ3_XXS.gguf", 12 * GB),
+                ("mmproj-F16.gguf", GB),
+                // what such repositories hold beside the model: a draft layer, a patch
+                ("dspark-Inkling-2-Mini-Q8_0.gguf", GB / 2),
+                ("dspark/dspark-Inkling-2-Mini-BF16.gguf", GB / 2),
+                ("Inkling-2-Mini-Eagle3-F16.gguf", GB / 4),
+                ("lora/Inkling-2-Mini-Q8_0.gguf", GB / 8),
+                ("Inkling-2-Mini-Unbound-LoRA-r16.gguf", GB / 8),
+            ],
+        );
+        hub.add_repo(
+            "b/finetune-GGUF",
+            None,
+            &["gguf", "base_model:quantized:Qwen/Qwen3.6-35B-A3B"],
+            &[("tuned-Q4_K_M.gguf", 20 * GB)],
+        );
+        hub.add_repo(
+            "maker/Qwen4-35B-A3B-GGUF",
+            None,
+            &["gguf"],
+            &[
+                ("Qwen4-35B-A3B-UD-Q4_K_XL.gguf", 20 * GB),
+                ("Qwen4-35B-A3B-Q8_0.gguf", 40 * GB),
+            ],
+        );
+        hub.add_repo(
+            "c/Llama-9-8B-GGUF",
+            None,
+            &["gguf"],
+            &[("Llama-9-8B-Q4_K_M.gguf", 5 * GB)],
+        );
+        let look = |query: &str| {
+            let (spec, rules) = of_a_few(Api::HuggingFace, &hub.base());
+            collect(&spawn_hub_lookup(spec, query.into(), rules, || {}))
+        };
+
+        // the plain list: a search for each model it runs, and nothing it does not run is even looked into
+        let said = look("");
+        assert!(said.done && !said.failed, "{said:?}");
+        let mut names: Vec<&str> = said.entries.iter().map(|e| e.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["a/Inkling-2-Mini-GGUF", "maker/Qwen4-35B-A3B-GGUF"]);
+        assert!(!hub.paths().iter().any(|p| p.contains("models/c/Llama")));
+        let entry = |name: &str| said.entries.iter().find(|e| e.name == name).unwrap();
+        // a model in parts is one offer of both; the picture reader is not one
+        let inkling = entry("a/Inkling-2-Mini-GGUF");
+        let files: Vec<usize> = inkling
+            .offers
+            .iter()
+            .map(|o| match &o.fetch {
+                Fetch::Files(d) => d.files.len(),
+                Fetch::Reference(_) => 0,
+            })
+            .collect();
+        assert_eq!(files.iter().sum::<usize>(), 3, "{:?}", inkling.offers);
+        assert!(inkling.offers.iter().any(|o| o.bytes == Some(17 * GB)));
+        // only the build the engine's own list has
+        assert_eq!(entry("maker/Qwen4-35B-A3B-GGUF").offers.len(), 1);
+
+        // one whose name says nothing of its model, typed in full: what it was made from does
+        let said = look("b/finetune-GGUF");
+        assert_eq!(said.entries[0].name, "b/finetune-GGUF", "{said:?}");
+        assert!(said.cannot.is_empty());
+
+        // a repository of a model it does not run, typed in full: said, and nothing else is looked for
+        let before = hub.paths().len();
+        let said = look("c/Llama-9-8B-GGUF");
+        assert_eq!(said.cannot, ["c/Llama-9-8B-GGUF"]);
+        assert!(said.done && said.entries.is_empty() && said.notes.is_empty());
+        assert_eq!(hub.paths().len(), before + 1);
+
+        // words that no model it runs has: an answer, and not a list of others
+        let said = look("llama 9");
+        assert!(
+            said.done && !said.failed && said.entries.is_empty(),
+            "{said:?}"
+        );
+        let last = said.statuses.last().unwrap();
+        assert!(
+            last.starts_with("No model Strata can run was found on "),
+            "{last}"
+        );
+    }
+
+    #[test]
+    fn modelscope_is_searched_with_its_own_words_and_its_files_come_from_it() {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Request>::new()));
+        let seen = asked.clone();
+        let sha = "ab".repeat(32);
+        let server = MiniServer::start(None, move |request: &Request, resp| {
+            seen.lock().unwrap().push(request.clone());
+            let answer = if request.route() == "/openapi/v1/models" {
+                serde_json::json!({"success": true, "data": {"models": [
+                    {"id": "a/Inkling-2-Mini-GGUF", "downloads": 900, "likes": 2, "license": "apache-2.0"},
+                    {"id": "c/Llama-9-8B-GGUF", "downloads": 5000}
+                ]}})
+            } else if request.route() == "/api/v1/models/a/Inkling-2-Mini-GGUF/repo/files" {
+                serde_json::json!({"Code": 200, "Data": {"Files": [
+                    {"Path": "Inkling-2-Mini-IQ3_XXS.gguf", "Type": "blob", "Size": 12 * GB, "Sha256": sha}
+                ]}})
+            } else {
+                resp.status(404);
+                resp.send(b"{}");
+                return;
+            };
+            resp.json(200, &answer, "application/json");
+        })
+        .unwrap();
+        let site = format!("http://127.0.0.1:{}", server.port());
+        let (spec, rules) = of_a_few(Api::ModelScope, &site);
+        let said = collect(&spawn_hub_lookup(spec, "inkling".into(), rules, || {}));
+        assert!(said.done && !said.failed, "{said:?}");
+        assert_eq!(said.entries.len(), 1, "{said:?}");
+        let Fetch::Files(download) = &said.entries[0].offers[0].fetch else {
+            panic!()
+        };
+        assert_eq!(download.source, "modelscope:a/Inkling-2-Mini-GGUF");
+        assert_eq!(
+            download.files[0].url,
+            format!(
+                "{site}/models/a/Inkling-2-Mini-GGUF/resolve/master/Inkling-2-Mini-IQ3_XXS.gguf"
+            )
+        );
+        assert_eq!(
+            download.files[0].sha256.as_deref(),
+            Some("ab".repeat(32).as_str())
+        );
+        for request in asked.lock().unwrap().iter() {
+            assert!(!request.path.contains("Llama"), "{}", request.path);
+            for never in ["authorization", "cookie"] {
+                assert_eq!(request.header(never), None);
+            }
+        }
     }
 }

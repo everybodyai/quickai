@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::Value as Json;
 
 use crate::decode::Framing;
+use crate::expr::template::Template;
 use crate::plan::resolve::base_context;
 use crate::plan::{HostFacts, Selection};
 use crate::registry::engine::{CompiledLookup, CompiledStep};
@@ -92,6 +93,36 @@ pub fn chosen_mirror<'a>(
     })
 }
 
+/// The mirror the person chose, whatever repositories it has: the site their models come from.
+pub fn mirror_in_use<'a>(
+    engine: &'a Engine,
+    values: &std::collections::BTreeMap<String, Value>,
+) -> Option<&'a crate::registry::engine::Mirror> {
+    mirrors(engine).iter().find(|m| {
+        values
+            .get(&format!("{}.{}", engine.id, m.field))
+            .and_then(Value::as_str)
+            == Some(m.id.as_str())
+    })
+}
+
+/// The look-up that is used now: that of the mirror the person chose, else the first that is of none.
+pub fn lookup_in_use<'a>(
+    engine: &'a Engine,
+    values: &std::collections::BTreeMap<String, Value>,
+) -> Option<&'a CompiledLookup> {
+    let chosen = mirror_in_use(engine, values).map(|m| m.id.as_str());
+    let all = lookups(engine);
+    all.iter()
+        .find(|l| chosen.is_some() && l.mirror.as_deref() == chosen)
+        .or_else(|| all.iter().find(|l| l.mirror.is_none()))
+}
+
+/// How the engine's program says whether it runs a build a person found (`[models.check]`).
+pub fn check(engine: &Engine) -> Option<&crate::registry::engine::Check> {
+    engine.models.as_ref()?.check.as_ref()
+}
+
 /// The command that prepares the files of a configuration of the engine's list (`[models.prepare]`, C238 S3c), filled in
 /// from the values of its fields (`<engine>.<field>`: the configuration's over the person's) on this computer.
 #[derive(Clone, Debug, PartialEq)]
@@ -99,6 +130,9 @@ pub struct PrepareCommand {
     pub label: String,
     /// The arguments after the engine's executable.
     pub args: Vec<String>,
+    /// The same with no mirror chosen: what a preparation is kept by, since the site its files come from makes no other
+    /// model of them.
+    pub kept_by: Vec<String>,
     /// The variables of the preparation itself; the engine's own environment is the launcher's to add.
     pub env: Vec<(String, String)>,
     pub unset: Vec<String>,
@@ -113,14 +147,38 @@ pub struct PrepareCommand {
 
 impl PrepareCommand {
     /// What it is given of the person's values: its variables (`NAME=value`), then its arguments. Another value of a
-    /// setting is another preparation.
+    /// setting is another preparation; the site the files come from (*Download from*, *Search on*) is none.
     pub fn given(&self) -> Vec<String> {
         self.env
             .iter()
             .map(|(name, value)| format!("{name}={value}"))
-            .chain(self.args.iter().cloned())
+            .chain(self.kept_by.iter().cloned())
             .collect()
     }
+}
+
+/// A template filled in, when it comes out as something.
+fn filled(t: &Template, context: &Value) -> Option<String> {
+    t.render_string(context)
+        .ok()
+        .filter(|text| !text.trim().is_empty() && text != "null")
+}
+
+/// The arguments of a preparation, and those of a build of the person's own when every one of them comes out.
+fn arguments(
+    prepare: &crate::registry::engine::Prepare,
+    fill: impl Fn(&Template) -> Option<String>,
+) -> Option<Vec<String>> {
+    let mut args = prepare.args.iter().map(&fill).collect::<Option<Vec<_>>>()?;
+    args.extend(
+        prepare
+            .own
+            .iter()
+            .map(&fill)
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default(),
+    );
+    Some(args)
 }
 
 /// The preparation of a configuration's files, filled in; `None` for an engine whose models need none, and for a
@@ -135,12 +193,15 @@ pub fn prepare_command(
     let mut selection = Selection::new(&engine.id);
     selection.values = values.clone();
     let (_, context) = crate::plan::resolve::resolve_fields(engine, &selection, facts);
-    let fill = |t: &crate::expr::template::Template| -> Option<String> {
-        t.render_string(&context)
-            .ok()
-            .filter(|text| !text.trim().is_empty() && text != "null")
-    };
-    let args = prepare.args.iter().map(fill).collect::<Option<Vec<_>>>()?;
+    let fill = |t: &Template| filled(t, &context);
+    let args = arguments(prepare, fill)?;
+    for mirror in mirrors(engine) {
+        selection
+            .values
+            .remove(&format!("{}.{}", engine.id, mirror.field));
+    }
+    let (_, no_mirror) = crate::plan::resolve::resolve_fields(engine, &selection, facts);
+    let kept_by = arguments(prepare, |t| filled(t, &no_mirror))?;
     let env = prepare
         .env
         .iter()
@@ -154,6 +215,7 @@ pub fn prepare_command(
     Some(PrepareCommand {
         label: prepare.label.clone(),
         args,
+        kept_by,
         env,
         unset: prepare.unset.clone(),
         hub: prepare.hub.clone(),

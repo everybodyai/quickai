@@ -187,6 +187,10 @@ names the command that lists them (`quickai configuration list strata`); the eng
 (`show`, `plan --configuration`, `quickai-headless check|prepare|up`), and the one in use is shown with the others. Once the person saves one under a
 name of their own, it is theirs like any other.
 
+A build the person found and added themselves (C242) is a configuration of theirs, kept with their others, that belongs to the engine's list as well:
+`[meta] added` says where it is from (`huggingface:owner/name`, `modelscope:owner/name`, or `computer`), and the page of models shows it under
+**Added by you**. Its files carry the SHA-256 the site listed, and its values name the build of the list the engine's program said it is run as.
+
 Each pack says in `[meta]` the memory its model takes as Strata counts it, at the context Strata starts with:
 `fit = { card_gb = 26.6, memory_gb = 16.8, context = 131072 }`, the memory of a graphics card that holds it whole and the computer's memory it needs
 beside such a card (gigabytes of 1024³ bytes; what a smaller card does not hold needs as much more memory). It is what a person is told, never a limit:

@@ -7,7 +7,7 @@
 
 use eframe::egui;
 use quickai_core::lookup::present::{Entry, Offer};
-use quickai_core::lookup::{huggingface, ollama_library};
+use quickai_core::lookup::{huggingface, modelscope, ollama_library};
 use quickai_core::registry::engine::LookupKind;
 
 use super::icons::{self, Icon};
@@ -42,7 +42,7 @@ impl App {
     /// Opens *Add a model* with the keyboard in its box. A first run has it on the page already: the box is given the
     /// keyboard there.
     pub(super) fn open_add_model(&mut self) {
-        if !self.models.is_empty() {
+        if !self.box_on_page() {
             // open already, somewhere behind the main window: it comes to the front
             self.raise_add_model = self.add_model_open;
             self.add_model_open = true;
@@ -51,12 +51,18 @@ impl App {
         self.refresh_catalog_have();
     }
 
+    /// Whether the main window has the box on its page: a first run's, and that of an engine that runs on its own. An engine
+    /// with a list of its own has the list there, and the box in the window.
+    fn box_on_page(&self) -> bool {
+        self.runs_alone() || (self.models.is_empty() && !self.has_engine_list())
+    }
+
     /// The way from the recommended list to the site the box searches: Add a model, with `words` in its box and looked up
     /// (the most popular models when there are none). A first run's page, which has the box itself, is shown instead of
     /// a window.
     pub(super) fn search_online(&mut self, words: &str, ctx: &egui::Context) {
         self.model_input = words.to_string();
-        if self.models.is_empty() || self.runs_alone() {
+        if self.box_on_page() {
             self.catalog.open = false;
             self.view = super::MainView::Model;
             self.focus_add_box = true;
@@ -94,7 +100,7 @@ impl App {
         if !self.add_model_open {
             return;
         }
-        if self.models.is_empty() || self.runs_alone() {
+        if self.box_on_page() {
             // the page has the box itself
             self.add_model_open = false;
             return;
@@ -133,7 +139,7 @@ impl App {
             self.lookup.open = false;
         }
         let named = self.lists_models();
-        let busy = self.download.is_some() || self.named.pulling();
+        let busy = self.download.is_some() || self.adding.is_some() || self.named.pulling();
         let mut submit = false;
         let mut browse = false;
         // the box: a picture of a magnifier, what is typed, and the folder for a file of this computer
@@ -204,6 +210,10 @@ impl App {
             self.model_input = path.display().to_string();
             submit = true;
         }
+        if submit {
+            self.cannot_run = None;
+        }
+        self.show_search_on(ui);
         if submit && !self.model_input.trim().is_empty() {
             if named {
                 self.submit_named_box(ui.ctx());
@@ -228,8 +238,16 @@ impl App {
         } else {
             self.show_download_status(ui);
         }
+        self.show_adding(ui);
         if self.lookup.open {
             self.show_lookup_results(ui);
+        } else if self.checks_models() {
+            if self.adding.is_none() && self.cannot_run.is_none() && !busy {
+                ui.add_space(14.0);
+                ui.label(theme::muted(
+                    "Type a name, or press Enter to see the ones most downloaded.",
+                ));
+            }
         } else {
             self.show_suggestions(ui);
         }
@@ -255,7 +273,7 @@ impl App {
     /// for Ollama), for the words looked up last while their results are shown: its name and its address. `None` for an
     /// engine that looks nothing up.
     pub(super) fn browse_page(&self) -> Option<(String, String)> {
-        let lookup = quickai_core::models::lookups(self.engine_doc()?).first()?;
+        let lookup = self.lookup_now()?;
         let words = if self.lookup.open {
             self.lookup.words.as_str()
         } else {
@@ -266,6 +284,9 @@ impl App {
                 "Hugging Face".to_string(),
                 huggingface::page_url(site, words),
             ),
+            LookupKind::ModelScope { site, .. } => {
+                ("ModelScope".to_string(), modelscope::page_url(site, words))
+            }
             LookupKind::OllamaLibrary { site, .. } => (
                 site.split_once("://")
                     .map_or(site.as_str(), |(_, host)| host)
@@ -337,6 +358,7 @@ impl App {
         let bundle_labels = super::lookup_view::bundle_words(engine);
         let installed_fn = |o: &Offer| super::catalog_view::installed(o, have, &listed);
         let look = RowLook {
+            from_drive: None,
             installed: &installed_fn,
             ram,
             busy,

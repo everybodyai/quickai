@@ -29,6 +29,7 @@ Who made the file and for what. Coarse on purpose: no name of a person or of a c
 | `made_with` | text | The application that wrote it (`QuickAI 0.1.0`). |
 | `made_on` | `{ os, arch, gpu, memory_gb }` | The kind of computer it was made on: `linux`, `windows` or `macos`; `x86_64` or `aarch64`; the makers of the graphics cards (`amd`, `nvidia`, `intel`); the memory in whole gigabytes. The person who opens the file is told where the computer differs from theirs. |
 | `fit` | `{ card_gb, memory_gb, context }` | The memory its model takes, as the makers of the engine count it (Strata's packs): what a person is told, never a limit. |
+| `added` | text | Where a build is from that the person found and added to an engine's list themselves: `huggingface:owner/name`, `modelscope:owner/name`, or `computer` for files of their own. The configuration is then shown on the page of the engine's models, under *Added by you*. |
 
 ## `[meta]` `fit`
 

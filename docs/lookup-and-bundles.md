@@ -164,6 +164,22 @@ and the top GGUF repository of the day was an object detector, which is why the 
   "no models found".
 - The host is the document's `site`, which is how a test points it at a fake. Files are downloaded from `<site>/<repo>/resolve/main/<path>`.
 
+### 5a. An engine that runs only a few models (C242)
+
+Strata's document declares the search twice, for Hugging Face (`huggingface_gguf`) and for ModelScope (`modelscope_gguf`), with three more keys:
+`names` (only repositories of these models are shown, by their name or by the model they say they were made from), `sets` (a model in parts is one
+download) and, for ModelScope, `mirror`: that look-up is used in place of the first only while the person has chosen the mirror, under **Search on**
+in Add a model or **Download from** on the page of the engine's models. ModelScope is asked with
+`/openapi/v1/models?search=<words> GGUF&sort=downloads&page_size=50` and, for each repository, `/api/v1/models/<id>/repo/files?Revision=master&Recursive=true`;
+its files are downloaded from `<site>/models/<repo>/resolve/master/<path>`. No login is ever sent to it.
+
+What is typed is searched as it is and with the names of the engine's models beside it (`heretic` alone finds the most downloaded of any kind). A
+repository typed in full of a model the engine does not run is answered with the document's `cannot`, not with a list of similar names.
+
+**Get** then asks the engine first (`[models.check]`): the beginning of each file is read from the site, its layout is compared with the ones the
+document names, and the engine's own program looks at empty files of the real size that begin with those bytes. Only a build it says it can run is
+downloaded; it becomes a configuration in the engine's list, under **Added by you** ([configurations.md](configurations.md)).
+
 ## 6. Testing
 
 Rows V01 to V16 and B01 to B20 of [phase3-test-plan.md](phase3-test-plan.md) were written together with the code, and each is backed by a

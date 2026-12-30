@@ -27,8 +27,9 @@ pub enum Origin {
     /// A model of Ollama's library: the engine pulls it by name, in one of the sizes the card shows
     /// (`0.6b`, `8b`); a card that shows none is pulled by its name alone.
     Library { name: String, sizes: Vec<String> },
-    /// A repository of Hugging Face: files, which QuickAI fetches itself.
+    /// A repository of Hugging Face, or of ModelScope when the person chose it: files, which QuickAI fetches itself.
     Hub {
+        api: super::site::Api,
         /// The root of the site, with no slash at the end.
         site: String,
         /// `owner/name`.
