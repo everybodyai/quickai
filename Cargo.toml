@@ -17,6 +17,23 @@ codegen-units = 1
 # information goes ("symbols" took the names too, and a released build's stack was `<unknown>` lines)
 strip = "debuginfo"
 
+# What takes QuickAI's own voice out of the microphone is optimized in debug builds too (C243): the tests run with them,
+# and it must keep up with the sound.
+[profile.dev.package.sonora]
+opt-level = 3
+[profile.dev.package.sonora-aec3]
+opt-level = 3
+[profile.dev.package.sonora-agc2]
+opt-level = 3
+[profile.dev.package.sonora-common-audio]
+opt-level = 3
+[profile.dev.package.sonora-fft]
+opt-level = 3
+[profile.dev.package.sonora-ns]
+opt-level = 3
+[profile.dev.package.sonora-simd]
+opt-level = 3
+
 # winit without KDE's blur protocol, which is under the LGPL: see vendor/README.md
 [patch.crates-io]
 winit = { path = "vendor/winit" }

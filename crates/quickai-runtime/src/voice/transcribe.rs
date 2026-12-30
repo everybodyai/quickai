@@ -1,8 +1,9 @@
 //! What was said, written down by quickai-whisper (everybodyai/quickai-whisper: whisper.cpp in a program of its own,
 //! which the packages carry next to the app, as they carry llama-server), or, with the Omnilingual model, by
 //! quickai-voice `--hear` (everybodyai/quickai-voice, downloaded with the model). The program is started with the speech
-//! model the first time something is to be written down and kept running, so the model is loaded once; a recording goes
-//! to it on its input and its words come back as a line of JSON (the protocol is quickai-whisper's README's; quickai-voice
+//! model as someone begins to talk (`prepare`), so that it loads meanwhile, kept running, so that it is loaded once, and
+//! ended when nothing was written down for ten minutes, which gives the memory back (C243); a recording goes to it on its
+//! input and its words come back as a line of JSON (the protocol is quickai-whisper's README's; quickai-voice
 //! talks the same). A thread of its own talks to it, so the window never waits.
 //!
 //! Both run on the processor alone. `quickai-whisper-avx2` is taken where the processor has AVX2, FMA, F16C and BMI2 (two
@@ -17,8 +18,20 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::runtime::process::spawn_bound;
+
 use super::settings::SpeechEngine;
 use super::RATE;
+
+/// What the thread is asked.
+enum Ask {
+    /// Someone begins to talk: have the model loaded.
+    Prepare {
+        engine: SpeechEngine,
+        model: PathBuf,
+    },
+    Write(Job),
+}
 
 /// What to write down.
 struct Job {
@@ -46,7 +59,7 @@ pub enum Written {
 
 /// The thread that writes down; it ends, and the program with it, when this is dropped.
 pub struct Transcriber {
-    jobs: Sender<Job>,
+    asks: Sender<Ask>,
     written: Receiver<Written>,
 }
 
@@ -54,19 +67,50 @@ pub struct Transcriber {
 /// processor).
 const LOADING: Duration = Duration::from_secs(120);
 const WRITING: Duration = Duration::from_secs(600);
+/// How long the model stays loaded with nothing to write down: Parakeet takes 1 GB of memory, and more after a long recording.
+const UNUSED: Duration = Duration::from_secs(600);
 
 impl Transcriber {
     /// `wake` is called when something is written, for the window to look.
     pub fn new(wake: impl Fn() + Send + 'static) -> Transcriber {
-        let (jobs, inbox) = std::sync::mpsc::channel::<Job>();
+        Transcriber::with(wake, None, UNUSED)
+    }
+
+    /// `new`, by `program` when one is given (a test's), its model let go after `unused`.
+    fn with(
+        wake: impl Fn() + Send + 'static,
+        program: Option<PathBuf>,
+        unused: Duration,
+    ) -> Transcriber {
+        let (asks, inbox) = std::sync::mpsc::channel::<Ask>();
         let (out, written) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("speech to text".into())
             .spawn(move || {
                 let mut running: Option<Running> = None;
-                while let Ok(job) = inbox.recv() {
+                loop {
+                    // with nothing loaded there is nothing to let go, and nothing to wake for
+                    let ask = match &running {
+                        Some(_) => inbox.recv_timeout(unused),
+                        None => inbox.recv().map_err(RecvTimeoutError::from),
+                    };
+                    let job = match ask {
+                        Ok(Ask::Write(job)) => job,
+                        Ok(Ask::Prepare { engine, model }) => {
+                            // what goes wrong is said when there is something to write down
+                            let _ = run(&mut running, engine, &model, program.as_deref());
+                            continue;
+                        }
+                        Err(RecvTimeoutError::Timeout) => {
+                            if let Some(mut r) = running.take() {
+                                r.end();
+                            }
+                            continue;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    };
                     let id = job.id;
-                    let done = write_down(&mut running, job)
+                    let done = write_down_by(&mut running, job, program.as_deref())
                         .unwrap_or_else(|why| Written::Failed { id, why });
                     if out.send(done).is_err() {
                         break;
@@ -78,7 +122,16 @@ impl Transcriber {
                 }
             })
             .expect("a thread for speech to text");
-        Transcriber { jobs, written }
+        Transcriber { asks, written }
+    }
+
+    /// Someone begins to talk: `model`, which `engine` runs, loads meanwhile, unless it is loaded. This waits for
+    /// nothing.
+    pub fn prepare(&self, engine: SpeechEngine, model: &Path) {
+        let _ = self.asks.send(Ask::Prepare {
+            engine,
+            model: model.to_path_buf(),
+        });
     }
 
     /// Asks for `samples` (16 kHz mono) to be written down with `model` (the path of its model file), which `engine`
@@ -91,13 +144,13 @@ impl Transcriber {
         samples: Vec<f32>,
         language: Option<String>,
     ) {
-        let _ = self.jobs.send(Job {
+        let _ = self.asks.send(Ask::Write(Job {
             id,
             engine,
             model: model.to_path_buf(),
             samples,
             language,
-        });
+        }));
     }
 
     /// What was written since the last time.
@@ -242,14 +295,7 @@ impl Running {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = command
-            .spawn()
+        let mut child = spawn_bound(command)
             .map_err(|e| format!("{} could not be started: {e}", program.display()))?;
         let (Some(input), Some(output), Some(error)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
@@ -371,11 +417,33 @@ impl Running {
     }
 }
 
-fn write_down(running: &mut Option<Running>, job: Job) -> Result<Written, String> {
-    write_down_by(running, job, None)
+/// `running` with `model` loaded, by `program` when one is given, else by the one `engine` is run by: as it is, or
+/// started, or started again for another model or program, or after it stopped.
+fn run<'a>(
+    running: &'a mut Option<Running>,
+    engine: SpeechEngine,
+    model: &Path,
+    program: Option<&Path>,
+) -> Result<&'a mut Running, String> {
+    let program = match program {
+        Some(p) => p.to_path_buf(),
+        None => program_for(engine).ok_or_else(|| missing_for(engine))?,
+    };
+    let current = running.as_mut().is_some_and(|r| {
+        r.model == model && r.program == program && matches!(r.child.try_wait(), Ok(None))
+    });
+    if !current {
+        if let Some(mut old) = running.take() {
+            old.end();
+        }
+        *running = Some(Running::start(&program, engine, model)?);
+    }
+    running
+        .as_mut()
+        .ok_or_else(|| "the speech program is not running".to_string())
 }
 
-/// `write_down`, by `program` when one is given, else by the one the job's engine is run by.
+/// Writes `job` down, by `program` when one is given, else by the one the job's engine is run by.
 fn write_down_by(
     running: &mut Option<Running>,
     job: Job,
@@ -389,23 +457,7 @@ fn write_down_by(
             language: None,
         });
     }
-    let program = match program {
-        Some(p) => p.to_path_buf(),
-        None => program_for(job.engine).ok_or_else(|| missing_for(job.engine))?,
-    };
-    // started, or started again for another model, another program, or after it stopped
-    let current = running.as_mut().is_some_and(|r| {
-        r.model == job.model && r.program == program && matches!(r.child.try_wait(), Ok(None))
-    });
-    if !current {
-        if let Some(mut old) = running.take() {
-            old.end();
-        }
-        *running = Some(Running::start(&program, job.engine, &job.model)?);
-    }
-    let Some(r) = running.as_mut() else {
-        return Err("the speech program is not running".into());
-    };
+    let r = run(running, job.engine, &job.model, program)?;
     // whisper is told only a language it knows: another it tells by itself (Omnilingual and Parakeet, told any, tell it anyway)
     let language = job
         .language
@@ -621,6 +673,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// C243: the model loads as someone begins to talk, with nothing written down yet; what they say is written by that
+    /// same program; it is let go when nothing was written down for a while, and loaded again for the next.
+    #[cfg(unix)]
+    #[test]
+    fn p3_i97_the_model_loads_as_someone_begins_to_talk_and_is_let_go_unused() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::testkit::scratch("prepare");
+        let program = dir.join("fake-whisper");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\nd=$(dirname \"$0\")\nprintf s >> \"$d/log\"\necho '{\"ready\":true}'\n\
+             while read -r what id n language; do\n  [ \"$what\" = quit ] && { printf q >> \"$d/log\"; exit; }\n\
+             \x20 head -c $((n * 4)) > /dev/null\n  printf w >> \"$d/log\"\n\
+             \x20 echo \"{\\\"id\\\":$id,\\\"text\\\":\\\"heard $n\\\"}\"\ndone\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // s: started, w: wrote something down, q: told to end
+        let comes_to = |wanted: &str| {
+            let until = std::time::Instant::now() + Duration::from_secs(20);
+            loop {
+                let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
+                if log == wanted {
+                    return;
+                }
+                assert!(
+                    wanted.starts_with(&log) && std::time::Instant::now() < until,
+                    "{log}, not {wanted}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let model = Path::new("/nowhere/model.bin");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let wake = move || {
+            let _ = tx.send(());
+        };
+        let t = Transcriber::with(wake, Some(program), Duration::from_secs(2));
+        t.prepare(SpeechEngine::Whisper, model);
+        comes_to("s");
+        t.prepare(SpeechEngine::Whisper, model);
+        for (id, log) in [(1, "sw"), (2, "swqsw")] {
+            t.write(id, SpeechEngine::Whisper, model, vec![0.1; 8000], None);
+            rx.recv_timeout(Duration::from_secs(20)).unwrap();
+            assert_eq!(
+                t.take(),
+                [Written::Words {
+                    id,
+                    text: "heard 8000".into(),
+                    language: None
+                }]
+            );
+            comes_to(log);
+            comes_to(&format!("{log}q"));
+        }
+        // nothing is said of a model that does not load until there is something to write down
+        let t = Transcriber::with(|| {}, Some(dir.join("not-here")), UNUSED);
+        t.prepare(SpeechEngine::Whisper, model);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(t.take(), []);
+    }
+
     /// A program that is not there is said, and nothing is started for a click of the button.
     #[test]
     fn a_missing_program_is_said_and_a_click_needs_none() {
@@ -654,7 +768,7 @@ mod tests {
         };
         // QUICKAI_WHISPER_BIN naming a file that is not there is no program
         if std::env::var_os("QUICKAI_WHISPER_BIN").is_none() && program().is_none() {
-            assert!(write_down(&mut gone, job)
+            assert!(write_down_by(&mut gone, job, None)
                 .unwrap_err()
                 .contains("quickai-whisper"));
         }

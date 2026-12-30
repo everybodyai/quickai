@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::runtime::process::spawn_bound;
+
 use super::capture::{MicError, Recording};
 use super::settings::WAKE_MODEL;
 use super::vad::{Heard, Vad};
@@ -80,14 +82,7 @@ impl Spotter {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = command
-            .spawn()
+        let mut child = spawn_bound(command)
             .map_err(|e| format!("{} could not be started: {e}", program.display()))?;
         let (Some(input), Some(output), Some(error)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
