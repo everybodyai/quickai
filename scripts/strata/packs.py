@@ -4,7 +4,7 @@
 A Strata model is a pack of files: the model (a `.strata` file of Strata's, or the parts of a GGUF), the table of
 per-layer embeddings, the picture reader and, for Strata's builds, the draft layer. Strata pins each file by its name,
 size and SHA-256 in its Python (`strata_control/qwen4_family.py` and the files it reads; `strata_control/inkling_family.py`;
-`strata_control/hy4_family.py` and `hy4_gguf.py`; for Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B, the families with an engine
+`strata_control/hy4_gguf.py`; `strata_control/glimmer_family.py`; `strata_control/nemochonk_family.py`; for Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B, the families with an engine
 path of their own, `setup.py`'s OWN_PATH_FAMILIES;
 for Qwen3.8-Flash-Next in the builds of every maker Strata lists, `setup.py`'s FAMILIES and MODELS); this tool reads those tables
 from Strata's source at the release QuickAI tested, asks Hugging Face where each file is at a commit (a branch is
@@ -17,7 +17,7 @@ stops it, and nothing is written.
   scripts/strata/packs.py --strata ~/src/Strata/terminal --check      say what would change, write nothing
 
 `--strata` is the `terminal` folder of Strata's source at the tag QuickAI tested (`strata.toml`, `[acquire] tested`):
-`git clone --branch v0.2.30 https://github.com/Niko1221/Strata`. Its Python is read, not run: only its tables are
+`git clone --branch v0.2.46 https://github.com/Niko1221/Strata`. Its Python is read, not run: only its tables are
 imported (Strata's own `model_scan.build_sets()` reads them the same way).
 
 What it asks of the network: huggingface.co's API, for the commit of a branch, the size and SHA-256 of each file, and
@@ -46,8 +46,18 @@ UA = "quickai-strata-packs"
 
 # the families written so far (S3b starts with Qwen4-35B-A3B; Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B, Strata's families
 # with an engine path of their own, followed with S6; then the ones Strata's users run most: Inkling-2-Mini,
-# Qwen3.8-Flash-Next, for which Strata's setup has a family for each maker's builds, and Hy4-Flash)
-FAMILIES = ["qwen4-35b-a3b", "qwen36", "ornith", "inkling-2-mini", "qwen", "coder", "swift", "unsloth", "gyro", "nvfp4", "hy4-flash"]
+# Qwen3.8-Flash-Next, for which Strata's setup has a family for each maker's builds, and Hy4-Flash; then the two that Strata
+# took on in December 2026 and whose files a common computer can hold, Muse Glimmer 1.5 and Mistral 5 Nano (C244). Left for
+# later: DeepSeek V4.1 Flash, 216 GB of files at the least and a computer with 96 GB of memory)
+FAMILIES = ["qwen4-35b-a3b", "qwen36", "ornith", "inkling-2-mini", "qwen", "coder", "swift", "unsloth", "gyro", "nvfp4", "hy4-flash", "glimmer", "nemochonk"]
+
+# The builds with the model's safety training taken out (Strata names them abliterated, CHiPS or uncensored) are not listed, as
+# in the lists of the other engines (docs/catalog.md).
+UNSAFE = re.compile(r"(?i)ablit|uncensor|chips")
+
+# Builds of Qwen4-35B-A3B that are left out: a second file of a size the list already has, and UkisAI's fine-tune of it
+QWEN4_LEFT_OUT = {"UD-Q4_K_M", "GSQ-RCO-Q2_K_XL"}
+QWEN4_NOT_FROM = ("UkisAI-",)
 
 # Strata's families with an engine path of their own (setup.py's OWN_PATH_FAMILIES): one GGUF and its picture reader, each
 # size in a folder of its own. What a person calls each, and whose GGUF it is.
@@ -74,10 +84,11 @@ FLASH_LEFT_OUT = {"NVFP4-QAD", "UD-IQ4_XS-v31"}
 FLASH_DRAFT = "Strata fetches about 5 GB more for the draft layer while it prepares them"
 
 # the longest context a family takes, where Strata does not cap a longer one by itself
-LONGEST = {"qwen36": 262144, "ornith": 262144, "flash": 524288, "hy4-flash": 131072}
+LONGEST = {"qwen36": 262144, "ornith": 262144, "flash": 524288}
 
 # how a licence id of a model card is written for a person
 LICENSES = {
+    "mistral-5-ecosystem-open-weight-license": "Mistral 5 Ecosystem Open-Weight License",
     "apache-2.0": "Apache-2.0",
     "mit": "MIT",
     "qwen-community-1.0": "Qwen Community License 1.0",
@@ -241,7 +252,11 @@ WORDS = {
     "UD-Q8_K_XL": "Unsloth's UD-Q8_K_XL GGUF, supported by the community",
     "GSQ-RCO-IQ2_S": "ISTA-DASLab's GSQ-RCO IQ2_S GGUF, 2.75 bits a weight, supported by the community: the smallest, for 16 GB cards, with its own draft layer",
     "GSQ-RCO-IQ3_XXS": "ISTA-DASLab's GSQ-RCO IQ3_XXS GGUF, 3.25 bits a weight, supported by the community: the best of ISTA's small builds, with its own draft layer",
-    "GSQ-RCO-IQ3_S": "ISTA-DASLab's GSQ-RCO IQ3_S GGUF, 3.50 bits a weight, supported by the community: the largest of ISTA's builds, for cards of 24 GB or more, with its own draft layer",
+    "GSQ-RCO-IQ3_S": "ISTA-DASLab's GSQ-RCO IQ3_S GGUF, 3.50 bits a weight, supported by the community: for cards of 24 GB or more, with its own draft layer",
+    "GSQ-RCO-Q3_K_XXS": "ISTA-DASLab's GSQ-RCO Q3_K_XXS GGUF, 3 bits a weight, supported by the community: small, for 16 GB cards, with its own draft layer",
+    "GSQ-RCO-Q3_K": "ISTA-DASLab's GSQ-RCO Q3_K GGUF, 3.5 bits a weight, supported by the community: between size and quality, for cards of 16 to 24 GB, with its own draft layer",
+    "GSQ-RCO-Q3_K_XL": "ISTA-DASLab's GSQ-RCO Q3_K_XL GGUF, 4 bits a weight, supported by the community: for 24 GB cards, with its own draft layer",
+    "GSQ-RCO-Q4_K_S": "ISTA-DASLab's GSQ-RCO Q4_K_S GGUF, 4.5 bits a weight, supported by the community: the largest of ISTA's builds, for cards of 24 GB or more, with its own draft layer",
 }
 
 
@@ -270,9 +285,11 @@ def qwen4_packs(q4, strata_repo, strata_revision):
         ]
         packs.append((family, build, files, None))
     for build in q4.GGUF_BUILDS:
-        # a build Strata offers on one kind of card only (GSQ-RCO-Q2_K_XL: Intel Arc) is left for later
-        if q4.gsq_hidden(build):
+        # a build Strata offers on one kind of card only is left for later
+        if q4.gsq_hidden(build) or build in QWEN4_LEFT_OUT or build.startswith(QWEN4_NOT_FROM) or UNSAFE.search(build):
             continue
+        if build not in WORDS:
+            fail(f"no words for Qwen4-35B-A3B's build {build}: write them, or leave the build out")
         local = q4.gguf_files(build)
         remote = q4.gguf_remote(build)
         files = []
@@ -466,60 +483,156 @@ def inkling_packs():
     return out
 
 
-# What each build of Hy4-Flash is for, in QuickAI's words.
+# What each build of Hy4.1-Flash is for, in QuickAI's words. Strata's setup no longer downloads its own builds of the Hy4-Flash
+# before it (SQ-64 to SQ-128), and a build Strata lists that is not here is a second file of a size that is.
 HY4_WORDS = {
-    "SQ-64": "Strata's smallest build, for a computer with 64 GB of memory and a graphics card of 8 GB or more",
-    "SQ-96": "Strata's middle build, for a computer with 96 GB of memory",
-    "SQ-128": "Strata's build closest to the full model, for a computer with 128 GB of memory",
-    "Q4_K_M_MTP_Q8_0": "AngelSlim's Q4_K_M GGUF with its draft layer, for an NVIDIA card of 16 GB or more and 128 GB of memory",
-    "Q4_K_M_MTP_Q8_0_Prune25": "AngelSlim's Q4_K_M GGUF without a quarter of the experts, with its draft layer, for an NVIDIA card of 16 GB or more and 96 GB of memory",
+    "GSQ-RCO-IQ2_XXS": "ISTA-DASLab's GSQ-RCO IQ2_XXS GGUF, 2.25 bits a weight: the smallest",
+    "GSQ-RCO-IQ2_S": "ISTA-DASLab's GSQ-RCO IQ2_S GGUF, 2.75 bits a weight",
+    "GSQ-RCO-Q2_K_XL": "ISTA-DASLab's GSQ-RCO Q2_K_XL GGUF, 3 bits a weight",
+    "GSQ-RCO-Q3_K_S": "ISTA-DASLab's GSQ-RCO Q3_K_S GGUF, 3.5 bits a weight: the best of ISTA's builds",
+    "Q4_K_M": "AngelSlim's Q4_K_M GGUF, 4 bits a weight: the closest to the full model",
 }
 
 
+def file_at(name, size, sha, url, role, label):
+    """A file Strata pins, at the address Strata downloads it from."""
+    m = re.fullmatch(rf"{re.escape(HUB)}/([^/]+/[^/]+)/resolve/([^/]+)/(.+)", url)
+    if not m or not size or not sha:
+        fail(f"Strata pins no size, SHA-256 or address on {HUB} for {name} ({url})")
+    return File(role, name, size, sha, m.group(1), m.group(2), m.group(3), label)
+
+
+def role_of(name):
+    """What a file beside the weights is, by its name: the picture reader, the draft layer, the table of word groups."""
+    low = name.lower()
+    if "mmproj" in low or "vision" in low:
+        return "vision", "picture reader"
+    if "dfly" in low or "dflash" in low or "dmtp" in low:
+        return "mtp", "draft layer"
+    if "engram" in low:
+        return "engram", "table of word groups"
+    return None
+
+
 def hy4_packs():
-    """Every build of Hy4-Flash Strata offers, in the family's folder: one of Strata's with the table of word groups and the
-    picture reader its builds share, or one of AngelSlim's GGUF builds (two parts) with its picture reader."""
+    """The builds of Hy4.1-Flash in the family's folder: the weights with the table of word groups (ISTA's builds share one,
+    AngelSlim's has it as its second part), the draft layer and the picture reader."""
     try:
-        from strata_control import hy4_family as hy4, hy4_fit, hy4_gguf  # noqa: PLC0415
+        from strata_control import hy4_family as hy4, hy4_gguf  # noqa: PLC0415
     except ImportError as e:
-        fail(f"Strata's source has no strata_control.hy4_family, hy4_fit or hy4_gguf ({e})")
+        fail(f"Strata's source has no strata_control.hy4_family or hy4_gguf ({e})")
     import math  # noqa: PLC0415
-    sources = hy4.sources(env={})
-    if len(sources) != 1 or sources[0]["kind"] != "http":
-        fail(f"Strata downloads its builds of Hy4-Flash from other places now: {sources}")
-    repo, branch = repo_at(sources[0]["base"])
-    engine = open(ENGINE, encoding="utf-8").read()
-    if f"/{repo}/resolve/{branch}" not in engine:
-        fail(f"{ENGINE}: STRATA_HY4_SOURCE is not the place Strata downloads from ({repo}, {branch})")
-    licence = licence_of("tencent/Hy4-flash", "main")
+    licence = licence_of("tencent/Hy4.1-flash", "main")
     out = []
-    for build in [*reversed(hy4_fit.ORDER), *hy4_gguf.ORDER]:
-        if build not in HY4_WORDS:
-            fail(f"no words for Hy4-Flash's build {build}")
-        ctx = hy4_fit.DEFAULT_CONTEXT
-        if hy4_gguf.is_build(build):
-            names, more = hy4_gguf.files_of(build), " Strata writes about 40 GB more on the drive when it prepares them."
-            files = [File("vision" if n == hy4_gguf.VISION_FILE else "main" if i == 0 else "part", n, hy4_gguf.size_of(n), hy4_gguf.sha256_of(n),
-                          hy4_gguf.REPO, hy4_gguf.REVISION, n, "picture reader" if n == hy4_gguf.VISION_FILE else f"Hy4-Flash {build}, part {i + 1} of {len(names) - 1}")
-                     for i, n in enumerate(names)]
-            # the maker's measure: the experts whole in the memory, beside a card of 16 GB
-            card, memory = 16.0, math.ceil(hy4_gguf.ram_need_gb(build) * 1e10 / 2**30) / 10
-            maker = " (AngelSlim)"
-        else:
-            labels = {hy4.build_file(build): ("main", f"Hy4-Flash {build}"), hy4.ENGRAM_FILE: ("engram", "table of word groups"), hy4.VISION_FILE: ("vision", "picture reader")}
-            files = [File(labels[n][0], n, hy4.size_of(n), hy4.sha256_of(n), repo, branch, n, labels[n][1]) for n in hy4.files_of(build)]
-            # the smallest card, in tenths of a GB, that holds every expert by Strata's own placement; beside it the memory keeps the
-            # system, the cache of the table of word groups and the picture reader
-            card = next((t / 10 for t in range(80, 2000) if hy4_fit.place(build, t / 10, 1024.0, False, ctx, True)["vram_gb"] >= round(hy4_fit.BUILDS[build]["bodies_gb"], 2)), None)
-            if card is None:
-                fail(f"no card holds Hy4-Flash {build} whole by Strata's rule")
-            memory = math.ceil((hy4_fit.OS_RESERVE_GB + hy4_fit.HOT_ENGRAM_GB + hy4_fit.VISION_GB) / hy4_fit.GIB_TO_GB * 10) / 10
-            maker, more = "", ""
+    for build in HY4_WORDS:
+        if not hy4_gguf.is_build(build):
+            fail(f"Strata has no build {build} of Hy4.1-Flash at this tag")
+        names = hy4_gguf.files_of(build)
+        parts = [n for n in names if not role_of(n)]
+        files = []
+        for n in names:
+            role, label = role_of(n) or ("main" if n == parts[0] else "part", f"Hy4.1-Flash {build}" + (f", part {parts.index(n) + 1} of {len(parts)}" if len(parts) > 1 else ""))
+            files.append(file_at(n, hy4_gguf.size_of(n), hy4_gguf.sha256_of(n), hy4_gguf.url_of(n), role, label))
         files = checked(files)
-        note = (f"Hy4-Flash of Tencent, {HY4_WORDS[build]}. A very large model: the parts used most are on the graphics card, the rest in the computer's memory, "
+        # the maker's measure: the experts whole in the memory, beside a card of 16 GB
+        card, memory = 16.0, math.ceil(hy4_gguf.ram_need_gb(build) * 1e10 / 2**30) / 10
+        maker = " (ISTA-DASLab)" if build.startswith("GSQ-RCO-") else " (AngelSlim)"
+        note = (f"Hy4.1-Flash of Tencent, {HY4_WORDS[build]}. A very large model: the parts used most are on the graphics card, the rest in the computer's memory, "
                 f"and its table of word groups is read from the drive, which should be an SSD. {gb(sum(f.size for f in files))} of files from Hugging Face, each checked "
-                f"against the SHA-256 Strata pins.{more} Licence: {licence}.")
-        out.append(render(hy4.FAMILY, hy4.FAMILY, build, files, f"Hy4 Flash {build}{maker}", note, (card, memory, ctx), *TAG_COMMIT, longest=LONGEST[hy4.FAMILY]))
+                f"against the SHA-256 Strata pins. Licence: {licence}.")
+        out.append(render(hy4.FAMILY, "hy4.1-flash", build, files, f"Hy4.1 Flash {build}{maker}", note, (card, memory, hy4_gguf.DEFAULT_CONTEXT), *TAG_COMMIT))
+    return out
+
+
+# What each build of Muse Glimmer 1.5 30B is for, in QuickAI's words; those Strata has and this has not are second files of a
+# size, the full 16-bit weights, and NVIDIA's format for one generation of its cards.
+GLIMMER_WORDS = {
+    "GSQ-RCO-IQ2_XS": "ISTA-DASLab's GSQ-RCO IQ2_XS GGUF, 2.5 bits a weight: the smallest, for a graphics card of 16 GB, or 12 GB with part of it in the computer's memory",
+    "GSQ-RCO-IQ2_S": "ISTA-DASLab's GSQ-RCO IQ2_S GGUF, 2.75 bits a weight, for a graphics card of 16 GB, or 12 GB with part of it in the computer's memory",
+    "GSQ-RCO-IQ3_XXS": "ISTA-DASLab's GSQ-RCO IQ3_XXS GGUF, 3 bits a weight, for a graphics card of 16 GB",
+    "GSQ-RCO-IQ3_S": "ISTA-DASLab's GSQ-RCO IQ3_S GGUF, 3.25 bits a weight: Strata's choice for a graphics card of 20 to 24 GB",
+    "UD-Q4_K_XL": "Unsloth's UD-Q4_K_XL GGUF, 4 bits a weight, for a graphics card of 24 GB",
+    "UD-Q5_K_XL": "Unsloth's UD-Q5_K_XL GGUF, 5 bits a weight, for a graphics card of 32 GB, or 24 GB with part of it in the computer's memory",
+    "UD-Q6_K_XL": "Unsloth's UD-Q6_K_XL GGUF, 6 bits a weight, for a graphics card of 32 GB",
+    "Q8_0": "Unsloth's Q8_0 GGUF, 8 bits a weight, the closest to the full model, for a graphics card of more than 32 GB or a computer whose card shares its memory",
+}
+
+
+def glimmer_packs():
+    """The builds of Muse Glimmer 1.5 30B in the family's folder: the weights, and the picture reader and the draft model that
+    all of them share."""
+    try:
+        from strata_control import glimmer_family as gl, glimmer_fit  # noqa: PLC0415
+    except ImportError as e:
+        fail(f"Strata's source has no strata_control.glimmer_family or glimmer_fit ({e})")
+    if gl.released() is not True:
+        fail("Strata's Muse Glimmer is not released at this tag (data/glimmer-sources.json)")
+    licence = licence_of(gl.ORIGINAL_REPO, "main")
+    out = []
+    for build in GLIMMER_WORDS:
+        if build not in gl.BUILDS:
+            fail(f"Strata has no build {build} of Muse Glimmer at this tag")
+        files = []
+        for n in gl.files_of(build):
+            role, label = role_of(n) or ("main", f"Muse Glimmer 1.5 30B {build}")
+            # the picture reader is the same file, by its SHA-256, in ISTA's repository, which ModelScope has too
+            url = f"{HUB}/{gl.GSQ_REPO}/resolve/{gl.GSQ_REVISION}/{n}" if n == gl.MMPROJ_FILE else gl.urls_for(n)[0]
+            files.append(file_at(n, *(gl.pin_of(n) or (0, "")), url, role, "draft model, DFlash 2" if role == "mtp" else label))
+        files = checked(files)
+        # the smallest card, in tenths of a GB, that holds the weights and the draft model by Strata's own placement, with the
+        # picture reader where Strata puts it on such a card; the memory is the least Strata asks for
+        ctx = glimmer_fit.fam.DEFAULT_CONTEXT
+        card = next((t / 10 for t in range(80, 1000) if glimmer_fit.fit_row(build, t / 10, 1024.0, draft=True)["mode"] == "resident"), None)
+        if card is None:
+            fail(f"no card holds Muse Glimmer {build} whole by Strata's rule")
+        maker = maker_of(build) if build.startswith(("UD-", "GSQ-")) else "Unsloth"
+        note = (f"Muse Glimmer 1.5 30B of Meta, for writing code and running agents, {GLIMMER_WORDS[build]}. It thinks before it answers and reads pictures. "
+                f"{gb(sum(f.size for f in files))} of files from Hugging Face, each checked against the SHA-256 Strata pins; Strata prepares them after the download, "
+                f"with an engine of its own for this model. Licence: {licence}.")
+        out.append(render(gl.FAMILY, "muse-glimmer-1.5-30b", build, files, f"Muse Glimmer 1.5 30B {build} ({maker})", note, (card, float(glimmer_fit.MIN_RAM_GIB), ctx), *TAG_COMMIT))
+    return out
+
+
+# What each build of Mistral 5 Nano is for, in QuickAI's words: the video memory and the computer's memory together hold it.
+NEMOCHONK_WORDS = {
+    "GSQ-RCO-IQ2_XXS": "ISTA-DASLab's GSQ-RCO IQ2_XXS GGUF: the smallest",
+    "GSQ-RCO-IQ2_XS": "ISTA-DASLab's GSQ-RCO IQ2_XS GGUF",
+    "GSQ-RCO-IQ2_S": "ISTA-DASLab's GSQ-RCO IQ2_S GGUF: between size and quality",
+    "GSQ-RCO-IQ3_XXS": "ISTA-DASLab's GSQ-RCO IQ3_XXS GGUF",
+    "GSQ-RCO-IQ3_S": "ISTA-DASLab's GSQ-RCO IQ3_S GGUF: the best of ISTA's builds",
+    "Ultra": "Strata's build of the best quality",
+}
+
+
+def nemochonk_packs():
+    """The builds of Mistral 5 Nano (NemoChonk-Nano-95B-A7B) in the family's folder: the weights, the picture reader and the
+    draft layer. The tokenizer, a few MB, is fetched by Strata's setup through QuickAI's service."""
+    try:
+        from strata_control import nemochonk_family as nc, nemochonk_fit  # noqa: PLC0415
+    except ImportError as e:
+        fail(f"Strata's source has no strata_control.nemochonk_family or nemochonk_fit ({e})")
+    licence = licence_of(nc.ORIGINAL_REPO, "main")
+    offered = nc.offered_builds(env={})
+    out = []
+    for build in NEMOCHONK_WORDS:
+        if build not in offered:
+            fail(f"Strata does not offer the build {build} of Mistral 5 Nano at this tag")
+        files = []
+        for n in nc.files_of(build):
+            sources = nc.sources_for_file(n, env={})
+            url = next((u for source in sources for u in nc.urls_for(n, source) if u.startswith(HUB + "/")), "")
+            role, label = role_of(n) or ("main", f"Mistral 5 Nano {build}")
+            files.append(file_at(n, nc.size_of(n), nc.sha256_of(n), url, role, label))
+        files = checked(files)
+        # Strata's measure: the card holds the trunk and the parts used most, the memory the rest beside what the system keeps
+        card = 16.0
+        memory = max(float(nemochonk_fit.MIN_RAM_GIB), round(nemochonk_fit.memory_gb(build) * 1e9 / 2**30 - card + 8, 1))
+        maker = maker_of(build)
+        note = (f"Mistral 5 Nano (NemoChonk-Nano-95B-A7B, a preview) of Mistral AI, {NEMOCHONK_WORDS[build]}. A large mixture of experts: the parts used most are on the "
+                f"graphics card and the rest in the computer's memory, which together have to hold it. {gb(sum(f.size for f in files))} of files from Hugging Face, each "
+                f"checked against the SHA-256 Strata pins; Strata prepares them after the download, with an engine of its own for this model. Licence: {licence}. It asks organizations with more than $1B of revenue a year, and those that sell the model as a service, for an agreement with Mistral AI.")
+        out.append(render(nc.FAMILY, "mistral-5-nano", build, files, f"Mistral 5 Nano {build}" + ("" if maker == "Strata" else f" ({maker})"), note,
+                          (card, memory, nc.DEFAULT_CONTEXT), *TAG_COMMIT))
     return out
 
 
@@ -581,11 +694,19 @@ def flash_files(setup, key, fam, size, entry):
     return files
 
 
-def mirrored(setup):
-    """The document names every repository Strata takes from ModelScope when a person chooses it (`ms_file`)."""
+# Repositories ModelScope has with other files than the pinned ones (read on 2026-12-30: ISTA's draft model of Muse Glimmer,
+# both of Gyro's builds): a download from there would be refused at its end, so they come from Hugging Face.
+MIRROR_DIFFERS = {"ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF", "agentionai/Qwen3.8-Flash-Next-Gyro-GGUF"}
+
+
+def mirrored(setup, written):
+    """The document names every repository a pack has files of and Strata takes from ModelScope when a person chooses it
+    (`ms_file`)."""
     engine = open(ENGINE, encoding="utf-8").read()
     listed = engine.partition("[[models.mirror]]")[2].partition("field =")[0]
-    missing = [repo for repo in setup.HF_REVISIONS if f'"{repo}"' not in listed]
+    used = sorted({repo for text in written.values() for repo in re.findall(r'"huggingface:([^"@]+)', text)})
+    missing = [repo for repo in used if f'"{repo}"' not in listed and setup.ms_file(f"{HUB}/{repo}/resolve/main/file")]
+    missing = [repo for repo in missing if repo not in MIRROR_DIFFERS]
     if missing:
         fail(f"{ENGINE}: the mirror `modelscope` does not name {', '.join(missing)}")
 
@@ -651,11 +772,11 @@ def main():
     global TAG_COMMIT
     TAG_COMMIT = (tag, commit)
     setup, own_fit = own_path_tables()
-    mirrored(setup)
-    for name, text in [*own_path_packs(setup, own_fit), *inkling_packs(), *flash_packs(setup), *hy4_packs()]:
+    for name, text in [*own_path_packs(setup, own_fit), *inkling_packs(), *flash_packs(setup), *hy4_packs(), *glimmer_packs(), *nemochonk_packs()]:
         if name in written:
             fail(f"two packs are written as {name}")
         written[name] = text
+    mirrored(setup, written)
     os.makedirs(args.out, exist_ok=True)
     old = {n for n in os.listdir(args.out) if n.endswith(".toml")}
     changed = [n for n, t in written.items() if not os.path.isfile(os.path.join(args.out, n)) or open(os.path.join(args.out, n), encoding="utf-8").read() != t]

@@ -8,7 +8,7 @@ schema = 1
 kind = "catalog"
 id = "vision"
 title = "Vision"
-verified = "2026-12-13"
+verified = "2026-12-30"
 
 [[model]]
 id = "lfm2.5-vl-450m"

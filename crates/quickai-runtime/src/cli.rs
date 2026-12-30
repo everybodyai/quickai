@@ -893,13 +893,13 @@ mod tests {
         assert!(
             !out.contains("strata-qwen4")
                 && out.contains(
-                    "and 52 of strata's list of models: quickai configuration list strata"
+                    "and 70 of strata's list of models: quickai configuration list strata"
                 ),
             "{out}"
         );
         let (code, listed, _) = run_capture(&["configuration", "list", "strata"], &dirs);
         assert_eq!(code, 0);
-        assert_eq!(listed.lines().count(), 52, "{listed}");
+        assert_eq!(listed.lines().count(), 70, "{listed}");
         assert!(
             listed.lines().all(|l| l.starts_with("  strata-")
                 && l.contains("strata")

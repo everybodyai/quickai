@@ -8,7 +8,7 @@ schema = 1
 kind = "catalog"
 id = "documents"
 title = "Documents and OCR"
-verified = "2026-12-13"
+verified = "2026-12-30"
 
 [[model]]
 id = "granite-docling-258m"
@@ -157,11 +157,11 @@ ref = "glm-ocr:latest"
 size = 2655025740
 
 [[model]]
-id = "granite-vision-4.1-4b"
-name = "Granite Vision 4.1 4B"
+id = "granite-vision-5.0-4b"
+name = "Granite Vision 5.0 4B"
 by = "IBM"
 type = "documents"
-note = "IBM's 4B vision model for pulling structured data out of documents: charts into tables or code, tables into JSON or HTML, key-value pairs from forms. Apache 2.0."
+note = "IBM's 4B vision model for pulling structured data out of documents (December 2026): charts into tables or code, also a page with several charts and charts in 12 languages, complex tables into HTML, the fields of forms and invoices. Apache 2.0."
 tagline = "Pulls tables and fields out of documents."
 license = "Apache-2.0"
 params = "3.4B"
@@ -169,12 +169,12 @@ context = 131072
 input = ["text", "image"]
 
 [model.run.llamacpp]
-repo = "ibm-granite/granite-vision-4.1-4b-GGUF"
-rev = "30592c8d6de142c41544b3c95b80cd06a2b3970a"
+repo = "ibm-granite/granite-vision-5.0-4b-GGUF"
+rev = "ece35908dd121d0c881e24aab3808aac13653b67"
 files = [
-  { file = "granite-vision-4.1-4b-Q4_K_M.gguf", size = 2099509216, sha256 = "73d0f3a8cc5ed6a236952d0a7db5bf822f6749e4822cd44a01ced6535718f590", best = true },
-  { file = "granite-vision-4.1-4b-Q8_0.gguf", size = 3619698656, sha256 = "fc6c7888f614207b160583134e8659338493d31e9bf70289a93511fe923436bf" },
+  { file = "granite-vision-5.0-4b-Q4_K_M.gguf", size = 2099508800, sha256 = "8cb1bfa5965ae5c5693c3d648287f512c70319a2c3fc56841c4abea7247622f9", best = true },
+  { file = "granite-vision-5.0-4b-Q8_0.gguf", size = 3619698240, sha256 = "df24802d1c3573517abbcea3716ff7c04696bcfe08e756b7de6d6aa6b8d2ce68" },
 ]
 
 [model.run.llamacpp.companions]
-mmproj = { file = "mmproj-model-f16.gguf", size = 1162347936, sha256 = "573dd2579f6043649299f0b2225000a5691d92f320aabe909fb4c6e75450cad2" }
+mmproj = { file = "mmproj-model-bf16.gguf", size = 1164118464, sha256 = "1b407f55d5659e6e50e58c02540b47b956d60b20b369460341b3003eec0127ef" }

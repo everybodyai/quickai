@@ -4,7 +4,7 @@
 //! with them and are empty after that are made beside the models folder. The engine's own program reads those as it reads
 //! a whole model, and says which of its models it is; then they are removed.
 //!
-//! A layout the engine's document does not name is refused before the program is asked: Strata 0.2.30 takes a model of
+//! A layout the engine's document does not name is refused before the program is asked: Strata 0.2.46 takes a model of
 //! 397 billion parameters for one of 35, by its architecture alone.
 
 use std::io::{Read, Write};

@@ -63,11 +63,11 @@ strategies = [
 [acquire]
 root = "${data}/strata/terminal"
 feed = { use = "github_release", repo = "Niko1221/Strata", per_page = 10, show = 5, prereleases = false, digest = true }
-tested = { tag = "v0.2.30", date = "2026-12-12" }      # offered first; the digests below are the pins
-# The control package carries its own version (`strata-control-0.1.79-linux-x86_64.tar.gz` in the release v0.2.30),
+tested = { tag = "v0.2.46", date = "2026-12-30" }      # offered first; the digests below are the pins
+# The control package carries its own version (`strata-control-0.1.98-linux-x86_64.tar.gz` in the release v0.2.46),
 # so it is found by its words, not its name. The engine packages of the same release (`strata-q4-lite-…`) are for the
 # Terminal to choose, never a build of QuickAI's.
-assets = { by = "keywords", ext = [".tar.gz", ".zip"], exclude = ["q4-lite", "inkling", "hy4", "ling32", "engine", "appimage", "setup", "feed"], os = { linux = ["linux"], windows = ["windows"], macos = ["macos"] }, arch = { x86_64 = ["x86_64"], aarch64 = ["aarch64", "arm64"] }, label = "${tag}-${stem}" }
+assets = { by = "keywords", ext = [".tar.gz", ".zip"], exclude = ["q4-lite", "inkling", "hy4", "ling32", "glimmer", "nemochonk", "dsv41", "engine", "appimage", "setup", "feed"], os = { linux = ["linux"], windows = ["windows"], macos = ["macos"] }, arch = { x86_64 = ["x86_64"], aarch64 = ["aarch64", "arm64"] }, label = "${tag}-${stem}" }
 # Once its check passes, the command line installs the engine for this computer's card from Strata's signed feed
 # (decision D1, way A: Strata keeps choosing the engine for the card, by driver, architecture and family), with the
 # folders it runs with and its lines of progress on the install page; the build is kept only when the engine is in.
@@ -75,11 +75,11 @@ install = { use = "archive", binary = { name = "strata", search_depth = 2, scrip
   { id = "engine", label = "The engine for this graphics card", exec = ["${binary}", "update", "--yes", "--no-control", "--output", "jsonl"], progress = { percent = "/percent", message = "/message", error = "/error/message" }, timeout = "3600s", unset = ["STRATA_NO_ACQUIRE"] },
 ] }
 
-[acquire.pins]                  # recorded 2026-12-13 from the GitHub API and the release's SHA256SUMS.txt (v0.2.30)
-"strata-control-0.1.79-linux-x86_64.tar.gz" = "sha256:f64712d2f998e2bbc224d7958eeff73ce8992126d00ec9a64d43a5da8b424997"
-"strata-control-0.1.79-linux-aarch64.tar.gz" = "sha256:17c6ddefab7b39f60c961d29d8831874ed29c215a476f05294fdf9818afa40f3"
-"strata-control-0.1.79-windows-x86_64.zip" = "sha256:4030f65db047f78a5eb07c308122b5744243692dd8a9a1df17ef3735d90ea4a5"
-"strata-control-0.1.77-macos-arm64.tar.gz" = "sha256:0bc5d71cad5a5a1ec324878bb16538413d9d5725e549c46a070baafdb90f7566"
+[acquire.pins]                  # recorded 2026-12-30 from the GitHub API and the release's SHA256SUMS.txt (v0.2.46)
+"strata-control-0.1.98-linux-x86_64.tar.gz" = "sha256:30abf11c5e81b180e527f59200f690856aded0c34424aad38ad275dfe5c04f3e"
+"strata-control-0.1.98-linux-aarch64.tar.gz" = "sha256:62682487bb0ddfc25f449f6ea1efaefb6b33ad6e2881edad377e2b1ea3b1cc9b"
+"strata-control-0.1.98-windows-x86_64.zip" = "sha256:2e791a93431cc63b0ec6ae7f0000eda752fc2c90f51806f9952f215c674469d8"
+"strata-control-0.1.98-macos-arm64.tar.gz" = "sha256:aa9f73125393211ec92d47bcfa2674061e8ffe5555bc99d72d2f08aec8054982"
 
 [launch]
 strategies = ["spawn"]
@@ -307,10 +307,10 @@ use = "file"
 dir = "${field.models_dir}"
 places = ["qwen4-35b-a3b"]
 
-# ModelScope has these repositories of Hugging Face under the same names and paths (Strata's `setup.py`, `ms_url`, and
-# `tools/mtp_fetch.py`: every repository of its HF_REVISIONS, and Unsloth's builds and the checkpoint of Qwen4). Strata's
-# own `.strata` files, ISTA-DASLab's builds of Qwen4, Inkling-2-Mini and the ready-made NVFP4 packs are on Hugging Face
-# only. Used only while `download_source` is `modelscope`.
+# ModelScope has these repositories of Hugging Face under the same names and paths: those Strata itself takes from there
+# (`ms_file` of its `setup.py`). The ready-made NVFP4 packs and ISTA-DASLab's builds of Hy4.1 are taken from Hugging Face
+# only, and so are Gyro's builds and ISTA-DASLab's of Muse Glimmer, whose files on ModelScope are not the pinned ones
+# (read on 2026-12-30). Used only while `download_source` is `modelscope`.
 [[models.mirror]]
 id = "modelscope"
 name = "ModelScope"
@@ -319,20 +319,31 @@ repos = [
   "unsloth/Qwen4-35B-A3B-GGUF", "Qwen/Qwen4-35B-A3B", "Qwen/Qwen3.8-Flash-Next",
   "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF", "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF",
   "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF", "unsloth/Qwen3.8-Flash-Next-GGUF",
-  "agentionai/Qwen3.8-Flash-Next-Gyro-GGUF", "AngelSlim/Hy4-flash-GGUF", "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "ornith-ai/Ornith-1.5-35B-A3B-GGUF",
+  "AngelSlim/Hy4.1-flash-GGUF",
+  "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "ornith-ai/Ornith-1.5-35B-A3B-GGUF",
+  "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+  "ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF",
+  "strata-engine/Inkling-2-Mini-Strata",
+  "unsloth/Inkling-2-Mini-GGUF",
+  "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+  "strata-engine/Qwen4-35B-A3B-Strata",
+  "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF",
+  "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata",
+  "strata-engine/Hy4.1-Flash-Strata",
 ]
 field = "download_source"
 
 # Finding a build that is not in Strata's list (C242): a search of the GGUF repositories of Hugging Face, or of ModelScope
 # while the person has chosen it in `download_source` (decision D4: it is not contacted before). Strata runs only a few
-# models, so only repositories of those are shown (`names`), and a model in parts is one download (`sets`). Of Qwen4 35B
-# and Hy4 Flash Strata 0.2.30 takes only the files its own list has: those are offered, and Get then gets the list's.
+# models, so only repositories of those are shown (`names`), and a model in parts is one download (`sets`). Of Qwen4 35B,
+# Hy4.1 Flash and Muse Glimmer 1.5 Strata 0.2.46 takes only the files its own list has: those are offered, and Get then
+# gets the list's.
 [[models.lookup]]
 id = "huggingface"
 use = "huggingface_gguf"
 popular = 8
 keyword = 12
-words = ["Inkling-2-Mini", "Qwen3.6-35B-A3B", "Ornith-1.5-35B-A3B", "Qwen3.8-Flash-Next", "Qwen4-35B-A3B", "Hy4-flash"]
+words = ["Inkling-2-Mini", "Qwen3.6-35B-A3B", "Ornith-1.5-35B-A3B", "Qwen3.8-Flash-Next", "Qwen4-35B-A3B", "Hy4.1-flash", "Muse-Glimmer-1.5"]
 names = ["inkling-2-mini", "qwen3.6-35b", "ornith-1.5-35b", "qwen3.8-flash-next"]
 sets = true
 skip = ["mtp/*", "mtp-*", "*-mtp.gguf", "*mmproj*", "*imatrix*", "*dflash*", "*dspark*", "*eagle3*", "*draft*", "*vision*", "lora/*", "*-lora*"]
@@ -345,7 +356,7 @@ use = "modelscope_gguf"
 mirror = "modelscope"
 popular = 8
 keyword = 12
-words = ["Inkling-2-Mini", "Qwen3.6-35B-A3B", "Ornith-1.5-35B-A3B", "Qwen3.8-Flash-Next", "Qwen4-35B-A3B", "Hy4-flash"]
+words = ["Inkling-2-Mini", "Qwen3.6-35B-A3B", "Ornith-1.5-35B-A3B", "Qwen3.8-Flash-Next", "Qwen4-35B-A3B", "Hy4.1-flash", "Muse-Glimmer-1.5"]
 names = ["inkling-2-mini", "qwen3.6-35b", "ornith-1.5-35b", "qwen3.8-flash-next"]
 sets = true
 skip = ["mtp/*", "mtp-*", "*-mtp.gguf", "*mmproj*", "*imatrix*", "*dflash*", "*dspark*", "*eagle3*", "*draft*", "*vision*", "lora/*", "*-lora*"]
@@ -381,6 +392,10 @@ architecture = ["qwen4exp"]
 blocks = [48]
 width = 2560
 
+[[models.check.layout]]           # Muse Glimmer 1.5 30B, and 1.0, which Strata does not run
+architecture = ["muse-glimmer"]
+cannot = "Strata runs Muse Glimmer 1.5 only in the builds of its own list, which are on its page."
+
 [[models.check.layout]]           # Qwen4 35B A3B
 architecture = ["qwen4exp"]
 width = 2048
@@ -411,7 +426,6 @@ hub = [
   { env = "STRATA_QWEN4_SOURCE", site = "huggingface", path = "/strata-engine/Qwen4-35B-A3B-Strata/resolve/main" },
   # the commit Strata pins (`inkling_family.STRATA_PACK_COMMIT`): the tokenizer it fetches from there has no pin of its own
   { env = "STRATA_INKLING_SOURCE", site = "huggingface", path = "/strata-engine/Inkling-2-Mini-Strata/resolve/5623ceb47d7a01db827460ce1c23e7818a75661b" },
-  { env = "STRATA_HY4_SOURCE", site = "huggingface", path = "/strata-engine/Hy4-Flash-Strata/resolve/main" },
 ]
 write = [ { path = "${data}/strata/install/setup.py", text = """
 # Written by QuickAI before Strata prepares a model's files. `strata install` runs the setup.py of the folder

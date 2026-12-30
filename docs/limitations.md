@@ -33,8 +33,8 @@ What QuickAI does not do, or does less well than you may expect. The application
 
 ## Strata (experimental)
 
-- **Little tested on real graphics cards.** With QuickAI, Strata has so far answered with one model (Inkling 2 Mini) on
-  one AMD card. Its other models and other cards have not been tried.
+- **Little tested on real graphics cards.** With QuickAI, Strata has so far answered with two models (Inkling 2 Mini, and
+  Muse Glimmer 1.5 30B in its smallest build) on one AMD card. Its other models and other cards have not been tried.
 - **Graphics cards.** Strata needs a card it supports: NVIDIA on Linux or Windows, AMD Radeon RX 6000 or newer, Intel
   Arc on Linux, or Apple silicon. It cannot run on the processor alone.
 - **Pictures with Inkling 2 Mini on an AMD card.** Strata's engine for AMD uses only one thread of the processor to
@@ -47,7 +47,7 @@ What QuickAI does not do, or does less well than you may expect. The application
 - **Qwen4 on an AMD card reads no pictures.** Strata leaves pictures off for it there.
 - **Builds you add yourself are not tested by Strata.** A build found in Add a model is added only if Strata's own check
   says it can run it, but that check looks at the model's layout, not at the quality of its answers. The memory shown
-  for it is an estimate. Qwen4 35B A3B and Hy4 Flash can only be run in the builds of Strata's own list, and builds can be
-  added on this computer only, not on another one QuickAI sets up.
+  for it is an estimate. Qwen4 35B A3B, Hy4.1 Flash and Muse Glimmer 1.5 can only be run in the builds of Strata's own list,
+  and builds can be added on this computer only, not on another one QuickAI sets up.
 - **A change prepares the model again.** This applies to the context length, pictures and the other Strata choices under
   How it runs.

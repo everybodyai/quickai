@@ -1220,13 +1220,13 @@ fn p3_j08_the_list_the_application_ships_is_valid_complete_and_pinned() {
     );
     assert_eq!(
         r.catalog().verified(),
-        Some("2026-12-13"),
+        Some("2026-12-30"),
         "every page says when it was checked"
     );
 
     // every category has something, and the vocabulary's other models are not what the list is for
-    // (the video page is ComfyUI's, and holds the models that were run on this machine: docs/comfyui.md;
-    // pictures and text encoders are what ComfyUI's look-up sorts into, and the list has none of either)
+    // (the pages of pictures and video are ComfyUI's, and hold the models that were run on this machine:
+    // docs/comfyui.md; text encoders are what ComfyUI's look-up sorts into, and the list has none)
     for t in r
         .vocabulary()
         .model_types()
@@ -1353,14 +1353,14 @@ fn p3_j08_the_list_the_application_ships_is_valid_complete_and_pinned() {
                     assert_eq!(
                         kinds,
                         ["text_encoder", "vae"],
-                        "{}: a video model needs both",
+                        "{}: a model that makes pictures or video needs both",
                         m.id
                     );
                     assert_eq!(run.bundle.as_deref(), Some("video"), "{}", m.id);
                     assert_eq!(run.mode, None, "{}", m.id);
-                    assert_eq!(
-                        m.kind, "video",
-                        "{}: ComfyUI's page is the video page",
+                    assert!(
+                        ["image", "video"].contains(&m.kind.as_str()),
+                        "{}: ComfyUI's pages are the ones of pictures and of video",
                         m.id
                     );
                 }
@@ -1438,7 +1438,7 @@ fn p3_j08_the_list_the_application_ships_is_valid_complete_and_pinned() {
     }
     // a few to start with, one or two for each need (and Qwen 4, for a computer that has the memory), and a list that is
     // about small and medium models
-    assert!((8..=18).contains(&start), "{start} models to start with");
+    assert!((8..=20).contains(&start), "{start} models to start with");
     assert!(
         large * 10 <= models.len(),
         "{large} of {} are large",
@@ -1453,6 +1453,8 @@ fn p3_j08_the_list_the_application_ships_is_valid_complete_and_pinned() {
         "reasoning",
         "translation",
         "documents",
+        "image",
+        "video",
     ] {
         assert!(
             models.iter().any(|m| m.start && m.kind == need),

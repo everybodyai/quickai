@@ -25,13 +25,13 @@ Best for this computer (30.6 GB of memory)
  +--------------------------+  +--------------------------+  +---------------------------+
  Also good:  Gemma 4 E4B  Reads text, pictures and audio.                 (eye)(ear)(globe) [5.7 GB] Other sizes
  All 59 models that do this
-[ Or search all 86 models                                              ] [Browse all 86]
-Nothing is downloaded until you click. The list was checked on 2026-12-13.
+[ Or search all 83 models                                              ] [Browse all 83]
+Nothing is downloaded until you click. The list was checked on 2026-12-30.
 ```
 
 - **The tasks come from the vocabulary** (`[[task]]` in `vocab/core.toml`: Chat, Write code, Solve problems, Read pictures, Read scans,
   Translate, Transcribe, Search my files, Make pictures, Make videos). Each is a button with an icon; a task that no model of the engine
-  performs is not shown (ComfyUI's window offers only *Make videos*). The first task is selected when the window opens. **Several tasks can be
+  performs is not shown (ComfyUI's window offers *Make pictures* and *Make videos*). The first task is selected when the window opens. **Several tasks can be
   selected**: the models shown must perform all of them, and when no model does, the page reads *No model in the list does all of these.
   Choose fewer.*
 - **A model performs a task** when the task's rule applies to it (its type is one of the task's types, it accepts the input the task
@@ -58,16 +58,16 @@ Nothing is downloaded until you click. The list was checked on 2026-12-13.
 ```
 Recommended models                                                                        x
 < What do you want to do?
-82 models that run with llama.cpp. The list was checked on 2026-12-13. Nothing is downloaded until you click a size.
+83 models that run with llama.cpp. The list was checked on 2026-12-30. Nothing is downloaded until you click a size.
 This computer has 31.0 GB of memory: sizes that would not fit are greyed.
 Search: [ a name, a maker, or what you need: image, code, thinking...        ] Size: Any  Small (< 4 GB)  Medium (4-15 GB)  Large (15 GB+)
  * Start here (14)  | Qwen3.5 4B   Alibaba (Qwen) · 4.2B · Apache-2.0 · 262.1K context    (v Installed)
- All (78)           | thinking · tools · multilingual · sees images
+ All (83)           | thinking · tools · multilingual · sees images
                     | The all-rounder to start with. Qwen 3.5 understands 201 languages and dialects, can think ...
  Chat (27)          | Get with projector:  [Q4_K_M · 3.3 GB]  [Q8_0 · 5.1 GB]
- Reasoning (9)      | Get model only:      [Q4_K_M · 2.6 GB]  [Q8_0 · 4.2 GB]
- Code (7)           | ...
- Vision (9)  ...
+ Reasoning (13)     | Get model only:      [Q4_K_M · 2.6 GB]  [Q8_0 · 4.2 GB]
+ Code (8)           | ...
+ Vision (7)  ...
 ```
 
 - **No website is contacted** to open, search or close the list: the list is built into the application. Clicking a size is the first
@@ -112,20 +112,32 @@ than typed by hand.
 
 | Page | Models | Contents |
 |---|---|---|
-| Chat | 26 | Assistants from 230 MB to 37 GB: LFM2.5 (350M, 1.2B, 8B-A1B), LFM3 1.7B, Qwen3.5 (0.8B to 9B), Gemma 4 (E2B, E4B, 12B, 26B A4B), Granite 4.2, Ministral 3, MiniCPM5 (1B, 2B, 15B-A2.5B), SmolLM3, Olmo 3, Nemotron 3.5 Bolt E4B, Inkling 2 Mini (for 24 GB), Qwen4 35B-A3B (large, for 32 to 48 GB), and Bonsai 2 4B, the ternary model that ships with QuickAI and starts with thinking turned off |
+| Chat | 27 | Assistants from 230 MB to 37 GB: LFM2.5 (350M, 1.2B, 8B-A1B), LFM3 1.7B, Qwen3.5 (0.8B to 9B), Gemma 4 (E2B, E4B, 12B, 26B A4B), Granite 4.2, Ministral 3, MiniCPM5 (1B, 2B, 15B-A2.5B), SmolLM3, Olmo 3, Nemotron 3.5 Bolt E4B, Inkling 2 Mini (for 24 GB), Muse Glimmer 1.5 30B (for 16 to 24 GB), Qwen4 35B-A3B (large, for 32 to 48 GB), and Bonsai 2 4B, the ternary model that ships with QuickAI and starts with thinking turned off |
 | Reasoning | 13 | Models that think before they answer: LFM2.5 (1.2B Thinking, 2.6B, 24B-A2B), Nanbeige4.3 3B, K2 Horizon (3.7B, 7B), Ling 3.0 Tiny, Ministral 3 Reasoning, Ornith 1.5 9B, Bonsai 2.5 27B (ternary, 7.7 GB), gpt-oss 20B, Qwen3.8 27B (the one large model, for 32 GB) |
 | Code | 8 | Qwen2.5-Coder (0.5B, 1.5B, 7B: completion as you type), MiMo-V2.6 Distill 9B, Mellum2.1 Thinking, Devstral Small 2, Qwen3.6 35B-A3B and Flint 1.1 (both large, for 32 GB) |
 | Vision | 7 | LFM2.5-VL (450M, 1.6B, 3B), LFM3-VL 2B, MiniCPM-V 4.7 (1B, and 35B-A3B, large), Qwen3-VL 8B. Qwen3.5 and Gemma 4 on the Chat page also read images, and the *Read pictures* task finds them |
-| Documents | 7 | OCR and document models: Granite Docling, MiniCPM-OCR, OvisOCR2, LightOnOCR-2, PaddleOCR-VL, GLM-OCR, Granite Vision |
+| Documents | 7 | OCR and document models: Granite Docling, MiniCPM-OCR, OvisOCR2, LightOnOCR-2, PaddleOCR-VL, GLM-OCR, Granite Vision 5.0 |
 | Audio | 6 | Models that listen: Qwen3-ASR (0.6B, 1.7B), Granite Speech 5.0, LFM3-Audio 2B, Voxtral Mini, Ultravox (Gemma 4 E2B and E4B on the Chat page also accept audio) |
 | Translation | 7 | Hy-MT3 (1.8B, 7B, and 30B-A3B, large), Index-Translate (2B, 9B) and TranslateGemma (4B, 12B; Ollama only) |
 | Embedding | 11 | EmbeddingGemma (300M, 2), BGE small, Nomic Embed v1.5, LFM2.5 Embedding, Qwen3 Embedding (0.6B, 4B, 8B), Harrier OSS v1 0.6B, all-MiniLM, and a reranker (Qwen3 Reranker 0.6B) |
 
-Including Video's (section 3 of [comfyui.md](comfyui.md)), there are nine documents with 86 models. 82 are offered for llama.cpp (as files
-from Hugging Face) and 43 for Ollama (as a name to pull), 40 for both. By the size of their smallest button, 52 are small, 28 medium and 6
-large: the list focuses on small and medium models, with one or two large models on the pages where large models are clearly better (Chat,
-Reasoning, Code, Vision, Translation). The 18 models shown under "Start here" cover each need with one or two models, and Qwen4 35B-A3B, which
+ComfyUI has two pages of its own ([comfyui.md](comfyui.md), *Models*): Images (Z-Image Turbo) and Video (LTX-Video 2B
+distilled). With them there are ten documents with 88 models. 83 are offered for llama.cpp (as files from Hugging Face), 44
+for Ollama (as a name to pull), 41 for both, and 2 for ComfyUI. By the size of their smallest button, 52 are small, 30 medium and 6 large: the list focuses on small and medium models, with one or two large models on the pages where large models are clearly better (Chat,
+Reasoning, Code, Vision, Translation). The 19 models shown under "Start here" cover each need with one or two models, and Qwen4 35B-A3B, which
 the first page picks on a computer that has the memory for it.
+
+**How the list was refreshed on 2026-12-30.** The user asked for the lists of all four engines to follow what is current and what people use.
+The candidates came from the downloads and trends of Hugging Face and Ollama since the previous list, from independent comparisons, and, for
+ComfyUI, from the packages its makers publish. Added: Muse Glimmer 1.5 30B, which the independent comparisons put above Qwen4 35B-A3B at a
+similar size (for llama.cpp, and there as a model that reads text: no release of llama.cpp reads its projector yet, and Ollama's
+`muse-glimmer-1.5:30b` asks for Ollama 0.40.25, newer than the tested 0.40.22; Strata's list has it with pictures), and an Ollama name for MiMo-V2.6 Distill 9B. Replaced by its successor: Granite Vision 4.1 by 5.0. New for ComfyUI: a page of
+models that make pictures, with Z-Image Turbo, listed after it had made two here. Strata's list is its own
+(section 5 of [configurations.md](configurations.md)): Muse Glimmer 1.5, Mistral 5 Nano and Hy4.1 Flash, the last in place of Hy4 Flash. Every
+other model was read again from the sites. Left out: Cohere Transcribe 2.0 (needs a newer llama.cpp than the pinned b12977), Molmo3 (no GGUF
+from the publishers this list takes), Spark X2.6 4B (low in the independent trackers), DeepSeek V4.1 Flash (over 200 GB of files), and, for ComfyUI, FLUX.2 klein 4B
+(the decode of its picture hung the graphics card it was tried on: engine-facts F39), Wan 2.2 TI2V 5B (not run yet), Qwen-Image 2.1
+(its license allows research only), LTX-2.5 (its files are in several repositories) and MiniMax H3 (too large).
 
 **How the list was refreshed on 2026-12-13.** The user asked for Qwen 4. It needs a newer llama.cpp than the one that was pinned, and with
 the new pin (b12977, llama.cpp's stable release v1.1.1) the models released since October that the old one could not read can be listed too.
@@ -235,8 +247,9 @@ build would drop it.
 Sources: **huggingface.co** (the repository's commit, its files with size and SHA-256, its license and architecture, and the first bytes of a
 file when the API reports it as a projector), **registry.ollama.ai** (the manifest of a tag: a pull's size is the sum of its layers,
 including drafts and projectors, which is why an Ollama size differs from a Hugging Face file size), and **GitHub** (the architectures in
-`src/llama-arch.cpp` of the pinned llama.cpp release). The tool sends `User-Agent: quickai-catalog` and no personal data. It rejects anything
-that cannot be offered: a repository that requires a login, an architecture the release does not support, a license it cannot find (unless
+`src/llama-arch.cpp` and the projector types in `tools/mtmd/mtmd-impl.h` of the pinned llama.cpp release). The tool sends `User-Agent: quickai-catalog` and no personal data. It rejects anything
+that cannot be offered: a repository that requires a login, an architecture or a projector the release does not support, an Ollama name whose configuration
+`requires` a newer Ollama than the engine document tests, a license it cannot find (unless
 the selection states it), or a file without a hash. Licenses are recorded as their makers name them (`Apache-2.0`,
 `Llama 3.2 Community License`, `LFM Open License v1.0`, `Gemma Terms of Use`).
 
@@ -267,8 +280,8 @@ The checks below were run on 2026-10-07 (Linux, CPU only, the llama.cpp pinned t
   in the same way on 2026-10-08, and its files were downloaded with the window's button, hashed again, and listed by a ComfyUI instance
   started with them.
 - **The list as a document** (`p3_j08` and the rest of group J, `cargo test -p quickai-core --test p3_catalog` and the application's
-  `app/engine.rs`): it loads without warnings; every category has at least three models; every pin is a commit; every model that reads
-  images or listens has its projector and the bundle that downloads it; 8 to 18 models are marked "Start here", with one for each need; no
+  `app/engine.rs`): it loads without warnings; every category has at least three models (ComfyUI's two pages have at least one); every pin is a commit; every model that reads
+  images or listens has its projector and the bundle that downloads it; 8 to 20 models are marked "Start here", with one for each need; no
   more than a tenth of the models are large; and exactly one model is marked as the one the packages ship.
 - **The window and the effect of each click, by the GUI test suite, which the maintainers keep outside this repository**, against a fake
   Hugging Face and a fake `llama-server`: opening the window contacts no site; the categories and their counts; search terms; the two rows of
@@ -338,6 +351,14 @@ exactly when asked *Write down the words that are spoken, exactly.* (engine-fact
   an effort (`reasoning_effort`) and not the switch QuickAI sends, and its note says that it always thinks. Not run: Hy-MT3 7B and 30B-A3B,
   and Flint 1.1.
 
+- **The models that came to llama.cpp's list on 2026-12-30, actually run** on the same pin (b12977, with Vulkan on an AMD RX 6700 XT with
+  12 GB; engine-facts L30):
+
+| Model | File | Asked | Answer |
+|---|---|---|---|
+| Granite Vision 5.0 4B | Q4_K_M, with its projector | the number and the total of an invoice; its table as CSV; the colour of a circle | all right; `Red.` |
+| Muse Glimmer 1.5 30B | IQ2_XS of ISTA-DASLab, 11 GB (the list's files are Unsloth's, and larger) | the capital of France; 17 * 23; a file written with a tool; a leap-year function | `The capital of France is Paris.`; `391`; the right call; a correct function |
+
 - **By the application's own code, through the window's button** (`p3_j23`, run by hand, about 2.3 GB): the smallest model of each of five
   kinds (a chat model, an embedding model, a reranker, an image model with its projector, and a speech model with its projector) is
   downloaded with the button of its row; the weights appear in the picker; the Start button starts the model; the command line contains
@@ -356,7 +377,7 @@ revealed it. `p3_j24` (every card of the shipped list is complete, for both engi
 or outside it; this test fails on the old layout in all three) and `p3_j24c` (a new page starts at its top) now cover it in the
 application's tests, and two cases of the GUI tests cover it from outside (both fail on a build with the old layout).
 
-**What this does not show:** that every one of the 86 models loads and answers. The real runs above cover the models that were inexpensive to
+**What this does not show:** that every one of the 88 models loads and answers. The real runs above cover the models that were inexpensive to
 download or whose family could fail in ways the metadata cannot reveal (a projector, a mode, a new architecture, a different chat template);
 the others are covered by the checks in the first two points and by a model of their family having run (a Qwen3.5 0.8B with its projector
 was also run earlier and read an image: L19). The Ollama names were checked against the registry but not pulled (pulling is what the Ollama

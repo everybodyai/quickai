@@ -8,7 +8,7 @@ schema = 1
 kind = "catalog"
 id = "code"
 title = "Code"
-verified = "2026-12-13"
+verified = "2026-12-30"
 
 [[model]]
 id = "qwen2.5-coder-0.5b"
@@ -114,6 +114,10 @@ files = [
   { file = "MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf", size = 5841049120, sha256 = "4bca6f18c73f72270c7a20c2ea2bea581de8246e318714277120369d34048c81", best = true },
   { file = "MiMo-V2.6-Distill-Qwen-9B-Q8_0.gguf", size = 9545979424, sha256 = "2fad0aa11bb9e7aa491ff12f768954f9dd0a6e7d4ce4a897ca73ec420f3b90ae" },
 ]
+
+[model.run.ollama]
+ref = "mimo-v2.6:9b"
+size = 6550811033
 
 [model.sampling]
 source = "https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B/blob/main/generation_config.json"
