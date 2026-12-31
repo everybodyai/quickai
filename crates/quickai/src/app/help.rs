@@ -401,11 +401,12 @@ const PAGES: &[Page] = &[
                  model where there is one.",
             ),
             step(
-                "On first use, QuickAI asks to download its speech recognition model (82 MB), unless your package \
-                 already includes it. After an update it may ask again, once, for newer voice programs or voices; \
-                 nothing is downloaded until you agree. In **Speech model** you can choose a larger Whisper model, which handles accents and \
-                 background noise better, **Parakeet Ultra**, which is more accurate and quicker for English and \
-                 24 other European languages, or **Omnilingual**, which is more accurate for Urdu, Arabic, Persian and \
+                "QuickAI recognizes speech with **Parakeet Ultra** (672 MB) if you speak English or one of 24 other \
+                 European languages, and with **Whisper base** (82 MB) otherwise. On first use, it asks to download \
+                 the model, unless your package already includes it. After an update it may ask again, once, for newer voice programs or voices; \
+                 nothing is downloaded until you agree. In **Speech model** you can choose another: the one recommended for your \
+                 language is marked. The larger Whisper models handle accents and background noise better than \
+                 Whisper base, and **Omnilingual** is more accurate for Urdu, Arabic, Persian and \
                  most Indian languages.",
             ),
             step(

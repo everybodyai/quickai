@@ -40,8 +40,8 @@ computer; it goes online only for what you ask of it, such as downloads and the 
   There are no accounts, no update checks and no telemetry; nothing is sent to us. QuickAI connects to the internet
   only when you choose an action that requires it. [PRIVACY.md](PRIVACY.md) lists every host it can contact, and why.
 - **Ready to use.** The packages whose names end in `-with-llamacpp-bonsai2-4b` include llama.cpp, Bonsai 2 4B
-  (ternary weights, 1.2 GB) and a speech model, so your first chat requires no download. The application-only
-  package is about 40 MB (65 MB for macOS) and downloads these components when you request them.
+  (ternary weights, 1.2 GB) and speech recognition, so your first chat requires no download. The application-only
+  package is about 50 MB (65 MB for macOS) and downloads these components when you request them.
 - **Voice (experimental).** Once you enable voice in **Settings → Voice**, the microphone in the chat transcribes
   what you say in any of 135 languages, **Read aloud** reads answers with one of 206 voices for 98 languages, each
   downloaded on request (Kokoro, Piper, Meta's MMS and others), or with one of your own, and hands-free mode lets you
@@ -92,9 +92,9 @@ to use the microphone, `sudo snap connect quickai:audio-record`.
 Two downloads are available for Windows and for Linux. For macOS there is only the application alone so far; the
 bundled download is coming soon.
 
-- **Application only** (about 40 MB; 65 MB for macOS). QuickAI offers a llama.cpp build suited to your graphics card and a model to
+- **Application only** (about 50 MB; 65 MB for macOS). QuickAI offers a llama.cpp build suited to your graphics card and a model to
   download, and downloads the speech model the first time you use the microphone.
-- **With llama.cpp, Bonsai 2 4B and the speech model** (file names end in `-with-llamacpp-bonsai2-4b`, about 1 GB).
+- **With llama.cpp, Bonsai 2 4B and speech recognition** (file names end in `-with-llamacpp-bonsai2-4b`, about 1.7 GB).
   Ready to run, with nothing to download first.
 
 System requirements: Linux with glibc 2.34 or newer (Ubuntu 22.04 and later); Windows 10 or 11, with
@@ -210,13 +210,17 @@ readable by your user account alone, as are the tries; QuickAI makes older ones 
 version QuickAI needs, the button says what will be downloaded before you press it.
 
 All processing happens on your computer: [quickai-whisper](https://github.com/everybodyai/quickai-whisper), built on
-[whisper.cpp](https://github.com/ggml-org/whisper.cpp), transcribes your speech on the processor. The speech model
-(82 MB) is included in the bundled packages; otherwise QuickAI asks to download it on first use. Each version of QuickAI
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp), or [quickai-voice](https://github.com/everybodyai/quickai-voice)
+transcribes your speech on the processor. By default, QuickAI uses **Parakeet Ultra** (672 MB) for English and 24 other
+European languages, and **Whisper base** (82 MB) for the others; it goes by the language you select, or by your system's.
+Both are included in the bundled packages; otherwise QuickAI asks to download the one you need on first use. If an
+earlier version of QuickAI downloaded Whisper base, QuickAI offers Parakeet Ultra once, and continues with Whisper base
+if you choose **Not now**. Each version of QuickAI
 runs one version of its voice programs. After an update, QuickAI lists what your voice features need, with its size, in
 a single request, and downloads it only when you agree. **Settings → Voice** lets you set
-the language you speak, choose larger speech models, and have every response read aloud, which is off by default.
-For English and 24 other European languages, **Parakeet Ultra** (NVIDIA's Parakeet, trained further by Moondream; 672
-MB, downloaded on request) is more accurate than the included model, also with people talking nearby, and quicker. It
+the language you speak, choose another speech model, and have every response read aloud, which is off by default.
+Parakeet Ultra (NVIDIA's Parakeet, trained further by Moondream) is more accurate than Whisper base and small, also with
+people talking nearby, and quicker. It recognizes the language by itself and writes only the 25 it knows. It
 uses about 1 GB of memory, more for a long recording. A speech model is loaded when you begin to talk and unloaded
 after ten minutes without use. For Urdu and most Indian languages, such as Malayalam, Tamil and
 Bengali, choose **Omnilingual** (Meta's Omnilingual ASR, 1600 languages, 366 MB, downloaded on request), and for Arabic

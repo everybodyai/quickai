@@ -8,8 +8,7 @@
 use quickai_core::lookup::present::{Download, Piece};
 
 use super::settings::{
-    speech_model, Reader, SpeechEngine, SpeechModel, SpeechSource, VoiceSettings, SPEECH_MODELS,
-    WAKE_MODEL,
+    Reader, SpeechEngine, SpeechModel, SpeechSource, VoiceSettings, SPEECH_MODELS, WAKE_MODEL,
 };
 use super::voices::{
     self, Held, PackSource, VoicePack, VoiceProgram, ESPEAK_DATA, SPEECH_PROGRAM, VOICE_PROGRAM,
@@ -64,7 +63,11 @@ impl Uses {
         }
         let hears = cfg!(feature = "voice");
         Uses {
-            hear: hears && (settings.wake.enabled || Need::Speech(model_of(settings)).here()),
+            // (Whisper base downloaded and no model chosen: they talked to an earlier QuickAI, whose default it was)
+            hear: hears
+                && (settings.wake.enabled
+                    || Need::Speech(settings.speech_model()).here()
+                    || keeps_base(settings)),
             wake: hears && settings.wake.enabled,
             read: match &settings.reader {
                 Reader::None | Reader::Program(_) => false,
@@ -85,8 +88,19 @@ impl Uses {
     }
 }
 
-fn model_of(settings: &VoiceSettings) -> &'static SpeechModel {
-    speech_model(&settings.model).unwrap_or(&SPEECH_MODELS[0])
+/// The person has chosen no speech model, the default for their language is not here, and Whisper base is, which was the
+/// default before C248: it can go on writing down what they say, when they do not want the default downloaded.
+pub fn keeps_base(settings: &VoiceSettings) -> bool {
+    keeps_base_where(settings, Need::here)
+}
+
+fn keeps_base_where(settings: &VoiceSettings, here: impl Fn(Need) -> bool) -> bool {
+    let default = settings.speech_model();
+    let base = &SPEECH_MODELS[0];
+    settings.model.is_none()
+        && default.id != base.id
+        && !here(Need::Speech(default))
+        && here(Need::Speech(base))
 }
 
 /// What `uses` needs with these settings that is not here, the programs first.
@@ -101,7 +115,7 @@ pub fn needs(settings: &VoiceSettings, uses: Uses) -> Vec<Need> {
 fn wanted(settings: &VoiceSettings, uses: Uses) -> Vec<Need> {
     let (mut programs, mut models) = (Vec::new(), Vec::new());
     if uses.hear || uses.wake {
-        let model = model_of(settings);
+        let model = settings.speech_model();
         programs.push(Need::program_of(model.engine));
         models.push(Need::Speech(model));
     }
@@ -362,12 +376,12 @@ impl Need {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voice::settings::WakeSettings;
+    use crate::voice::settings::{speech_model, WakeSettings};
 
     fn settings(model: &str, reader: Reader, wake: bool) -> VoiceSettings {
         VoiceSettings {
             enabled: true,
-            model: model.into(),
+            model: Some(model.into()),
             reader,
             wake: WakeSettings {
                 enabled: wake,
@@ -418,6 +432,25 @@ mod tests {
         );
         let own = settings("base", Reader::Program("say".into()), false);
         assert!(wanted(&own, Uses::READ).is_empty());
+    }
+
+    /// C248: who has Whisper base of an earlier QuickAI and chose no model is offered the default in its place, and may keep
+    /// it. Nobody else: not one who chose it, or whose language the default does not know, or who has the default, or neither.
+    #[test]
+    fn p3_i111_whisper_base_is_kept_only_by_who_has_it_and_chose_nothing() {
+        let base = &SPEECH_MODELS[0];
+        let has = |all: &'static [&'static str]| move |n: Need| matches!(n, Need::Speech(m) if all.contains(&m.id));
+        let mut s = settings("base", Reader::None, false);
+        assert!(!keeps_base_where(&s, has(&["base"])), "it was chosen");
+        s.model = None;
+        s.language = Some("en".into());
+        assert_eq!(s.speech_model().id, "parakeet");
+        assert!(keeps_base_where(&s, has(&["base"])));
+        assert!(!keeps_base_where(&s, has(&["base", "parakeet"])));
+        assert!(!keeps_base_where(&s, has(&["small"])));
+        s.language = Some("ja".into());
+        assert_eq!(s.speech_model(), base);
+        assert!(!keeps_base_where(&s, has(&["base"])));
     }
 
     /// With voice off nothing is asked for, whatever else is on; the wake word on needs what it is said to need.

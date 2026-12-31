@@ -22,14 +22,14 @@ use eframe::egui;
 
 use super::icons::{self, Icon};
 use super::language_list::{language_list, Choice, ListState, Offer};
-use super::talk_needs::{show_request, Fetch, Request, Then};
+use super::talk_needs::{show_request, Answer, Fetch, Request, Then};
 use super::theme::{self, Role};
 use super::App;
 use crate::paths;
 use crate::voice::languages::{self, LANGUAGES};
 use crate::voice::needs::{Need, Uses};
 use crate::voice::settings::{
-    speech_model, suggestion, suggestion_words, SpeechEngine, SpeechModel, VoiceSettings,
+    recommended, suggestion, suggestion_words, SpeechEngine, SpeechModel, VoiceSettings,
     SPEECH_MODELS,
 };
 use crate::voice::settings::{Reader, MAX_PAUSE_MS, MIN_PAUSE_MS};
@@ -422,7 +422,7 @@ fn speech_ready(model: &'static SpeechModel) -> bool {
 
 impl App {
     fn speech_model_now(&self) -> &'static SpeechModel {
-        speech_model(&self.talk.settings.model).unwrap_or(&SPEECH_MODELS[0])
+        self.talk.settings.speech_model()
     }
 
     /// What writes down what is said here: the chosen model's engine and file, and the language spoken; `None` when it
@@ -468,7 +468,7 @@ impl App {
     }
 
     /// The person changed something of the voice: it is kept.
-    fn voice_changed(&mut self) {
+    pub(super) fn voice_changed(&mut self) {
         // the microphone is cleaned up, or not, from the next time it is opened (the wake word's, at once below)
         #[cfg(feature = "voice")]
         clean::set_enabled(self.talk.settings.clean_mic);
@@ -1322,8 +1322,11 @@ impl App {
                     self.stop_reading();
                 }
                 let answering = self.escape_answer(ctx);
-                if !reading && !answering && self.talk.card.is_some() {
-                    self.talk.card = None;
+                if !reading && !answering {
+                    match self.talk.card {
+                        Some(Card::Needs(_)) => self.answer_request(Answer::NotNow, ctx),
+                        _ => self.talk.card = None,
+                    }
                 }
             }
         }
@@ -2279,10 +2282,12 @@ impl App {
                 .to_string();
             let language_about = match self.speech_model_now().engine {
                 SpeechEngine::Omnilingual => {
-                    "What you speak in, for the Whisper models: Omnilingual tells it from what is said."
+                    "What you speak in, for the Whisper models. Omnilingual cannot be told: it tells the language \
+                     from what is said, and can mistake it."
                 }
                 SpeechEngine::Parakeet => {
-                    "What you speak in, for the Whisper models: Parakeet tells it from what is said."
+                    "What you speak in. Parakeet tells it from what is said, among the 25 languages of Europe it \
+                     knows; if yours is another, choose it here."
                 }
                 _ => "What you speak in. Told from what is said, it can mistake a short sentence.",
             };
@@ -2327,8 +2332,7 @@ impl App {
             let better = self
                 .talk
                 .settings
-                .language
-                .as_deref()
+                .spoken()
                 .and_then(|code| Some((code, suggestion(code, self.speech_model_now())?)));
             if let Some((code, better)) = better {
                 ui.add_space(2.0);
@@ -2344,13 +2348,14 @@ impl App {
                 )
                 .clicked()
                 {
-                    self.talk.settings.model = better.id.to_string();
+                    self.talk.settings.model = Some(better.id.to_string());
                     changed = true;
                 }
                 ui.add_space(4.0);
             }
             row_line(ui);
             let chosen = self.speech_model_now();
+            let best = recommended(self.talk.settings.spoken()).map(|m| m.id);
             setting_row(ui, "Speech model", Some(chosen.about), None, |ui| {
                 egui::ComboBox::from_id_salt("voice_model")
                     .selected_text(format!("{} · {}", chosen.name, chosen.size_words()))
@@ -2362,12 +2367,17 @@ impl App {
                             } else {
                                 format!("{} to download", m.size_words())
                             };
+                            let note = if best == Some(m.id) {
+                                format!("recommended · {note}")
+                            } else {
+                                note
+                            };
                             if ui
                                 .selectable_label(m.id == chosen.id, format!("{} · {note}", m.name))
                                 .on_hover_text(m.about)
                                 .clicked()
                             {
-                                self.talk.settings.model = m.id.to_string();
+                                self.talk.settings.model = Some(m.id.to_string());
                                 changed = true;
                             }
                         }

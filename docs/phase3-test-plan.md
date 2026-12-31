@@ -1167,6 +1167,8 @@ Asked for on 2026-10-23 ("Lets stick to classic, but lets turn things around a b
 | I107 | 4.22 | ready | **Where QuickAI fetches no other application the card has the website alone** (C247): the Snap and Microsoft Store packages, and a computer there is no Jinson for. | `app/jinson.rs`, `quickai-runtime/src/jinson.rs`; TC-JIN-009 |
 | I108 | 4.22 | ready | **A Jinson that was downloaded is remembered while its file is there** (C247): Open Jinson then, and Download again once it is gone; the newest release by its version, only with a checksum, checked, and over no file of the person's. | `app/jinson.rs`, `quickai-runtime/src/jinson.rs`; TC-JIN-004, 006 to 008, 010, 014 to 016, 020, 022, 024 to 026 |
 | I109 | 4.22 | ready | **The card counts while Jinson is downloaded, and Cancel ends it** (C247). | `app/jinson.rs`; TC-JIN-005, 018, 019, 023 |
+| I110 | 4.22 | ready | **Parakeet is the default speech model for the languages it knows** (C248), and where the system does not say its language; Whisper base for the others. A model that was chosen is used and kept, Whisper base too; what is marked as recommended is never one something else is suggested over. | `voice/settings.rs`, `voice/languages.rs`; quickai_test TC-VON-060 to 066 |
+| I111 | 4.22 | ready | **Who has Whisper base and chose nothing is offered Parakeet once, and keeps Whisper base after Not now** (C248); nobody else is. | `voice/needs.rs`; TC-VON-061, 062 |
 
 ### N. llama.cpp must not change
 
@@ -1180,7 +1182,7 @@ Phase 3 touches the supervisor, the installer, the feed and the proxy that llama
 | N04 | - | spec | Every `cfg` branch compiles for Windows and macOS: `quickai-core` is checked here for `x86_64-pc-windows-gnu`; the application crate by CI for Windows and by a release's build for macOS. | — |
 | N05 | - | spec | `cargo test --workspace` uses the network only in the tests that say so, and those pass when GitHub's anonymous allowance is used up (R08, the llama.cpp feed test). | — |
 
-**Counts** (`ready` / `red` / `manual` / `spec`): 853 / 0 / 20 / 5 (total 878). The test kit has 29 tests of its own and the Python fake
+**Counts** (`ready` / `red` / `manual` / `spec`): 855 / 0 / 20 / 5 (total 880). The test kit has 29 tests of its own and the Python fake
 22, none of them in the table (they are tests of the tests); the ready tests of the table are the ones that
 describe the application.
 

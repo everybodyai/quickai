@@ -1468,14 +1468,16 @@ fn protobuf_field(number: u64, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Where quickai-voice is: the release this QuickAI runs (`VOICE_PROGRAM`), downloaded into
-/// `~/.quickai/voice/bin/<version>`, and no other; or the program `QUICKAI_VOICE_BIN` names, taken as it is (tests,
+/// Where quickai-voice is: the release this QuickAI runs (`VOICE_PROGRAM`) and no other, downloaded into
+/// `~/.quickai/voice/bin/<version>`, or the package's own (`paths::bundled_voice_bin`: the bundled packages); or the program `QUICKAI_VOICE_BIN` names, taken as it is (tests,
 /// development).
 pub fn program() -> Option<PathBuf> {
     if let Some(named) = std::env::var_os("QUICKAI_VOICE_BIN") {
         return Some(PathBuf::from(named)).filter(|p| p.is_file());
     }
-    VOICE_PROGRAM.find_in(&program_bin(), &VOICE_PROGRAM.file())
+    [program_bin(), crate::paths::bundled_voice_bin()]
+        .iter()
+        .find_map(|bin| VOICE_PROGRAM.find_in(bin, &VOICE_PROGRAM.file()))
 }
 
 /// A release's version from its folder's name ("0.3.0").

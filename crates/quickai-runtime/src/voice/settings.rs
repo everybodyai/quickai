@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use super::languages;
+
 /// The pause in talking that ends what was said, by default and at the least and most it may be set to.
 pub const DEFAULT_PAUSE_MS: u32 = 1200;
 pub const MIN_PAUSE_MS: u32 = 300;
@@ -21,8 +23,9 @@ pub struct VoiceSettings {
     pub microphone: Option<String>,
     /// The language spoken, by its code in `languages` (whisper's: `en`, `ml`); `None` lets it tell.
     pub language: Option<String>,
-    /// The id of the speech model (`SPEECH_MODELS`).
-    pub model: String,
+    /// The speech model chosen, by its id; `None` when none was, and then it is the one for the language spoken
+    /// (`speech_model`).
+    pub model: Option<String>,
     /// What was said is sent when the person stops talking, not put in the box first.
     pub send_when_stopped: bool,
     /// How long a pause in talking ends what was said, in milliseconds (send when stopped, and hands-free).
@@ -253,7 +256,7 @@ impl Default for VoiceSettings {
             enabled: false,
             microphone: None,
             language: None,
-            model: SPEECH_MODELS[0].id.to_string(),
+            model: None,
             send_when_stopped: false,
             pause_ms: DEFAULT_PAUSE_MS,
             read_answers: false,
@@ -270,6 +273,22 @@ impl Default for VoiceSettings {
 }
 
 impl VoiceSettings {
+    /// The language spoken: the one chosen, else the system's.
+    pub fn spoken(&self) -> Option<&str> {
+        match &self.language {
+            Some(chosen) => Some(chosen),
+            None => languages::of_the_system(),
+        }
+    }
+
+    /// The speech model that writes down: the one chosen, else the default for the language spoken (`default_model`).
+    pub fn speech_model(&self) -> &'static SpeechModel {
+        self.model
+            .as_deref()
+            .and_then(speech_model)
+            .unwrap_or_else(|| default_model(self.spoken()))
+    }
+
     /// Read from what the settings keep; what is missing or wrong is the default.
     pub fn from_value(value: Option<&Value>) -> VoiceSettings {
         let d = VoiceSettings::default();
@@ -289,9 +308,7 @@ impl VoiceSettings {
             enabled: flag("enabled", d.enabled),
             microphone: text("microphone"),
             language: text("language"),
-            model: text("model")
-                .filter(|m| speech_model(m).is_some())
-                .unwrap_or(d.model),
+            model: text("model").filter(|m| speech_model(m).is_some()),
             send_when_stopped: flag("send_when_stopped", d.send_when_stopped),
             pause_ms: v
                 .get("pause_ms")
@@ -331,8 +348,8 @@ impl VoiceSettings {
         if let Some(l) = &self.language {
             map.insert("language".into(), json!(l));
         }
-        if self.model != d.model {
-            map.insert("model".into(), json!(self.model));
+        if let Some(m) = &self.model {
+            map.insert("model".into(), json!(m));
         }
         if self.send_when_stopped != d.send_when_stopped {
             map.insert("send_when_stopped".into(), json!(self.send_when_stopped));
@@ -441,8 +458,8 @@ const OMNILINGUAL_TOKENS: SpeechFile = SpeechFile {
     sha256: "7d99997ef207ff14c2cfe825f2aa037528ea250113cc3c6392bfe49326884ba6",
 };
 
-/// The models, whisper's smallest first, then Parakeet, then Omnilingual's: the first is the default, and the one the bundled
-/// packages carry.
+/// The models, whisper's smallest first, then Parakeet, then Omnilingual's. The bundled packages carry the two that are a
+/// default (`default_model`), Whisper base and Parakeet.
 pub const SPEECH_MODELS: [SpeechModel; 6] = [
     SpeechModel {
         id: "base",
@@ -764,6 +781,33 @@ pub const SUGGESTED: [(&str, &str); 16] = [
 /// is better (Greek, 14 % to 25 %).
 const TURBO_WRITES_POORLY: [&str; 2] = ["mt", "et"];
 
+/// The model used while the person has chosen none: Parakeet when it knows the language spoken, or when that is not known
+/// (C248), else Whisper base.
+pub fn default_model(language: Option<&str>) -> &'static SpeechModel {
+    if language.is_none_or(languages::parakeet_hears) {
+        speech_model("parakeet").unwrap_or(&SPEECH_MODELS[0])
+    } else {
+        &SPEECH_MODELS[0]
+    }
+}
+
+/// The model recommended for `language`, as the list of models marks it: the one `SUGGESTED` names, else Parakeet for the
+/// languages it knows, else Omnilingual for those whisper does not know; `None` where nothing was measured to be better.
+pub fn recommended(language: Option<&str>) -> Option<&'static SpeechModel> {
+    let Some(language) = language else {
+        return speech_model("parakeet");
+    };
+    let named = SUGGESTED.iter().find(|(code, _)| *code == language);
+    match named {
+        Some((_, id)) => speech_model(id),
+        None if languages::parakeet_hears(language) => speech_model("parakeet"),
+        None if languages::language(language).is_some_and(|l| !l.whisper) => {
+            speech_model("omnilingual")
+        }
+        None => None,
+    }
+}
+
 /// The model suggested for `language`, when one is, and `current` is a poorer choice for it: Omnilingual for a language
 /// whisper does not know (`languages::Language::whisper`), when a Whisper model or Parakeet is in use; else the one
 /// `SUGGESTED` names, over a Whisper model where Omnilingual is suggested, and over Whisper base or an Omnilingual model
@@ -840,7 +884,7 @@ mod tests {
             enabled: true,
             microphone: Some("hw:CARD=USB,DEV=0".into()),
             language: Some("ml".into()),
-            model: "small".into(),
+            model: Some("small".into()),
             send_when_stopped: true,
             pause_ms: 800,
             read_answers: true,
@@ -907,7 +951,7 @@ mod tests {
     fn what_is_wrong_in_the_settings_is_the_default() {
         let odd = json!({ "model": "huge", "speed": 9, "language": " ", "read_answers": "yes" });
         let read = VoiceSettings::from_value(Some(&odd));
-        assert_eq!(read.model, "base");
+        assert_eq!(read.model, None);
         assert_eq!(read.speed, 2.0);
         assert_eq!(read.language, None);
         assert!(!read.read_answers);
@@ -967,6 +1011,46 @@ mod tests {
         assert!(words("zu", "parakeet").starts_with("Parakeet Ultra does not know Zulu: "));
         assert!(words("zu", "base").starts_with("Whisper does not know Zulu: "));
         assert!(words("ur", "base").ends_with("is the most accurate speech model QuickAI offers."));
+    }
+
+    /// C248: with no model chosen it is Parakeet for the languages it knows and where the language is not known, and Whisper
+    /// base for the others; a model chosen is used whatever the language, Whisper base too, and is kept as chosen.
+    #[test]
+    fn p3_i110_parakeet_is_the_default_for_the_languages_it_knows() {
+        for l in languages::LANGUAGES.iter() {
+            let id = if languages::parakeet_hears(l.code) {
+                "parakeet"
+            } else {
+                "base"
+            };
+            assert_eq!(default_model(Some(l.code)).id, id, "{}", l.code);
+            // what is marked as recommended is never a model that something is suggested over
+            if let Some(best) = recommended(Some(l.code)) {
+                assert_eq!(suggestion(l.code, best), None, "{}", l.code);
+            }
+        }
+        assert_eq!(default_model(None).id, "parakeet");
+        assert_eq!(default_model(Some("nb")).id, "base");
+        assert_eq!(recommended(None).unwrap().id, "parakeet");
+        assert_eq!(recommended(Some("en")).unwrap().id, "parakeet");
+        assert_eq!(recommended(Some("hi")).unwrap().id, "small");
+        assert_eq!(recommended(Some("zu")).unwrap().id, "omnilingual");
+        assert_eq!(recommended(Some("ja")), None);
+        let mut s = VoiceSettings {
+            language: Some("en".into()),
+            ..VoiceSettings::default()
+        };
+        assert_eq!(s.speech_model().id, "parakeet");
+        s.model = Some("base".into());
+        assert_eq!(s.speech_model().id, "base");
+        assert_eq!(
+            s.to_value(),
+            Some(json!({"language": "en", "model": "base"}))
+        );
+        assert_eq!(VoiceSettings::from_value(s.to_value().as_ref()), s);
+        s.model = None;
+        s.language = Some("ja".into());
+        assert_eq!(s.speech_model().id, "base");
     }
 
     #[test]

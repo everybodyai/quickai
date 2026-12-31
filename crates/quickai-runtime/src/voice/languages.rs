@@ -278,6 +278,51 @@ pub const PARAKEET: [&str; 25] = [
     "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk",
 ];
 
+/// The language this system is set to, as the first part of its name says it (`en_US.UTF-8` and `en-GB` are `en`); `None`
+/// when the system does not say. It need not be one of `LANGUAGES`. It is asked once.
+pub fn of_the_system() -> Option<&'static str> {
+    static ASKED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ASKED
+        .get_or_init(|| locale().as_deref().and_then(first_part))
+        .as_deref()
+}
+
+/// The language in a locale's name; `C` and `POSIX` name none.
+fn first_part(locale: &str) -> Option<String> {
+    let code = locale.split(['_', '-', '.', '@']).next()?.trim();
+    ((2..=3).contains(&code.len()) && code.chars().all(|c| c.is_ascii_alphabetic()))
+        .then(|| code.to_ascii_lowercase())
+}
+
+#[cfg(windows)]
+fn locale() -> Option<String> {
+    use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
+    let mut name = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
+                               // SAFETY: the buffer is as long as is said, and the count that comes back has the closing 0 in it
+    let n = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) };
+    (n > 1).then(|| String::from_utf16_lossy(&name[..n as usize - 1]))
+}
+
+#[cfg(not(windows))]
+fn locale() -> Option<String> {
+    let said = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|v| std::env::var(v).ok())
+        .find(|v| !v.is_empty());
+    // an application opened from the Finder is told no locale
+    #[cfg(target_os = "macos")]
+    let said = said.or_else(|| {
+        let out = std::process::Command::new("/usr/bin/defaults")
+            .args(["read", "-g", "AppleLocale"])
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    });
+    said
+}
+
 /// Parakeet hears the language of `code`.
 pub fn parakeet_hears(code: &str) -> bool {
     PARAKEET.contains(&code)
@@ -367,6 +412,23 @@ impl Language {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_systems_language_is_the_first_part_of_its_name() {
+        for (locale, code) in [
+            ("en_US.UTF-8", Some("en")),
+            ("pt-BR", Some("pt")),
+            ("DE", Some("de")),
+            ("fil-PH", Some("fil")),
+            ("sr_RS@latin", Some("sr")),
+            ("C", None),
+            ("C.UTF-8", None),
+            ("POSIX", None),
+            ("", None),
+        ] {
+            assert_eq!(first_part(locale).as_deref(), code, "{locale}");
+        }
+    }
 
     /// whisper.cpp's languages (its `g_lang` table, 1.8.3): each is here, and marked as whisper's.
     const WHISPER_CODES: [&str; 100] = [

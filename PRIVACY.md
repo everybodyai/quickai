@@ -337,10 +337,14 @@ chat. It connects only when you press a button, or press Enter in an input box, 
   separate application with a [privacy policy of its own](https://jinson.everybodyai.dev/privacy). In the packages of the
   Snap Store and the Microsoft Store, the card only opens Jinson's website in your browser.
 - **The speech recognition model.** The first time you press the microphone, if your package did not include the model,
-  the panel above the microphone asks whether to download it. **Download** fetches one file of `ggerganov/whisper.cpp` from
-  Hugging Face (`huggingface.co`, about 82 MB), which is verified against the checksum pinned in the app. A larger model
-  is downloaded in the same way when you select it and press **Download**. Parakeet Ultra, if you select it, is four files
-  of `csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8` from Hugging Face (about 670 MB). The Omnilingual model,
+  the panel above the microphone asks whether to download it. For English and 24 other European languages this is
+  Parakeet Ultra: **Download** fetches four files of `csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8` from
+  Hugging Face (`huggingface.co`, about 670 MB), each verified against the checksum pinned in the app. For other languages
+  it is Whisper base, one file of `ggerganov/whisper.cpp` from Hugging Face (about 82 MB), verified in the same way. Which
+  one it is depends on the language you selected in Settings, or else on your system's language, which QuickAI reads on
+  your computer and sends nowhere. If you have Whisper base from an earlier version, QuickAI offers Parakeet Ultra once when
+  it starts; **Not now** downloads nothing. Another model
+  is downloaded in the same way when you select it and press **Download**. The Omnilingual model,
   if you select it, is one archive of sherpa-onnx's releases on GitHub (`github.com`, about 290 MB), and Omnilingual
   large two files of `csukuangfj2/sherpa-onnx-omnilingual-asr-1600-languages-1B-ctc-v2-int8-2026-02-05` from Hugging
   Face (about 1 GB), each verified in the same way; QuickAI's voice program, quickai-voice, which runs them, is

@@ -9,6 +9,15 @@ their own license terms, reproduced in full below:
 - **quickai-whisper**, the program that writes down what you say to the microphone, from
   [everybodyai/quickai-whisper](https://github.com/everybodyai/quickai-whisper) and built from
   [whisper.cpp](https://github.com/ggml-org/whisper.cpp) — MIT License (its own, as QuickAI's, and whisper.cpp's).
+- **Parakeet Ultra** speech model (`speech/parakeet-tdt-0.6b-ultra/`), in the packages that bundle a model:
+  [NVIDIA's parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), trained further by Moondream and
+  converted to sherpa-onnx's format in 8 bits by csukuangfj
+  ([csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8))
+  — [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/legalcode). Bundled unmodified.
+- **quickai-voice**, the program that runs Parakeet Ultra, in the packages that bundle a model (`voice/`), from
+  [everybodyai/quickai-voice](https://github.com/everybodyai/quickai-voice), where its source code is — GNU General
+  Public License 3.0. It is a separate program, which QuickAI starts; its license, and those of the libraries in it, are in
+  `licenses/quickai-voice/`.
 - **Whisper base** speech model (`ggml-base-q8_0.bin`), in the packages that bundle a model, from
   [OpenAI's Whisper](https://github.com/openai/whisper) in whisper.cpp's format
   ([ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp)) — MIT License. Bundled unmodified; the
