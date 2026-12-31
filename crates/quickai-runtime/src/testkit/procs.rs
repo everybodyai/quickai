@@ -13,7 +13,17 @@ use super::wait_until;
 pub fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write a script");
+    // written by `cp` and not by this process, for the reason `fake_ssh` has: "Text file busy", when another thread of the
+    // tests starts a program while this one holds the file open
+    let staged = dir.join(format!(".{name}.staged"));
+    std::fs::write(&staged, format!("#!/bin/sh\n{body}\n")).expect("write a script");
+    let copied = std::process::Command::new("cp")
+        .arg(&staged)
+        .arg(&path)
+        .status()
+        .expect("run cp");
+    assert!(copied.success(), "copy a script");
+    let _ = std::fs::remove_file(&staged);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     path
 }
