@@ -330,16 +330,25 @@ chat. It connects only when you press a button, or press Enter in an input box, 
   all). No cookie is kept, and nothing is sent other than the request itself and a `User-Agent` of `quickai`. Hugging
   Face sees your IP address and handles it under its own [privacy policy](https://huggingface.co/privacy).
 - **The speech recognition model.** The first time you press the microphone, if your package did not include the model,
-  the panel above the microphone offers to download it. **Download** fetches one file of `ggerganov/whisper.cpp` from
+  the panel above the microphone asks whether to download it. **Download** fetches one file of `ggerganov/whisper.cpp` from
   Hugging Face (`huggingface.co`, about 82 MB), which is verified against the checksum pinned in the app. A larger model
-  is downloaded in the same way when you select it in Settings › Voice. Parakeet Ultra, if you select it, is four files
+  is downloaded in the same way when you select it and press **Download**. Parakeet Ultra, if you select it, is four files
   of `csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8` from Hugging Face (about 670 MB). The Omnilingual model,
   if you select it, is one archive of sherpa-onnx's releases on GitHub (`github.com`, about 290 MB), and Omnilingual
   large two files of `csukuangfj2/sherpa-onnx-omnilingual-asr-1600-languages-1B-ctc-v2-int8-2026-02-05` from Hugging
   Face (about 1 GB), each verified in the same way; QuickAI's voice program, quickai-voice, which runs them, is
-  downloaded with any of them from GitHub if it is not already on your computer. The wake word's model, when you first
-  turn the wake word on, is one archive of sherpa-onnx's releases on GitHub (`github.com`, about 18 MB), verified in the
-  same way, and quickai-voice comes with it if it is not already on your computer.
+  downloaded with any of them from GitHub if it is not already on your computer. The wake word's model, which you are
+  asked about when the wake word is on, is one archive of sherpa-onnx's releases on GitHub (`github.com`, about 18 MB),
+  verified in the same way, and quickai-voice comes with it if it is not already on your computer.
+- **The voice programs, in the versions your QuickAI uses.** Each version of QuickAI runs one version of quickai-voice
+  and one of quickai-whisper, its speech-to-text program, and no other. When something you use by voice needs a program,
+  a speech model or a voice that is not on your computer, or that is there from an earlier version, QuickAI lists
+  everything needed, with its size, and downloads it only after you press **Download**; **Not now** downloads nothing.
+  While **Use voice** is off, nothing is asked for or downloaded, and turning it off ends a download that is under way.
+  It asks when you use the feature, and once when it starts if you have already turned the feature on, for example after
+  an update. The programs come from their releases on GitHub (`github.com/everybodyai/quickai-voice`, about 11 MB, and
+  `github.com/everybodyai/quickai-whisper`, about 2 MB, which the packages include), and are verified against the
+  checksums pinned in the app. An earlier version is removed once the new one is installed.
 - **A voice for reading responses aloud.** No voice is included with QuickAI. When you select a language and a voice
   in Settings › Voice (Read in, Voice) and press **Download**, the voice is downloaded, verified against the checksum
   pinned in the app, from sherpa-onnx's releases on GitHub (`github.com`: Kokoro, Nabra, most Piper voices, the Coqui

@@ -8,34 +8,34 @@
 //! - Read aloud on an answer reads it, lighting the sentence being read; the speaker in the box reads every answer as
 //!   it comes.
 //! - Hands-free (the chat's ⋯, the microphone pressed and held, Ctrl+Shift+Space) covers the chat with what it is doing.
-//! - The first time, the speech model is downloaded (82 MB), unless the package came with it; a microphone the system
-//!   keeps from apps is said, with the way to its switch.
+//! - What it needs that is not here is asked for (`talk_needs`), and downloaded once the person agrees; a microphone the
+//!   system keeps from apps is said, with the way to its switch.
 
 // without speech to text (feature `voice` off) the parts that only hearing uses are left unused, not taken out one by one
 #![cfg_attr(not(feature = "voice"), allow(dead_code, unused_imports))]
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 
 use super::icons::{self, Icon};
 use super::language_list::{language_list, Choice, ListState, Offer};
+use super::talk_needs::{show_request, Fetch, Request, Then};
 use super::theme::{self, Role};
 use super::App;
-use crate::jobs::Job;
 use crate::paths;
 use crate::voice::languages::{self, LANGUAGES};
+use crate::voice::needs::{Need, Uses};
 use crate::voice::settings::{
-    speech_model, suggestion, suggestion_words, SpeechEngine, SpeechModel, SpeechSource,
-    VoiceSettings, SPEECH_MODELS,
+    speech_model, suggestion, suggestion_words, SpeechEngine, SpeechModel, VoiceSettings,
+    SPEECH_MODELS,
 };
 use crate::voice::settings::{Reader, MAX_PAUSE_MS, MIN_PAUSE_MS};
 use crate::voice::speak::{self, Speaker, Spoken};
 use crate::voice::spoken::{self, SentenceFeed};
-use crate::voice::voices::{self, Voice, VoicePack, VOICE_PROGRAM};
+use crate::voice::voices::{self, Voice, VoicePack};
 #[cfg(feature = "voice")]
 use crate::voice::{
     capture::{self, MicError, Microphone},
@@ -185,17 +185,10 @@ impl Reading {
 
 /// A card over the microphone.
 pub(super) enum Card {
-    /// The speech model is needed and not here.
-    Download {
-        model: &'static SpeechModel,
-        purpose: Option<Purpose>,
-    },
-    Downloading {
-        model: &'static SpeechModel,
-        purpose: Option<Purpose>,
-        /// Only the voice program comes (the model is here): QuickAI updated wants a newer one.
-        program_only: bool,
-    },
+    /// Something it needs is not here in the version this QuickAI runs: may it be downloaded (`talk_needs`).
+    Needs(Request),
+    /// What was asked for is coming.
+    Fetching,
     /// The microphone does not work: why, and where its switch is.
     Blocked {
         title: String,
@@ -232,19 +225,19 @@ pub(super) struct Talk {
     pub(super) spotter: Option<crate::voice::standby::Spotter>,
     pub(super) wake: super::wake::WakeState,
     #[cfg(feature = "voice")]
-    transcriber: Option<Transcriber>,
+    pub(super) transcriber: Option<Transcriber>,
     /// A recording being written down, and what for.
     pub(super) writing: Option<(u64, Purpose)>,
     pub(super) next: u64,
-    speaker: Option<Speaker>,
+    pub(super) speaker: Option<Speaker>,
     pub(super) reading: Option<Reading>,
     pub(super) hands_free: Option<HandsFree>,
     pub(super) card: Option<Card>,
-    download: Option<Job<String>>,
-    /// The speech model being downloaded, then unpacked (an archive, and quickai-voice when it came too), and what it
-    /// is for.
-    downloading: Option<&'static SpeechModel>,
-    speech_unpacking: Option<(Unpacked, Option<Purpose>)>,
+    /// What the person agreed to download, coming; and why the last could not, for Settings › Voice.
+    pub(super) fetch: Option<Fetch>,
+    pub(super) fetch_note: Option<String>,
+    /// What was missing when QuickAI started was asked for.
+    pub(super) asked_at_start: bool,
     /// The answer that was read aloud as it came (the speaker of the box), so that it is not read again.
     auto_turn: Option<usize>,
     /// Where the microphone is, for the cards over it.
@@ -257,10 +250,6 @@ pub(super) struct Talk {
     nothing_heard: Option<Instant>,
     #[cfg(feature = "voice")]
     mics: Option<Vec<Microphone>>,
-    /// A voice (and quickai-voice with it) being downloaded, then unpacked; what came of it, said under the choice.
-    voice_download: Option<(Job<String>, VoiceFetch)>,
-    voice_unpacking: Option<Receiver<Result<(), String>>>,
-    voice_note: Option<String>,
     /// The terms of the chosen voice's licence are shown (its (i) mark was clicked).
     terms_open: bool,
     /// Settings › Voice's try of speech to text.
@@ -300,12 +289,6 @@ impl Trial {
             false
         }
     }
-}
-
-/// What a voice's download brings: a pack, quickai-voice, or both.
-pub(super) struct VoiceFetch {
-    pack: Option<&'static VoicePack>,
-    program: bool,
 }
 
 /// How long the microphone is held to start hands-free (a click is shorter).
@@ -431,17 +414,10 @@ impl Talk {
 /// The microphone works in this build.
 pub(super) const CAN_HEAR: bool = cfg!(feature = "voice");
 
-/// What came of unpacking a download, on its thread.
-type Unpacked = Receiver<Result<(), String>>;
-
-/// `model` can write down here: its files are on this computer, and, for Omnilingual and Parakeet, the voice program
-/// that runs it (downloaded with it). quickai-whisper, which the packages carry, is not asked for: its absence is said on its own.
-fn speech_ready(model: &SpeechModel) -> bool {
-    model
-        .found_in(&paths::bundled_speech_dir(), &paths::user_speech_dir())
-        .is_some()
-        && (model.engine == SpeechEngine::Whisper
-            || crate::voice::transcribe::program_for(model.engine).is_some())
+/// `model` can write down here: its files are on this computer, and the program that runs it, in the release this
+/// QuickAI runs.
+fn speech_ready(model: &'static SpeechModel) -> bool {
+    Need::Speech(model).here() && Need::program_of(model.engine).here()
 }
 
 impl App {
@@ -485,6 +461,10 @@ impl App {
         }
         self.stop_listening(false, ctx);
         self.stop_reading();
+        // nothing is asked for or downloaded for a voice that is off (C246)
+        self.cancel_fetch();
+        self.talk.fetch_note = None;
+        self.talk.card = None;
     }
 
     /// The person changed something of the voice: it is kept.
@@ -500,152 +480,8 @@ impl App {
         self.talk.can_read = speak::backend_for(&self.talk.settings).is_ok();
     }
 
-    /// Downloads what reading with `pack` needs that is not here (quickai-voice, and the pack), or quickai-voice alone
-    /// for a voice of the person's own; then unpacks it.
-    fn download_voice(&mut self, pack: Option<&'static VoicePack>, ctx: &egui::Context) {
-        if self.talk.voice_download.is_some() || self.talk.voice_unpacking.is_some() {
-            return;
-        }
-        use quickai_core::lookup::present::{Download, Piece};
-        let piece = |label: &str, url: String, archive: &str, bytes: u64, sha256: &str| Piece {
-            kind: None,
-            label: label.into(),
-            url,
-            store_as: archive.into(),
-            name: archive.into(),
-            size: Some(bytes),
-            sha256: Some(sha256.into()),
-            place: None,
-        };
-        let mut files = Vec::new();
-        // not here, or older than the release this QuickAI downloads
-        let program = !voices::program_current();
-        if program {
-            let Some(asset) = VOICE_PROGRAM.here() else {
-                self.talk.voice_note = Some(
-                    "The voice program cannot be downloaded yet: its first release is still being made.".into(),
-                );
-                return;
-            };
-            files.push(piece(
-                "voice program",
-                VOICE_PROGRAM.url(&asset),
-                asset.archive,
-                asset.bytes,
-                asset.sha256,
-            ));
-        }
-        let pack = pack.filter(|p| !p.installed());
-        if let Some(pack) = pack {
-            // an archive, or files kept in a folder of the pack's name
-            let place = match pack.source {
-                voices::PackSource::HuggingFace { .. } => Some(pack.folder.to_string()),
-                voices::PackSource::Archive { .. } => None,
-            };
-            for (url, name, bytes, sha256) in pack.downloads() {
-                files.push(Piece {
-                    place: place.clone(),
-                    ..piece("voice", url, name, bytes, sha256)
-                });
-            }
-            // a voice of Piper's form reads with espeak-ng's data, downloaded once
-            if pack.piper && !voices::espeak_dir().join("phontab").is_file() {
-                let (archive, bytes, sha256) = voices::ESPEAK_DATA;
-                files.push(piece(
-                    "espeak-ng data",
-                    format!(
-                        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/{archive}"
-                    ),
-                    archive,
-                    bytes,
-                    sha256,
-                ));
-            }
-        }
-        if files.is_empty() {
-            return;
-        }
-        let download = Download {
-            files,
-            bundle: None,
-            source: "github".into(),
-            mode: None,
-        };
-        let with = crate::downloader::FetchWith {
-            strict_size: true,
-            connections: self.stored.download_connections(),
-            ..Default::default()
-        };
-        let job = crate::downloader::spawn_files_with(
-            download,
-            voices::voice_dir().join("downloads"),
-            with,
-            super::calm_wake(ctx.clone()),
-        );
-        self.talk.voice_note = None;
-        self.talk.voice_download = Some((job, VoiceFetch { pack, program }));
-    }
-
-    /// The voice's download ended: what came is unpacked, on a thread of its own (a pack is a few hundred MB).
-    fn poll_voice_download(&mut self, ctx: &egui::Context) {
-        if let Some(rx) = &self.talk.voice_unpacking {
-            ctx.request_repaint_after(Duration::from_millis(250));
-            if let Ok(done) = rx.try_recv() {
-                self.talk.voice_unpacking = None;
-                match done {
-                    Ok(()) => {
-                        self.talk.voice_note = None;
-                        self.push_log("[quickai] The voice is on this computer.".to_string());
-                    }
-                    Err(why) => self.talk.voice_note = Some(why),
-                }
-                self.voice_changed();
-            }
-            return;
-        }
-        let Some((job, _)) = &mut self.talk.voice_download else {
-            return;
-        };
-        ctx.request_repaint_after(Duration::from_millis(250));
-        let Some(done) = job.poll() else {
-            return;
-        };
-        let Some((_, fetch)) = self.talk.voice_download.take() else {
-            return;
-        };
-        match done {
-            Ok(_) => {
-                let (tx, rx) = std::sync::mpsc::channel();
-                let wake = ctx.clone();
-                std::thread::spawn(move || {
-                    let downloads = voices::voice_dir().join("downloads");
-                    let mut done = Ok(());
-                    if fetch.program {
-                        if let Some(asset) = VOICE_PROGRAM.here() {
-                            done = voices::install_program(&downloads.join(asset.archive));
-                        }
-                    }
-                    if let (Ok(()), Some(pack)) = (&done, fetch.pack) {
-                        done = voices::install_pack(pack, &downloads);
-                    }
-                    let _ = tx.send(done);
-                    wake.request_repaint();
-                });
-                self.talk.voice_unpacking = Some(rx);
-            }
-            Err(why) => {
-                self.talk.voice_note = Some(format!("The voice could not be downloaded: {why}"))
-            }
-        }
-    }
-
     /// Whether a message can be sent now: a model runs and the box takes it.
-    /// A speech model (or the wake word's) is being downloaded or unpacked.
-    pub(super) fn speech_download_busy(&self) -> bool {
-        self.talk.download.is_some() || self.talk.speech_unpacking.is_some()
-    }
-
-    fn chat_ready(&self) -> bool {
+    pub(super) fn chat_ready(&self) -> bool {
         self.chat_running() && (self.chat_model().is_some() || self.setup_in_use().is_some())
     }
 
@@ -670,29 +506,10 @@ impl App {
                     }
                 }
             }
-            // the program that writes down what was said with whisper (quickai-whisper), which the packages carry next to
-            // the app; the others' (quickai-voice) is downloaded with the model. Settings › Voice › Try it records and
-            // plays back without either: only writing it down needs them, and says so
-            if purpose != Purpose::Test
-                && self.speech_model_now().engine == SpeechEngine::Whisper
-                && crate::voice::transcribe::program().is_none()
-            {
-                self.talk.card = Some(Card::Said {
-                    title: "Speech to text is not here".into(),
-                    words: crate::voice::transcribe::missing(),
-                });
-                if purpose == Purpose::HandsFree {
-                    self.talk.hands_free = None;
-                }
-                return;
-            }
-            if purpose != Purpose::Test && self.speech_model_path().is_none() {
-                if !matches!(self.talk.card, Some(Card::Downloading { .. })) {
-                    self.talk.card = Some(Card::Download {
-                        model: self.speech_model_now(),
-                        purpose: Some(purpose),
-                    });
-                }
+            // what writes it down, and what reads hands-free's answers, in the versions this QuickAI runs: asked for when
+            // it is not here. Settings › Voice › Try it records and plays back without either: only writing it down needs
+            // them, and says so
+            if purpose != Purpose::Test && self.asked_to_listen(purpose) {
                 if purpose == Purpose::HandsFree {
                     self.talk.hands_free = None;
                 }
@@ -1014,7 +831,7 @@ impl App {
 
     /// Reads the answer of `turn` aloud, from the start.
     pub(super) fn read_turn(&mut self, turn: usize, ctx: &egui::Context) {
-        if !self.talk.settings.enabled {
+        if !self.talk.settings.enabled || self.asked_for(Uses::READ, Then::Read(turn)) {
             return;
         }
         let Some(text) = self.chat.turns.get(turn).map(|t| t.text.clone()) else {
@@ -1405,13 +1222,14 @@ impl App {
 
     pub(super) fn poll_talk(&mut self, ctx: &egui::Context) {
         self.talk_keys(ctx);
+        self.ask_at_start();
         self.poll_talk_hidden(ctx);
     }
 
     /// What `poll_talk` does but the keys: also while the window is minimized and draws nothing (`App::logic`), so
     /// that a conversation the wake word started goes on by voice (C231).
     pub(super) fn poll_talk_hidden(&mut self, ctx: &egui::Context) {
-        self.poll_speech_download(ctx);
+        self.poll_fetch(ctx);
         #[cfg(feature = "voice")]
         {
             self.poll_listening(ctx);
@@ -1420,7 +1238,6 @@ impl App {
         self.follow_answer(ctx);
         self.poll_spoken(ctx);
         self.step_hands_free(ctx);
-        self.poll_voice_download(ctx);
         self.poll_trial(ctx);
         self.poll_wake(ctx);
     }
@@ -1508,191 +1325,6 @@ impl App {
                 if !reading && !answering && self.talk.card.is_some() {
                     self.talk.card = None;
                 }
-            }
-        }
-    }
-
-    // ---- the speech model ---------------------------------------------------------------------------------------
-
-    pub(super) fn download_speech_model(
-        &mut self,
-        model: &'static SpeechModel,
-        purpose: Option<Purpose>,
-        ctx: &egui::Context,
-    ) {
-        if self.talk.download.is_some() || self.talk.speech_unpacking.is_some() {
-            return;
-        }
-        use quickai_core::lookup::present::{Download, Piece};
-        // its files into its folder, or its archive into the speech models folder, to be unpacked
-        let place = match model.source {
-            SpeechSource::HuggingFace { .. } if !model.folder.is_empty() => {
-                Some(model.folder.to_string())
-            }
-            _ => None,
-        };
-        // a model already here is not downloaded again (only the voice program it needs, when that is missing or old)
-        let here = model
-            .found_in(&paths::bundled_speech_dir(), &paths::user_speech_dir())
-            .is_some();
-        let mut files: Vec<Piece> = model
-            .downloads()
-            .into_iter()
-            .filter(|_| !here)
-            .map(|(url, name, bytes, sha256)| Piece {
-                kind: None,
-                label: "speech model".into(),
-                url,
-                store_as: name.into(),
-                name: name.into(),
-                size: Some(bytes),
-                sha256: Some(sha256.into()),
-                place: place.clone(),
-            })
-            .collect();
-        // Omnilingual, Parakeet and the wake word are run by quickai-voice: it comes too when it is not here, and is unpacked once
-        // it has
-        if model.engine != SpeechEngine::Whisper && !voices::program_current() {
-            let Some(asset) = VOICE_PROGRAM.here() else {
-                self.talk.card = Some(Card::Said {
-                    title: "The speech model cannot run here".into(),
-                    words: "QuickAI's voice program, which runs it, is not made for this system."
-                        .into(),
-                });
-                return;
-            };
-            files.push(Piece {
-                kind: None,
-                label: "voice program".into(),
-                url: VOICE_PROGRAM.url(&asset),
-                store_as: asset.archive.into(),
-                name: asset.archive.into(),
-                size: Some(asset.bytes),
-                sha256: Some(asset.sha256.into()),
-                place: None,
-            });
-        }
-        if files.is_empty() {
-            return;
-        }
-        let source = match model.source {
-            SpeechSource::HuggingFace { repo, .. } => format!("huggingface:{repo}"),
-            SpeechSource::Archive { .. } => "github".into(),
-        };
-        let download = Download {
-            files,
-            bundle: None,
-            source,
-            mode: None,
-        };
-        let with = crate::downloader::FetchWith {
-            strict_size: true,
-            connections: self.stored.download_connections(),
-            ..Default::default()
-        };
-        self.talk.download = Some(crate::downloader::spawn_files_with(
-            download,
-            paths::user_speech_dir(),
-            with,
-            super::calm_wake(ctx.clone()),
-        ));
-        self.talk.downloading = Some(model);
-        self.talk.card = Some(Card::Downloading {
-            model,
-            purpose,
-            program_only: here,
-        });
-    }
-
-    fn poll_speech_download(&mut self, ctx: &egui::Context) {
-        // unpacked: it is ready, or why not
-        if let Some((rx, purpose)) = &self.talk.speech_unpacking {
-            ctx.request_repaint_after(Duration::from_millis(250));
-            let purpose = *purpose;
-            if let Ok(done) = rx.try_recv() {
-                self.talk.speech_unpacking = None;
-                let program = self
-                    .talk
-                    .downloading
-                    .take()
-                    .is_some_and(|m| m.engine != SpeechEngine::Whisper);
-                if program && done.is_ok() {
-                    self.voice_program_came();
-                }
-                self.speech_model_came(done, purpose, ctx);
-            }
-            return;
-        }
-        let Some(job) = &mut self.talk.download else {
-            return;
-        };
-        ctx.request_repaint_after(Duration::from_millis(250));
-        let Some(done) = job.poll() else {
-            return;
-        };
-        self.talk.download = None;
-        let purpose = match &self.talk.card {
-            Some(Card::Downloading { purpose, .. }) => *purpose,
-            _ => None,
-        };
-        if let Err(why) = done {
-            self.talk.downloading = None;
-            self.speech_model_came(Err(why), purpose, ctx);
-            return;
-        }
-        // what came is unpacked on a thread of its own (an archive is a few hundred MB): the model's archive, and the
-        // voice program when it came with the model
-        let model = self.talk.downloading;
-        let (tx, rx) = std::sync::mpsc::channel();
-        let wake = ctx.clone();
-        std::thread::spawn(move || {
-            let root = paths::user_speech_dir();
-            let mut done = Ok(());
-            if let Some(archive) = VOICE_PROGRAM
-                .here()
-                .map(|asset| root.join(asset.archive))
-                .filter(|archive| archive.is_file())
-            {
-                done = voices::install_program(&archive);
-            }
-            if let (Ok(()), Some(model)) = (&done, model) {
-                // (not when only the voice program came, for a model already here)
-                if let SpeechSource::Archive { name, .. } = model.source {
-                    if root.join(name).is_file() {
-                        done = model.install_archive(&root.join(name), &root);
-                    }
-                }
-            }
-            let _ = tx.send(done);
-            wake.request_repaint();
-        });
-        self.talk.speech_unpacking = Some((rx, purpose));
-    }
-
-    /// The speech model's download (and unpacking) ended: it listens, if that was what it was for, or says why not.
-    fn speech_model_came(
-        &mut self,
-        done: Result<(), String>,
-        purpose: Option<Purpose>,
-        ctx: &egui::Context,
-    ) {
-        match done {
-            Ok(()) => {
-                self.talk.card = None;
-                self.push_log("[quickai] The speech model is on this computer.".to_string());
-                if let Some(purpose) = purpose {
-                    if purpose == Purpose::HandsFree {
-                        self.start_hands_free(ctx);
-                    } else if self.chat_ready() {
-                        self.start_listening(purpose, ctx);
-                    }
-                }
-            }
-            Err(why) => {
-                self.talk.card = Some(Card::Said {
-                    title: "The speech model could not be downloaded".into(),
-                    words: why,
-                })
             }
         }
     }
@@ -1835,9 +1467,16 @@ impl App {
         let _ = ui;
     }
 
+    /// Answers could be read aloud before QuickAI was updated: what reads them is here, in an earlier version.
+    fn read_before(&self) -> bool {
+        Uses::in_use(&self.talk.settings).read && !self.voice_needs(Uses::READ).is_empty()
+    }
+
     /// Read aloud (or Stop reading) under an answer.
     pub(super) fn show_read_aloud(&self, ui: &mut egui::Ui, turn: usize) -> Option<bool> {
-        if !self.talk.settings.enabled || !self.talk.can_read {
+        // also when its voice or program is here in an earlier version only: pressed, it asks for the one it needs
+        let can = self.talk.can_read || self.read_before();
+        if !self.talk.settings.enabled || !can {
             return None;
         }
         let reading = self
@@ -2066,8 +1705,7 @@ impl App {
             |r| egui::pos2(r.right() + 40.0, r.top() - 10.0),
         );
         let mut action: Option<&str> = None;
-        let progress = self.talk.download.as_ref().map(|j| (j.downloaded, j.total));
-        let unpacking = self.talk.speech_unpacking.is_some();
+        let mut answer = None;
         egui::Area::new(egui::Id::new("talk_card"))
             .pivot(egui::Align2::RIGHT_BOTTOM)
             .fixed_pos(anchor)
@@ -2076,87 +1714,91 @@ impl App {
                 theme::card_frame()
                     .corner_radius(egui::CornerRadius::same(10))
                     .inner_margin(egui::Margin::same(14))
-                    .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(90) })
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 8],
+                        blur: 24,
+                        spread: 0,
+                        color: egui::Color32::from_black_alpha(90),
+                    })
                     .show(ui, |ui| {
                         ui.set_width(330.0);
-                        let head = |ui: &mut egui::Ui, icon: Icon, colour: egui::Color32, title: &str| {
-                            ui.horizontal(|ui| {
-                                let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                                icons::paint(ui.painter(), r, icon, colour);
-                                ui.label(egui::RichText::new(title).family(theme::semibold(ui)).color(p.text));
-                            });
-                            ui.add_space(4.0);
-                        };
-                        match card {
-                            Card::Download { model, .. } => {
-                                head(ui, Icon::Mic, p.body, "Talk to QuickAI");
-                                ui.label(theme::muted("To understand what you say, QuickAI needs a speech model. It stays on this computer, like your models.").small());
-                                ui.add_space(4.0);
-                                ui.label(egui::RichText::new(format!("{} · {} · many languages", model.name, model.size_words())).small().color(p.faint));
-                                ui.add_space(8.0);
+                        let head =
+                            |ui: &mut egui::Ui, icon: Icon, colour: egui::Color32, title: &str| {
                                 ui.horizontal(|ui| {
-                                    if theme::button_sized(ui, Role::Primary, true, "Download", egui::vec2(96.0, 28.0)).clicked() {
-                                        action = Some("download");
-                                    }
-                                    if theme::button_sized(ui, Role::Quiet, true, "Not now", egui::vec2(0.0, 28.0)).clicked() {
-                                        action = Some("close");
-                                    }
+                                    let (r, _) = ui.allocate_exact_size(
+                                        egui::vec2(16.0, 16.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    icons::paint(ui.painter(), r, icon, colour);
+                                    ui.label(
+                                        egui::RichText::new(title)
+                                            .family(theme::semibold(ui))
+                                            .color(p.text),
+                                    );
                                 });
+                                ui.add_space(4.0);
+                            };
+                        match card {
+                            Card::Needs(request) => {
+                                head(ui, Icon::Mic, p.body, "Talk to QuickAI");
+                                answer = show_request(ui, request, &self.talk.settings);
                             }
-                            Card::Downloading { program_only: true, .. } if unpacking => {
-                                head(ui, Icon::Download, p.body, "Unpacking QuickAI's voice program");
-                                ui.add(egui::ProgressBar::new(1.0).desired_height(6.0).animate(true));
-                                ui.label(egui::RichText::new("Downloaded; this takes a moment.").small().color(p.faint));
-                            }
-                            Card::Downloading { .. } if unpacking => {
-                                head(ui, Icon::Download, p.body, "Unpacking the speech model");
-                                ui.add(egui::ProgressBar::new(1.0).desired_height(6.0).animate(true));
-                                ui.label(egui::RichText::new("Downloaded; this takes a moment.").small().color(p.faint));
-                            }
-                            Card::Downloading { model, program_only, .. } => {
-                                head(
-                                    ui,
-                                    Icon::Download,
-                                    p.body,
-                                    if *program_only {
-                                        "Downloading QuickAI's voice program"
-                                    } else {
-                                        "Downloading the speech model"
-                                    },
-                                );
-                                let (done, total) = progress.unwrap_or((0, Some(model.bytes())));
-                                let total = total.unwrap_or(model.bytes()).max(1);
-                                ui.add(egui::ProgressBar::new(done as f32 / total as f32).desired_height(6.0));
-                                ui.label(egui::RichText::new(format!(
-                                    "{:.0} of {:.0} MB",
-                                    done as f64 / 1e6,
-                                    total as f64 / 1e6
-                                )).small().color(p.faint));
-                                ui.add_space(6.0);
-                                if theme::button_sized(ui, Role::Quiet, true, "Cancel", egui::vec2(0.0, 28.0)).clicked() {
+                            Card::Fetching => {
+                                if self.show_fetch_card(ui) {
                                     action = Some("cancel");
                                 }
                             }
-                            Card::Blocked { title, words, settings } => {
+                            Card::Blocked {
+                                title,
+                                words,
+                                settings,
+                            } => {
                                 head(ui, Icon::Warn, p.warn, title);
-                                ui.label(egui::RichText::new(words.as_str()).small().color(p.muted));
+                                ui.label(
+                                    egui::RichText::new(words.as_str()).small().color(p.muted),
+                                );
                                 ui.add_space(8.0);
                                 ui.horizontal(|ui| {
                                     if settings.is_some()
-                                        && theme::button_sized(ui, Role::Normal, true, "Open those settings", egui::vec2(0.0, 28.0)).clicked()
+                                        && theme::button_sized(
+                                            ui,
+                                            Role::Normal,
+                                            true,
+                                            "Open those settings",
+                                            egui::vec2(0.0, 28.0),
+                                        )
+                                        .clicked()
                                     {
                                         action = Some("settings");
                                     }
-                                    if theme::button_sized(ui, Role::Quiet, true, "Close", egui::vec2(0.0, 28.0)).clicked() {
+                                    if theme::button_sized(
+                                        ui,
+                                        Role::Quiet,
+                                        true,
+                                        "Close",
+                                        egui::vec2(0.0, 28.0),
+                                    )
+                                    .clicked()
+                                    {
                                         action = Some("close");
                                     }
                                 });
                             }
                             Card::Said { title, words } => {
                                 head(ui, Icon::Warn, p.warn, title);
-                                ui.label(egui::RichText::new(words.as_str()).small().color(p.muted));
+                                ui.label(
+                                    egui::RichText::new(words.as_str()).small().color(p.muted),
+                                );
                                 ui.add_space(6.0);
-                                if theme::button_sized(ui, Role::Quiet, true, "Close", egui::vec2(0.0, 28.0)).clicked() {
+                                if theme::button_sized(
+                                    ui,
+                                    Role::Quiet,
+                                    true,
+                                    "Close",
+                                    egui::vec2(0.0, 28.0),
+                                )
+                                .clicked()
+                                {
                                     action = Some("close");
                                 }
                             }
@@ -2164,18 +1806,7 @@ impl App {
                     });
             });
         match action {
-            Some("download") => {
-                if let Some(Card::Download { model, purpose }) = self.talk.card.take() {
-                    self.download_speech_model(model, purpose, ctx);
-                }
-            }
-            Some("cancel") => {
-                if let Some(job) = self.talk.download.take() {
-                    job.cancel();
-                }
-                self.talk.downloading = None;
-                self.talk.card = None;
-            }
+            Some("cancel") => self.cancel_fetch(),
             Some("settings") => {
                 if let Some(Card::Blocked {
                     settings: Some(url),
@@ -2187,6 +1818,9 @@ impl App {
             }
             Some("close") => self.talk.card = None,
             _ => {}
+        }
+        if let Some(answer) = answer {
+            self.answer_request(answer, ctx);
         }
     }
 
@@ -2517,84 +2151,8 @@ impl App {
                 changed = true;
             }
         }
-        let here = pack.installed() && voices::program().is_some();
-        if here {
-            return changed;
-        }
-        ui.add_space(4.0);
-        let downloading = self
-            .talk
-            .voice_download
-            .as_ref()
-            .map(|(job, _)| (job.downloaded, job.total));
-        if let Some((done, total)) = downloading {
-            let total = total.unwrap_or(pack.bytes()).max(1);
-            ui.label(
-                theme::muted(format!(
-                    "Downloading {}: {} of {}",
-                    pack.title(),
-                    megabytes(done),
-                    megabytes(total)
-                ))
-                .small(),
-            );
-            ui.add(egui::ProgressBar::new(done as f32 / total as f32).desired_height(6.0));
-        } else if self.talk.voice_unpacking.is_some() {
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(14.0).color(p.muted));
-                ui.label(theme::muted(format!("Unpacking {}…", pack.title())).small());
-            });
-        } else {
-            ui.horizontal(|ui| {
-                let what = if pack.installed() {
-                    "The voice program is not on this computer yet."
-                } else {
-                    "Not on this computer yet."
-                };
-                ui.label(theme::muted(what).small());
-                if theme::button_sized(ui, Role::Primary, true, "Download", egui::vec2(96.0, 26.0))
-                    .clicked()
-                {
-                    self.download_voice(Some(pack), ctx);
-                }
-            });
-        }
+        self.show_needed(ui, Uses::READ, ctx);
         changed
-    }
-
-    /// A voice of the person's own, or a speech server, is played by quickai-voice: its download when it is not here.
-    fn show_program_needed(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
-        if voices::program().is_some() {
-            return false;
-        }
-        let p = theme::palette();
-        ui.add_space(4.0);
-        if let Some((done, total)) = self
-            .talk
-            .voice_download
-            .as_ref()
-            .map(|(job, _)| (job.downloaded, job.total))
-        {
-            let total = total.unwrap_or(1).max(1);
-            ui.add(egui::ProgressBar::new(done as f32 / total as f32).desired_height(6.0));
-        } else if self.talk.voice_unpacking.is_some() {
-            ui.add(egui::Spinner::new().size(14.0).color(p.muted));
-        } else {
-            ui.horizontal(|ui| {
-                ui.label(
-                    theme::muted(
-                        "It plays through QuickAI's voice program, which is not here yet.",
-                    )
-                    .small(),
-                );
-                if theme::button_sized(ui, Role::Normal, true, "Download it", egui::vec2(0.0, 24.0))
-                    .clicked()
-                {
-                    self.download_voice(None, ctx);
-                }
-            });
-        }
-        false
     }
 
     // ---- Settings › Voice ----------------------------------------------------------------------------------------
@@ -2793,14 +2351,13 @@ impl App {
             }
             row_line(ui);
             let chosen = self.speech_model_now();
-            let here = |m: &SpeechModel| speech_ready(m);
             setting_row(ui, "Speech model", Some(chosen.about), None, |ui| {
                 egui::ComboBox::from_id_salt("voice_model")
                     .selected_text(format!("{} · {}", chosen.name, chosen.size_words()))
                     .width(220.0)
                     .show_ui(ui, |ui| {
                         for m in &SPEECH_MODELS {
-                            let note = if here(m) {
+                            let note = if speech_ready(m) {
                                 "on this computer".to_string()
                             } else {
                                 format!("{} to download", m.size_words())
@@ -2816,33 +2373,7 @@ impl App {
                         }
                     });
             });
-            if !here(chosen) {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        theme::muted(format!("{} is not on this computer yet.", chosen.name))
-                            .small(),
-                    );
-                    let downloading = self.talk.download.is_some();
-                    let unpacking = self.talk.speech_unpacking.is_some();
-                    if theme::button_sized(
-                        ui,
-                        Role::Normal,
-                        !downloading && !unpacking,
-                        if unpacking {
-                            "Unpacking…"
-                        } else if downloading {
-                            "Downloading…"
-                        } else {
-                            "Download"
-                        },
-                        egui::vec2(0.0, 24.0),
-                    )
-                    .clicked()
-                    {
-                        self.download_speech_model(chosen, None, &ctx);
-                    }
-                });
-            }
+            self.show_needed(ui, Uses::HEAR, &ctx);
             row_line(ui);
             let mut send = self.talk.settings.send_when_stopped;
             if switch_row(
@@ -3062,7 +2593,7 @@ impl App {
                             }
                         },
                     );
-                    changed |= self.show_program_needed(ui, &ctx);
+                    self.show_needed(ui, Uses::READ, &ctx);
                 }
                 Reader::Server { url, model, key } => {
                     let (mut url_text, mut model_text, mut key_text) =
@@ -3098,7 +2629,7 @@ impl App {
                         )
                         .small(),
                     );
-                    changed |= self.show_program_needed(ui, &ctx);
+                    self.show_needed(ui, Uses::READ, &ctx);
                 }
                 Reader::Program(command) => {
                     row_line(ui);
@@ -3117,10 +2648,6 @@ impl App {
                         changed = true;
                     }
                 }
-            }
-            if let Some(note) = &self.talk.voice_note {
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(note).small().color(p.warn));
             }
             if reader == Reader::None {
                 return;

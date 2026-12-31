@@ -10,6 +10,7 @@
 //! - `spoken`: what a model wrote, made into what should be heard, and cut into sentences, also as it streams in.
 //! - `settings`: the person's choices (`app.voice`), the speech models and the languages.
 //! - `voices`: the voices to read aloud with, none of them shipped: packs to download, and the person's own.
+//! - `needs`: what of all this is not on the computer in the version this QuickAI runs, to ask for in one request (C246).
 //! - `standby`, `wake_word`, `conversation`: the wake word (C231): waiting for it at little cost, the word as the
 //!   spotter knows it, and when a spoken conversation it started is over.
 //! - `wake_learn`, `wake_sound`, `wake_try`: how the person says the wake word (C234, C237): their recordings of it, the
@@ -39,6 +40,7 @@ pub mod wake_try;
 pub mod conversation;
 mod engine;
 pub mod languages;
+pub mod needs;
 pub mod settings;
 pub mod speak;
 pub mod spoken;

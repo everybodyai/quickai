@@ -97,6 +97,7 @@ mod theme;
 mod tools;
 // talking to QuickAI: the microphone, reading aloud and hands-free (C216)
 mod talk;
+mod talk_needs;
 // the wake word: waiting for it, and the spoken conversation it starts (C231)
 mod values;
 mod wake;

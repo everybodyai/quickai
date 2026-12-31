@@ -33,6 +33,7 @@ use super::talk::{Greeting, HandsFree, Phase, Purpose, CAN_HEAR};
 use super::theme::{self, Role};
 use super::App;
 use crate::voice::conversation::{self, Ended};
+use crate::voice::needs::Uses;
 use crate::voice::settings::{FOLLOW_UP_CHOICES, WAKE_MODEL};
 use crate::voice::voices;
 use crate::voice::wake_word;
@@ -86,9 +87,6 @@ pub(super) struct WakeState {
     restart: bool,
     /// The microphone's cleaning failing was said in the log (C232).
     clean_failure_logged: bool,
-    /// The voice program was found missing or older than the release QuickAI downloads, and its download asked for
-    /// (once a run: QuickAI updated brings the new one by itself).
-    program_asked: bool,
     /// A new voice program came: the spotter is started again with it.
     fresh_program: bool,
     /// The window is minimized (no frames are drawn).
@@ -316,7 +314,6 @@ impl App {
                 return;
             }
             self.look_for_wake_model();
-            self.update_voice_program(ctx);
             self.poll_spotter_start();
             // the waiting ended by itself: the word was heard, or something failed
             if self.talk.standby.as_ref().is_some_and(Standby::finished) {
@@ -354,25 +351,6 @@ impl App {
         }
         #[cfg(not(feature = "voice"))]
         let _ = ctx;
-    }
-
-    /// QuickAI updated wants a newer voice program than the one here (or there is none): it is downloaded by itself,
-    /// once a run, since turning the wake word on asked for it. An older one still listens meanwhile.
-    #[cfg(feature = "voice")]
-    fn update_voice_program(&mut self, ctx: &egui::Context) {
-        if self.talk.wake.program_asked
-            || self.talk.wake.model.is_none()
-            || voices::program_current()
-            || self.speech_download_busy()
-        {
-            return;
-        }
-        self.talk.wake.program_asked = true;
-        self.push_log(format!(
-            "[voice] Downloading QuickAI's voice program {} for the wake word.",
-            voices::VOICE_PROGRAM.version
-        ));
-        self.download_speech_model(&WAKE_MODEL, None, ctx);
     }
 
     /// QuickAI's voice program came (with a model, or alone): a wake word that waits starts again with it, and one
@@ -456,11 +434,11 @@ impl App {
             // the first time, the program starts and loads its model on a thread of its own
             if self.talk.wake.starting.is_none() {
                 let Some(program) = voices::program() else {
-                    return self.wake_failed(
-                        "QuickAI's voice program, which hears the wake word, is not on this computer yet. Turn the \
-                         wake word off and on in Settings › Voice to download it."
-                            .into(),
-                    );
+                    return self.wake_failed(format!(
+                        "QuickAI's voice program {}, which hears the wake word, is not on this computer. Settings › \
+                         Voice downloads it.",
+                        voices::VOICE_PROGRAM.version
+                    ));
                 };
                 let (tx, rx) = std::sync::mpsc::channel();
                 let wake = ctx.clone();
@@ -1240,41 +1218,18 @@ impl App {
                 self.talk.wake.failed = None;
                 self.talk.wake.paused = false;
                 changed = true;
-                // the first time, its model (and the voice program that runs it) come; and the program alone, when
-                // it is missing or older than the release this QuickAI downloads
-                if on && (standby_model_missing() || !wake_program_current()) {
-                    self.download_speech_model(&WAKE_MODEL, None, ctx);
-                }
             }
             if !self.talk.settings.wake.enabled {
                 ui.label(
-                    theme::muted(format!(
-                        "Off until you turn it on. The first time, a wake-word model of {} is downloaded.",
-                        WAKE_MODEL.size_words()
-                    ))
+                    theme::muted(
+                        "Off until you turn it on. What it needs the first time is listed then, and downloaded when \
+                         you say so.",
+                    )
                     .small(),
                 );
                 return;
             }
-            if standby_model_missing() {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        theme::muted("The wake word's model is not on this computer yet.").small(),
-                    );
-                    let busy = self.speech_download_busy();
-                    if theme::button_sized(
-                        ui,
-                        Role::Normal,
-                        !busy,
-                        if busy { "Downloading…" } else { "Download" },
-                        egui::vec2(0.0, 24.0),
-                    )
-                    .clicked()
-                    {
-                        self.download_speech_model(&WAKE_MODEL, None, ctx);
-                    }
-                });
-            }
+            self.show_needed(ui, Uses::WAKE, ctx);
             if let Some(why) = &self.talk.wake.failed {
                 ui.label(egui::RichText::new(why).small().color(p.warn));
             }
@@ -2354,17 +2309,6 @@ fn strip(
 }
 
 /// The wake word's model is not all here (looked for now: Settings only).
-fn wake_program_current() -> bool {
-    #[cfg(feature = "voice")]
-    {
-        voices::program_current()
-    }
-    #[cfg(not(feature = "voice"))]
-    {
-        true
-    }
-}
-
 pub(super) fn standby_model_missing() -> bool {
     wake_model_dir().is_none()
 }

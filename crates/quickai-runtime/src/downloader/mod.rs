@@ -935,6 +935,9 @@ pub fn spawn_files_with(
             let failed = |what: String| {
                 if index == 0 {
                     JobEvent::Failed(what)
+                } else if download.weights().is_none() {
+                    // several files with no model among them (what the voice needs)
+                    JobEvent::Failed(format!("could not fetch {}: {what}", piece.name))
                 } else {
                     JobEvent::Failed(format!(
                         "could not fetch {}: {what}; {weights} was fetched and runs without it",
