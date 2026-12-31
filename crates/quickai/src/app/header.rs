@@ -91,7 +91,7 @@ fn shrink(rgba: &[u8], width: usize, height: usize, size: usize) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
 
@@ -105,7 +105,7 @@ mod tests {
     const GB: u64 = 1024 * 1024 * 1024;
 
     /// An application of an engine, with models in `dir/models` and nothing bundled.
-    fn app_in(dir: &Path, engine: &str) -> App {
+    pub(in crate::app) fn app_in(dir: &Path, engine: &str) -> App {
         let mut settings = Settings::default();
         settings.set_chosen_engine(engine);
         settings.models_dir_override = Some(dir.join("models").display().to_string());
@@ -163,11 +163,18 @@ mod tests {
         _whole: bool,
         events: Vec<egui::Event>,
     ) -> egui::FullOutput {
+        frame_sized(app, ctx, egui::vec2(760.0, 560.0), events)
+    }
+
+    /// `frame_with`, in a window of `size`.
+    pub(in crate::app) fn frame_sized(
+        app: &mut App,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
         let raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(760.0, 560.0),
-            )),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             events,
             ..Default::default()
         };
@@ -182,7 +189,11 @@ mod tests {
         output
     }
 
-    fn settled(app: &mut App, ctx: &egui::Context, whole: bool) -> egui::FullOutput {
+    pub(in crate::app) fn settled(
+        app: &mut App,
+        ctx: &egui::Context,
+        whole: bool,
+    ) -> egui::FullOutput {
         let mut output = frame(app, ctx, whole);
         for _ in 0..3 {
             output = frame(app, ctx, whole);
@@ -191,7 +202,7 @@ mod tests {
     }
 
     /// The person clicks `at`: the pointer goes there, presses and lets go, a frame each.
-    fn click(app: &mut App, ctx: &egui::Context, at: egui::Pos2) {
+    pub(in crate::app) fn click(app: &mut App, ctx: &egui::Context, at: egui::Pos2) {
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -209,7 +220,7 @@ mod tests {
     }
 
     /// The rectangle each text of a frame is drawn in, by text.
-    fn rects(output: &egui::FullOutput) -> BTreeMap<String, egui::Rect> {
+    pub(in crate::app) fn rects(output: &egui::FullOutput) -> BTreeMap<String, egui::Rect> {
         fn walk(shape: &egui::epaint::Shape, into: &mut BTreeMap<String, egui::Rect>) {
             match shape {
                 egui::epaint::Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, into)),

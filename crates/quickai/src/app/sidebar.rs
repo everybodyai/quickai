@@ -2,7 +2,7 @@
 //! QuickAI menu (Settings, Configurations and Quit) and the button that puts the sidebar away, then where the models run
 //! and the engine that runs them, in one box, a box that narrows the list, and the models, with + for what the Models
 //! menu had. At its foot (C206) Recommended and MCP servers, and under them Help (its
-//! menu: Help, the tour, the keys, Report a problem), About and the theme. The menu bar and the status bar are gone.
+//! menu: Help, the tour, the keys, Report a problem), Jinson (C247), About and the theme. The menu bar and the status bar are gone.
 
 use eframe::egui;
 
@@ -172,12 +172,14 @@ impl App {
     }
 
     /// The last row of the sidebar (C206): **Help** with its word at the left, a menu that opens upwards (Help, the tour,
-    /// the keys, Report a problem), and at the right About QuickAI and the theme, as pictures.
+    /// the keys, Report a problem), and at the right Jinson (C247), About QuickAI and the theme, as pictures.
     fn show_help_row(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette();
         let mut asked: Option<HelpMenu> = None;
         let mut about = false;
         let mut theme_flip = false;
+        let row =
+            egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 30.0));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             // Help: its picture and its word, lit while its menu is open or the pointer is on it
@@ -259,6 +261,7 @@ impl App {
                         "About QuickAI: its version, its site, its license and its partners.",
                     )
                     .clicked();
+                self.show_jinson(ui, row);
             });
         });
         if theme_flip {

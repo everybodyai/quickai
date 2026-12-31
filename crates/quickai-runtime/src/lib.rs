@@ -28,6 +28,8 @@ pub mod golden;
 pub mod gpu;
 pub mod hardware;
 pub mod host;
+// the assistant for the desktop the sidebar tells of (C247)
+pub mod jinson;
 pub mod jobs;
 pub mod launch;
 pub mod mcp_bridge;

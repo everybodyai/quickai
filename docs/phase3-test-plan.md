@@ -1163,6 +1163,10 @@ Asked for on 2026-10-23 ("Lets stick to classic, but lets turn things around a b
 | I103 | 4.22 | ready | **A voice is the one that is pinned** (C246): both of Kokoro's from before 2026-12-26 are known by their Chinese lexicon, and from now on by the hashes written beside them. | `voice/voices.rs` |
 | I104 | 4.22 | ready | **What the voice needs is one list and one download** (C246): the programs once each, then the models; what is turned on counts, what is only offered does not. | `voice/needs.rs` |
 | I105 | 4.22 | ready | **Nothing is downloaded until the person says so** (C246): with the wake word on, QuickAI asks once at its start and downloads nothing; Not now is an answer; a voice that is only offered comes when it is ticked; with Use voice off nothing is asked for or downloaded, and turning it off ends a download under way. | `app/talk_needs.rs`; quickai_test TC-VON-001 to 059 |
+| I106 | 4.22 | ready | **Jinson's card asks no host until Download** (C247): the icon opens it over the foot of the sidebar, with what Jinson is, Download, the website, its price and its disclaimer. | `app/jinson.rs`; quickai_test TC-JIN-001 to 003, 011 to 013, 017, 021 |
+| I107 | 4.22 | ready | **Where QuickAI fetches no other application the card has the website alone** (C247): the Snap and Microsoft Store packages, and a computer there is no Jinson for. | `app/jinson.rs`, `quickai-runtime/src/jinson.rs`; TC-JIN-009 |
+| I108 | 4.22 | ready | **A Jinson that was downloaded is remembered while its file is there** (C247): Open Jinson then, and Download again once it is gone; the newest release by its version, only with a checksum, checked, and over no file of the person's. | `app/jinson.rs`, `quickai-runtime/src/jinson.rs`; TC-JIN-004, 006 to 008, 010, 014 to 016, 020, 022, 024 to 026 |
+| I109 | 4.22 | ready | **The card counts while Jinson is downloaded, and Cancel ends it** (C247). | `app/jinson.rs`; TC-JIN-005, 018, 019, 023 |
 
 ### N. llama.cpp must not change
 
@@ -1176,7 +1180,7 @@ Phase 3 touches the supervisor, the installer, the feed and the proxy that llama
 | N04 | - | spec | Every `cfg` branch compiles for Windows and macOS: `quickai-core` is checked here for `x86_64-pc-windows-gnu`; the application crate by CI for Windows and by a release's build for macOS. | — |
 | N05 | - | spec | `cargo test --workspace` uses the network only in the tests that say so, and those pass when GitHub's anonymous allowance is used up (R08, the llama.cpp feed test). | — |
 
-**Counts** (`ready` / `red` / `manual` / `spec`): 849 / 0 / 20 / 5 (total 874). The test kit has 29 tests of its own and the Python fake
+**Counts** (`ready` / `red` / `manual` / `spec`): 853 / 0 / 20 / 5 (total 878). The test kit has 29 tests of its own and the Python fake
 22, none of them in the table (they are tests of the tests); the ready tests of the table are the ones that
 describe the application.
 

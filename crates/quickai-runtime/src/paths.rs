@@ -96,7 +96,7 @@ pub fn speech_program_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn home_dir() -> PathBuf {
+pub(crate) fn home_dir() -> PathBuf {
     directories::BaseDirs::new()
         .map(|d| d.home_dir().to_path_buf())
         .unwrap_or_else(std::env::temp_dir)
