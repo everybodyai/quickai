@@ -5,7 +5,8 @@
 //! - `VOICE_PACKS`: the packs offered for download, pinned: where they are, their size, their hash, their licence,
 //!   the language they read and their voices. Settings › Voice offers them by language (`voices_for`).
 //! - `ModelSpec`: what quickai-voice is told to load, for a pack or for a folder of the person's own (`describe_folder`).
-//! - `VOICE_PROGRAM`: the release of quickai-voice QuickAI downloads, and `program`, where it is looked for.
+//! - `VOICE_PROGRAM` and `SPEECH_PROGRAM`: the releases of quickai-voice and quickai-whisper this QuickAI runs, and
+//!   `program`, where quickai-voice is.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -197,7 +198,7 @@ fn kokoro_language(name: &str) -> Option<(&'static str, &'static str, &'static s
 
 /// Where the packs are: sherpa-onnx's release of voices on GitHub; Meta's MMS voices in sherpa-onnx's form, and Piper's
 /// voices sherpa-onnx has not made its own, on Hugging Face.
-const PACKS_AT: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/";
+pub const PACKS_AT: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/";
 const MMS_REPO: &str = "willwade/mms-tts-multilingual-models-onnx";
 const MMS_COMMIT: &str = "4f49fc254f11ddb0e35fbf25b6e48b04463a6779";
 const PIPER_REPO: &str = "rhasspy/piper-voices";
@@ -884,8 +885,37 @@ pub fn espeak_dir() -> PathBuf {
     voice_dir().join("espeak-ng-data")
 }
 
+/// The shared espeak-ng data is in `root`, as `ESPEAK_DATA` pins it (what came before that was written down is the same).
 fn espeak_here(root: &Path) -> bool {
-    root.join("espeak-ng-data").join("phontab").is_file()
+    let dir = root.join("espeak-ng-data");
+    dir.join("phontab").is_file()
+        && std::fs::read_to_string(dir.join(PIN_FILE)).map_or(true, |p| p.trim() == ESPEAK_DATA.2)
+}
+
+/// The shared espeak-ng data is here, as this QuickAI pins it.
+pub fn espeak_installed() -> bool {
+    espeak_here(&voice_dir())
+}
+
+/// The file in a voice's folder that says which download it came from (`VoicePack::pin`), so that a voice whose pin
+/// moved is known to be an earlier one (C246).
+const PIN_FILE: &str = "quickai-pin.txt";
+
+/// The voices whose archive was replaced under its name before `PIN_FILE` was written: (the voice, a file that tells the
+/// two apart, its size in the archive pinned now). sherpa-onnx corrected the Chinese lexicon of both of Kokoro's on
+/// 2026-12-26, and the model of the smaller one.
+const REPLACED: [(&str, &str, u64); 2] = [
+    ("kokoro", "lexicon-zh.txt", 2_367_843),
+    ("kokoro-small", "lexicon-zh.txt", 2_367_843),
+];
+
+/// Whether a voice is on this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    Not,
+    /// It is, from an earlier download than the one this QuickAI pins (or without the espeak-ng data it needs).
+    Earlier,
+    This,
 }
 
 impl VoicePack {
@@ -926,13 +956,46 @@ impl VoicePack {
         voice_dir().join("packs").join(self.folder)
     }
 
-    /// It was downloaded and unpacked whole (its model is the last file an archive of sherpa-onnx's lists; a voice of
-    /// Piper's form has tokens.txt once it was made one sherpa-onnx reads), with the espeak-ng data it needs.
+    /// It is here as this QuickAI pins it, whole, with the espeak-ng data it needs.
     pub fn installed(&self) -> bool {
-        let dir = self.dir();
-        dir.join(self.model).is_file()
-            && dir.join("tokens.txt").is_file()
-            && (!self.piper || espeak_here(&voice_dir()))
+        self.held() == Held::This
+    }
+
+    /// Whether it is on this computer, and in which version.
+    pub fn held(&self) -> Held {
+        self.held_in(&voice_dir())
+    }
+
+    /// `held`, in `root` (`~/.quickai/voice`). It was unpacked whole when its model is there (the last file an archive of
+    /// sherpa-onnx's lists) and tokens.txt (which a voice of Piper's form has once it was made one sherpa-onnx reads).
+    fn held_in(&self, root: &Path) -> Held {
+        let dir = root.join("packs").join(self.folder);
+        if !dir.join(self.model).is_file() || !dir.join("tokens.txt").is_file() {
+            return Held::Not;
+        }
+        let this = match std::fs::read_to_string(dir.join(PIN_FILE)) {
+            Ok(pin) => pin.trim() == self.pin(),
+            // downloaded before this was written down: only Kokoro's archives had changed until then
+            Err(_) => {
+                REPLACED
+                    .iter()
+                    .filter(|(id, _, _)| *id == self.id)
+                    .all(|(_, file, bytes)| {
+                        std::fs::metadata(dir.join(file)).is_ok_and(|m| m.len() == *bytes)
+                    })
+            }
+        };
+        if this && (!self.piper || espeak_here(root)) {
+            Held::This
+        } else {
+            Held::Earlier
+        }
+    }
+
+    /// Which download it is: the hashes of its archive or files.
+    fn pin(&self) -> String {
+        let hashes: Vec<&str> = self.downloads().iter().map(|d| d.3).collect();
+        hashes.join(" ")
     }
 
     /// What quickai-voice loads for it, to read with speaker `speaker`.
@@ -1102,34 +1165,59 @@ pub struct ProgramAsset {
     pub sha256: &'static str,
 }
 
-/// The release of quickai-voice QuickAI downloads (everybodyai/quickai-voice, GPL-3.0: it is a program of its own,
-/// started by QuickAI, as llama.cpp's server is). 0.3.0 or later: Omnilingual needs its `--hear`, the wake word its
-/// `--wake`; 0.4.0 says what it plays (`monitor`), so the microphone's cleaner takes the answer back out;
-/// 0.5.0 spells what the wake word's model hears (`spell`), so QuickAI learns how a person says the word (C234);
-/// 0.6.0 hears with Parakeet (`HEARS_PARAKEET`, C241).
+/// A release of a program QuickAI runs for its voice, pinned: this QuickAI runs exactly this release, and downloads it
+/// once the person has agreed (`needs`). An older or newer one that is here is not run in its place (C246): what it does
+/// not have, or does otherwise, would only show as something that fails.
 pub struct VoiceProgram {
     pub version: &'static str,
+    /// The program, and its repository under github.com/everybodyai.
+    pub name: &'static str,
     pub linux: Option<ProgramAsset>,
     pub windows: Option<ProgramAsset>,
     pub macos: Option<ProgramAsset>,
 }
 
+/// quickai-voice (GPL-3.0: it is a program of its own, started by QuickAI, as llama.cpp's server is): it reads aloud,
+/// hears with Omnilingual and Parakeet (`--hear`), and listens for the wake word (`--wake`).
 pub const VOICE_PROGRAM: VoiceProgram = VoiceProgram {
-    version: "0.6.0",
+    version: "0.6.1",
+    name: "quickai-voice",
     linux: Some(ProgramAsset {
-        archive: "quickai-voice-0.6.0-linux-x86_64.tar.gz",
-        bytes: 10_977_425,
-        sha256: "81af29e34dc62593cda815b7bf283b8063ffce714f0bc33647b1fff18f3fe845",
+        archive: "quickai-voice-0.6.1-linux-x86_64.tar.gz",
+        bytes: 10_978_109,
+        sha256: "0358e0b87d5d70b0b3db3ba0d9cc157f61b293ae967e96bf72d3568317071c61",
     }),
     windows: Some(ProgramAsset {
-        archive: "quickai-voice-0.6.0-windows-x86_64.zip",
-        bytes: 8_553_298,
-        sha256: "a406c971d841b9eee0db2d6576cabd7d17da9868011893bc25b1d49501827bf9",
+        archive: "quickai-voice-0.6.1-windows-x86_64.zip",
+        bytes: 8_558_126,
+        sha256: "ab5725e5363849095aa53133c2aecbc055d6a39021d74ea4af70c3acfcb97be3",
     }),
     macos: Some(ProgramAsset {
-        archive: "quickai-voice-0.6.0-macos-universal.tar.gz",
-        bytes: 20_851_501,
-        sha256: "7b40cbf76346f1650afc75888c170792afba816922ef8b129cb3e2dae9a1353b",
+        archive: "quickai-voice-0.6.1-macos-universal.tar.gz",
+        bytes: 20_859_784,
+        sha256: "3c8002c14919be2d3467fda0d4740e7b64f119473ea715f26d3f2f144646b029",
+    }),
+};
+
+/// quickai-whisper (MIT), which writes down what is said with whisper's models. The packages carry this release next to
+/// the app (`QUICKAI_WHISPER_TAG` of the packaging's build/config.env, which says the same version).
+pub const SPEECH_PROGRAM: VoiceProgram = VoiceProgram {
+    version: "0.2.0",
+    name: "quickai-whisper",
+    linux: Some(ProgramAsset {
+        archive: "quickai-whisper-0.2.0-linux-x86_64.tar.gz",
+        bytes: 2_200_337,
+        sha256: "57b739080814cbf5e50eefee375a2fecfcd9ea4c5d54e8c4a90f8ddee3ca8ccf",
+    }),
+    windows: Some(ProgramAsset {
+        archive: "quickai-whisper-0.2.0-windows-x86_64.zip",
+        bytes: 2_175_054,
+        sha256: "e486b4f2159bf1b81f5afeabea4ed8386a09c6637f83f6212b11cf4898a9c51b",
+    }),
+    macos: Some(ProgramAsset {
+        archive: "quickai-whisper-0.2.0-macos-universal.tar.gz",
+        bytes: 1_395_592,
+        sha256: "28e25c61e5a3d3d61ac9d97a95a026f941f5bd0b0ee7d061f3d73efa0c3d9c2a",
     }),
 };
 
@@ -1149,15 +1237,73 @@ impl VoiceProgram {
 
     pub fn url(&self, asset: &ProgramAsset) -> String {
         format!(
-            "https://github.com/everybodyai/quickai-voice/releases/download/v{}/{}",
-            self.version, asset.archive
+            "https://github.com/everybodyai/{}/releases/download/v{}/{}",
+            self.name, self.version, asset.archive
         )
     }
 
-    /// Where a downloaded release is unpacked.
-    pub fn dir(&self) -> PathBuf {
-        voice_dir().join("bin").join(self.version)
+    /// The program's file name on this system.
+    fn file(&self) -> String {
+        format!("{}{}", self.name, std::env::consts::EXE_SUFFIX)
     }
+
+    /// The file `name` of this release, unpacked in `bin` (in the release's folder, or in the archive's folder in it).
+    pub(super) fn find_in(&self, bin: &Path, name: &str) -> Option<PathBuf> {
+        file_below(&bin.join(self.version), name)
+    }
+
+    /// The other releases unpacked in `bin`, the newest last: an earlier QuickAI downloaded them.
+    pub(super) fn others_in(&self, bin: &Path) -> Vec<String> {
+        let mut others: Vec<((u64, u64, u64), String)> = std::fs::read_dir(bin)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let version = version_of(&name)?;
+                (name != self.version && entry.path().is_dir()).then_some((version, name))
+            })
+            .collect();
+        others.sort();
+        others.into_iter().map(|(_, name)| name).collect()
+    }
+
+    /// Unpacks its downloaded release (`archive`, a .tar.gz or .zip) into `bin`, replacing what was there, and removes
+    /// the archive and the other releases, which nothing runs any more.
+    pub(super) fn install(&self, archive: &Path, bin: &Path) -> Result<(), String> {
+        let kind = ArchiveKind::from_url(&archive.to_string_lossy())
+            .ok_or_else(|| format!("{}: {}", archive.display(), ArchiveKind::EXPECTED))?;
+        let dir = bin.join(self.version);
+        let staging = bin.join(format!(".unpacking-{}", self.version));
+        let _ = std::fs::remove_dir_all(&staging);
+        std::fs::create_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+        unpack_archive(kind, archive, &staging, &[])?;
+        if file_below(&staging, &self.file()).is_none() {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(format!("the archive did not hold {}", self.name));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::rename(&staging, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let _ = std::fs::remove_file(archive);
+        for other in self.others_in(bin) {
+            let _ = std::fs::remove_dir_all(bin.join(other));
+        }
+        Ok(())
+    }
+}
+
+/// The file `name` in `dir`, or in a folder of it.
+fn file_below(dir: &Path, name: &str) -> Option<PathBuf> {
+    let mut places = vec![dir.join(name)];
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        places.push(entry.path().join(name));
+    }
+    places.into_iter().find(|p| p.is_file())
+}
+
+/// Where the releases of quickai-voice are unpacked, each in a folder of its version: `~/.quickai/voice/bin`.
+pub fn program_bin() -> PathBuf {
+    voice_dir().join("bin")
 }
 
 /// Puts a downloaded pack where `VoicePack::dir` says, replacing what was there, from `downloads` (where its archive
@@ -1207,6 +1353,8 @@ fn install_pack_at(pack: &VoicePack, downloads: &Path, root: &Path) -> Result<()
             let _ = std::fs::remove_dir_all(&staging);
             std::fs::create_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
             unpack_archive(ArchiveKind::TarBz2, &espeak, &staging, &[])?;
+            std::fs::write(staging.join("espeak-ng-data").join(PIN_FILE), ESPEAK_DATA.2)
+                .map_err(|e| format!("espeak-ng-data: {e}"))?;
             let _ = std::fs::remove_dir_all(root.join("espeak-ng-data"));
             std::fs::rename(staging.join("espeak-ng-data"), root.join("espeak-ng-data"))
                 .map_err(|e| format!("espeak-ng-data: {e}"))?;
@@ -1217,7 +1365,8 @@ fn install_pack_at(pack: &VoicePack, downloads: &Path, root: &Path) -> Result<()
             return Err("the espeak-ng data this voice needs is not here".into());
         }
     }
-    Ok(())
+    std::fs::write(target.join(PIN_FILE), pack.pin())
+        .map_err(|e| format!("{}: {e}", target.display()))
 }
 
 /// Makes a voice in Piper's own form (`model` and `model.json` in `dir`) one sherpa-onnx reads, as sherpa-onnx's
@@ -1319,112 +1468,21 @@ fn protobuf_field(number: u64, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Unpacks a downloaded release of quickai-voice (`archive`, a .tar.gz or .zip) into `VoiceProgram::dir`, replacing
-/// what was there, and removes the archive; `program` finds it there.
-pub fn install_program(archive: &Path) -> Result<(), String> {
-    let kind = ArchiveKind::from_url(&archive.to_string_lossy())
-        .ok_or_else(|| format!("{}: {}", archive.display(), ArchiveKind::EXPECTED))?;
-    let dir = VOICE_PROGRAM.dir();
-    let staging = dir.with_extension("unpacking");
-    let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
-    unpack_archive(kind, archive, &staging, &[])?;
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::rename(&staging, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let _ = std::fs::remove_file(archive);
-    if current_program().is_none() {
-        return Err("the voice program's archive did not hold it".into());
-    }
-    // the releases downloaded before this one are no longer used
-    if let (Some(bin), Some(this)) = (dir.parent(), dir.file_name()) {
-        for entry in std::fs::read_dir(bin).into_iter().flatten().flatten() {
-            if entry.file_name() != this && entry.path().is_dir() {
-                let _ = std::fs::remove_dir_all(entry.path());
-            }
-        }
-    }
-    Ok(())
-}
-
-/// The program's file name on this system.
-fn program_name() -> String {
-    format!("quickai-voice{}", std::env::consts::EXE_SUFFIX)
-}
-
-/// Where quickai-voice is: `QUICKAI_VOICE_BIN`, else the release downloaded into `~/.quickai/voice/bin/<version>`
-/// (the archive's folder, or the folder itself), else next to the app; else, until that release is downloaded, an
-/// older one still there (0.3.0 or later), so that QuickAI updated does not lose its voice, nor its wake word.
+/// Where quickai-voice is: the release this QuickAI runs (`VOICE_PROGRAM`), downloaded into
+/// `~/.quickai/voice/bin/<version>`, and no other; or the program `QUICKAI_VOICE_BIN` names, taken as it is (tests,
+/// development).
 pub fn program() -> Option<PathBuf> {
-    program_since(OLDEST_KEPT)
-}
-
-/// The release that writes down with Parakeet (`--hear` with `--encoder`).
-pub const HEARS_PARAKEET: (u64, u64, u64) = (0, 6, 0);
-
-/// quickai-voice where `program` looks for it, no older than `oldest`: an older release has not what is asked of it. One
-/// named by `QUICKAI_VOICE_BIN` is taken as it is.
-pub fn program_since(oldest: (u64, u64, u64)) -> Option<PathBuf> {
     if let Some(named) = std::env::var_os("QUICKAI_VOICE_BIN") {
         return Some(PathBuf::from(named)).filter(|p| p.is_file());
     }
-    current_program()
-        .filter(|_| version_of(VOICE_PROGRAM.version).is_some_and(|v| v >= oldest))
-        .or_else(|| older_program(&voice_dir().join("bin"), oldest))
+    VOICE_PROGRAM.find_in(&program_bin(), &VOICE_PROGRAM.file())
 }
-
-/// The release QuickAI downloads is here (or a program of one's own is named): false asks for it to be downloaded,
-/// even while an older one still runs.
-pub fn program_current() -> bool {
-    std::env::var_os("QUICKAI_VOICE_BIN").is_some() || current_program().is_some()
-}
-
-fn current_program() -> Option<PathBuf> {
-    let mut places = program_places(&VOICE_PROGRAM.dir());
-    if let Some(exe) = paths::exe_dir() {
-        places.push(exe.join(program_name()));
-    }
-    places.into_iter().find(|p| p.is_file())
-}
-
-/// The program in a release's folder: in it, or in the archive's folder in it.
-fn program_places(dir: &Path) -> Vec<PathBuf> {
-    let name = program_name();
-    let mut places = vec![dir.join(&name)];
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            places.push(entry.path().join(&name));
-        }
-    }
-    places
-}
-
-/// The oldest release still used while the one QuickAI downloads is not here: the wake word and Omnilingual need its
-/// `--wake` and `--hear`.
-const OLDEST_KEPT: (u64, u64, u64) = (0, 3, 0);
 
 /// A release's version from its folder's name ("0.3.0").
 fn version_of(name: &str) -> Option<(u64, u64, u64)> {
     let mut parts = name.split('.').map(|p| p.parse::<u64>().ok());
     let version = (parts.next()??, parts.next()??, parts.next()??);
     parts.next().is_none().then_some(version)
-}
-
-/// The newest release in `bin` older than the one QuickAI downloads and no older than `oldest`.
-fn older_program(bin: &Path, oldest: (u64, u64, u64)) -> Option<PathBuf> {
-    let wanted = version_of(VOICE_PROGRAM.version)?;
-    let mut older: Vec<((u64, u64, u64), PathBuf)> = std::fs::read_dir(bin)
-        .ok()?
-        .flatten()
-        .filter_map(|entry| {
-            let version = version_of(entry.file_name().to_str()?)?;
-            (version >= oldest && version < wanted).then(|| (version, entry.path()))
-        })
-        .collect();
-    older.sort_by_key(|o| std::cmp::Reverse(o.0));
-    older
-        .into_iter()
-        .flat_map(|(_, dir)| program_places(&dir))
-        .find(|p| p.is_file())
 }
 
 #[cfg(test)]
@@ -1447,58 +1505,105 @@ mod tests {
         dir
     }
 
-    /// QuickAI updated wants a newer voice program: until it is downloaded, the newest older one that has the wake
-    /// word and Omnilingual (0.3.0 or later) is used, in the archive's folder or not; one older still is not.
-    /// The release QuickAI downloads hears with every model it offers.
+    /// Only the pinned release is run: an older one an earlier QuickAI downloaded is not, nor a newer one, nor one that
+    /// lies in no version's folder. They are known to be there, for the request to say what is replaced.
     #[test]
-    fn the_voice_program_downloaded_hears_with_parakeet() {
-        assert!(
-            version_of(VOICE_PROGRAM.version).unwrap() >= HEARS_PARAKEET,
-            "pin quickai-voice 0.6.0 or later in VOICE_PROGRAM"
-        );
-    }
-
-    #[test]
-    fn an_older_voice_program_is_used_until_the_new_one_comes() {
-        let bin = folder_of("older", &["0.1.0/", "0.3.0/inner/", "0.3.1/", "notes/"]);
-        let name = program_name();
-        std::fs::write(bin.join("0.1.0").join(&name), b"x").unwrap();
-        std::fs::write(bin.join("0.3.0/inner").join(&name), b"x").unwrap();
-        assert_eq!(
-            older_program(&bin, OLDEST_KEPT),
-            Some(bin.join("0.3.0/inner").join(&name))
-        );
-        std::fs::write(bin.join("0.3.1").join(&name), b"x").unwrap();
-        assert_eq!(
-            older_program(&bin, OLDEST_KEPT),
-            Some(bin.join("0.3.1").join(&name))
-        );
-        // the release QuickAI downloads, and anything newer, is not "older"
-        let wanted = bin.join(VOICE_PROGRAM.version);
-        std::fs::create_dir_all(&wanted).unwrap();
-        std::fs::write(wanted.join(&name), b"x").unwrap();
-        std::fs::create_dir_all(bin.join("9.0.0")).unwrap();
-        std::fs::write(bin.join("9.0.0").join(&name), b"x").unwrap();
-        assert_eq!(
-            older_program(&bin, OLDEST_KEPT),
-            Some(bin.join("0.3.1").join(&name))
-        );
-        std::fs::remove_dir_all(bin.join("0.3.1")).unwrap();
-        std::fs::remove_dir_all(bin.join("0.3.0")).unwrap();
-        assert_eq!(
-            older_program(&bin, OLDEST_KEPT),
-            None,
-            "0.1.0 has no wake word"
-        );
-        // Parakeet needs a newer one than the wake word does: an older one is not it
-        std::fs::create_dir_all(bin.join("0.4.0")).unwrap();
-        std::fs::write(bin.join("0.4.0").join(&name), b"x").unwrap();
-        assert!(older_program(&bin, OLDEST_KEPT).is_some());
-        assert_eq!(older_program(&bin, HEARS_PARAKEET), None);
+    fn p3_i102_only_the_pinned_release_of_a_program_is_run() {
+        for program in [&VOICE_PROGRAM, &SPEECH_PROGRAM] {
+            let name = program.file();
+            let bin = folder_of(
+                &format!("strict-{}", program.name),
+                &["0.0.9/inner/", "0.1.0/", "9.0.0/", "notes/"],
+            );
+            for other in ["0.0.9/inner", "0.1.0", "9.0.0", "notes", ""] {
+                std::fs::write(bin.join(other).join(&name), b"x").unwrap();
+            }
+            assert_eq!(program.find_in(&bin, &name), None);
+            assert_eq!(program.others_in(&bin), ["0.0.9", "0.1.0", "9.0.0"]);
+            // in the archive's folder, as the archives lay it out
+            let inner = bin.join(program.version).join("inner");
+            std::fs::create_dir_all(&inner).unwrap();
+            std::fs::write(inner.join(&name), b"x").unwrap();
+            assert_eq!(program.find_in(&bin, &name), Some(inner.join(&name)));
+            let _ = std::fs::remove_dir_all(&bin);
+        }
         assert_eq!(version_of("0.3.0"), Some((0, 3, 0)));
         assert_eq!(version_of("0.3"), None);
         assert_eq!(version_of("0.3.0.1"), None);
+    }
+
+    /// A release that came is unpacked, and the ones before it go; an archive without the program is refused, and what
+    /// was there stays until then.
+    #[test]
+    fn a_release_that_came_replaces_the_ones_before_it() {
+        use crate::testkit::archives::{tar_gz, Entry};
+        let bin = folder_of("replaces", &["0.5.0/", "notes/"]);
+        let name = VOICE_PROGRAM.file();
+        std::fs::write(bin.join("0.5.0").join(&name), b"old").unwrap();
+        let archive = bin.join("quickai-voice.tar.gz");
+        std::fs::write(&archive, tar_gz(&[Entry::file("inner/README.txt", b"x")])).unwrap();
+        assert!(VOICE_PROGRAM.install(&archive, &bin).is_err());
+        assert_eq!(VOICE_PROGRAM.others_in(&bin), ["0.5.0"]);
+        std::fs::write(
+            &archive,
+            tar_gz(&[Entry::file(&format!("inner/{name}"), b"new")]),
+        )
+        .unwrap();
+        VOICE_PROGRAM.install(&archive, &bin).unwrap();
+        let here = VOICE_PROGRAM.find_in(&bin, &name).unwrap();
+        assert_eq!(std::fs::read(here).unwrap(), b"new");
+        assert!(VOICE_PROGRAM.others_in(&bin).is_empty() && !archive.exists());
+        assert!(bin.join("notes").is_dir(), "what is no release is left");
         let _ = std::fs::remove_dir_all(&bin);
+    }
+
+    /// The archives are the ones of the version pinned, each with its hash and size.
+    #[test]
+    fn the_programs_are_pinned() {
+        for program in [&VOICE_PROGRAM, &SPEECH_PROGRAM] {
+            for asset in [program.linux, program.windows, program.macos] {
+                let asset = asset.unwrap();
+                let named = format!("{}-{}-", program.name, program.version);
+                assert!(asset.archive.starts_with(&named), "{}", asset.archive);
+                assert!(asset.sha256.len() == 64 && asset.bytes > 1_000_000);
+                assert!(program
+                    .url(&asset)
+                    .contains(&format!("/v{}/", program.version)));
+            }
+        }
+    }
+
+    /// A voice is the one this QuickAI pins: another download of it kept under the same folder is known to be an
+    /// earlier one. Kokoro's archives were replaced under their names in December 2026, before what was downloaded was
+    /// written down: its Chinese lexicon tells which it is.
+    #[test]
+    fn p3_i103_a_voice_downloaded_before_its_pin_moved_is_an_earlier_one() {
+        let root = folder_of("pins", &["packs/"]);
+        for (id, file, bytes) in REPLACED {
+            let pack = voice_pack(id).unwrap_or_else(|| panic!("no voice is called {id}"));
+            let dir = root.join("packs").join(pack.folder);
+            assert_eq!(pack.held_in(&root), Held::Not);
+            std::fs::create_dir_all(&dir).unwrap();
+            for f in [pack.model, "tokens.txt"] {
+                std::fs::write(dir.join(f), b"x").unwrap();
+            }
+            let tells = std::fs::File::create(dir.join(file)).unwrap();
+            tells.set_len(2_365_182).unwrap();
+            assert_eq!(pack.held_in(&root), Held::Earlier, "{id}");
+            tells.set_len(bytes).unwrap();
+            assert_eq!(pack.held_in(&root), Held::This, "{id}");
+            // from now on what was downloaded is written down, and that decides
+            std::fs::write(dir.join(PIN_FILE), pack.pin()).unwrap();
+            assert_eq!(pack.held_in(&root), Held::This, "{id}");
+            std::fs::write(dir.join(PIN_FILE), "another").unwrap();
+            assert_eq!(pack.held_in(&root), Held::Earlier, "{id}");
+        }
+        // both of Kokoro's, which is what was replaced
+        let kokoros = VOICE_PACKS
+            .iter()
+            .filter(|p| p.kind == ModelKind::Kokoro && p.speakers.len() == 54);
+        assert_eq!(kokoros.count(), REPLACED.len());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
