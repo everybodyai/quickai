@@ -145,8 +145,8 @@ the toolbar shows it again.
 
 Choose the engine under **This computer**, at the top of the sidebar. An engine that is not yet installed has an
 **Install** button on its page; pulling a model starts Ollama automatically. Help (F1), with illustrated pages, a
-button that highlights each part of the window and a short tour, About, and the light and dark theme are at the bottom
-of the sidebar. Settings (Ctrl+,) is in the **QuickAI** menu at the top.
+button that highlights each part of the window and a short tour, [Jinson](https://jinson.everybodyai.dev) (another
+application by EverybodyAI, an assistant you talk to), About, and the light and dark theme are at the bottom of the sidebar. Settings (Ctrl+,) is in the **QuickAI** menu at the top.
 
 ## Chat
 

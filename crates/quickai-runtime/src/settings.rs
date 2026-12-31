@@ -46,6 +46,8 @@ pub const HERE_CONFIGURATION_KEY: &str = "app.here_configuration";
 pub const KEEP_CHATS_KEY: &str = "app.keep_chats";
 /// The key under which a first conversation is remembered: the last step of Getting started is done.
 pub const SAID_HELLO_KEY: &str = "app.said_hello";
+/// Where the Jinson that was downloaded from the sidebar is (C247); absent until it was.
+pub const JINSON_KEY: &str = "app.jinson";
 
 /// What the telemetry of 0.2.1 to 0.2.5 kept in the settings: the level chosen and the version of what it collected
 /// that the person answered about. Telemetry is gone (C202); `forget_telemetry` takes them out.
@@ -802,6 +804,19 @@ impl Settings {
     /// Records that a model has answered in the chat.
     pub fn set_said_hello(&mut self) {
         self.set_app_value(SAID_HELLO_KEY, Some(serde_json::Value::Bool(true)));
+    }
+
+    /// Where the Jinson the person downloaded from the sidebar is, if it is still there.
+    pub fn jinson_file(&self) -> Option<PathBuf> {
+        self.app_value(JINSON_KEY)
+            .and_then(|v| v.as_str().map(PathBuf::from))
+            .filter(|path| path.is_file())
+    }
+
+    /// Records where it was downloaded to.
+    pub fn set_jinson_file(&mut self, path: &Path) {
+        let path = path.to_string_lossy().into_owned();
+        self.set_app_value(JINSON_KEY, Some(serde_json::Value::from(path)));
     }
 
     /// Takes out what the telemetry of 0.2.1 to 0.2.5 kept here; whether there was anything.
@@ -1578,5 +1593,43 @@ default = 1.5
         assert_eq!(names.len(), 1, "{names:?}");
         let _ = Settings::load_from(&dir.join("not-there.json"));
         assert!(!dir.join("not-there.json").exists());
+    }
+
+    #[test]
+    fn a_downloaded_jinson_is_remembered_only_while_it_is_a_file() {
+        let dir = std::env::temp_dir().join(format!("quickai-jinson-set-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (at, file) = (dir.join("settings.json"), dir.join("Jinson ü 1.AppImage"));
+        assert_eq!(Settings::default().jinson_file(), None);
+        std::fs::write(&file, "x").unwrap();
+        let mut settings = Settings::default();
+        settings.set_app_value(TAB_KEY, Some("log".into()));
+        settings.set_jinson_file(&dir.join("an earlier one"));
+        settings.set_jinson_file(&file);
+        settings.save_to(&at);
+        let read = Settings::load_from(&at);
+        assert_eq!(read.jinson_file(), Some(file.clone()));
+        assert_eq!(read.app_value(TAB_KEY), Some(&"log".into()));
+
+        // gone, then a folder in its place, then back
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(read.jinson_file(), None);
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(read.jinson_file(), None);
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(read.jinson_file(), Some(file));
+
+        // what somebody else wrote there
+        for odd in [
+            serde_json::json!(7),
+            serde_json::json!(null),
+            serde_json::json!(["x"]),
+        ] {
+            let mut settings = Settings::default();
+            settings.set_app_value(JINSON_KEY, Some(odd));
+            assert_eq!(settings.jinson_file(), None);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

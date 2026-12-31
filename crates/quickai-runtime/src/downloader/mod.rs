@@ -701,7 +701,7 @@ fn speed_words(bytes_per_sec: f64) -> String {
 }
 
 /// Works out the SHA-256 of `path`, saying how far it is in the line under the bar.
-fn hash_file(
+pub(crate) fn hash_file(
     path: &Path,
     name: &str,
     send: &dyn Fn(JobEvent<String>),

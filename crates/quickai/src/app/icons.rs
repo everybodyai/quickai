@@ -72,7 +72,6 @@ pub(super) enum Icon {
     Keyboard,
     Route,
     /// An address opened in the browser: a box, and an arrow out of its corner.
-    #[cfg_attr(not(feature = "remote-setup"), allow(dead_code))]
     External,
     /// What Connect an app gives: the address, two links of a chain; the key.
     Link,
@@ -85,6 +84,8 @@ pub(super) enum Icon {
     Star,
     /// Earlier messages summarized (C223): lines that grow shorter, and the turn of an arrow.
     Fold,
+    /// Jinson's mark at the size of a button: the ring of its dial round its voice (C247).
+    Jinson,
 }
 
 /// Draws `icon` in `rect` (it is drawn in the largest square that fits, in the middle) in `color`.
@@ -130,6 +131,10 @@ pub(super) fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Colo
                 points.push((16.85 + 7.0 * a.cos(), 7.15 + 7.0 * a.sin()));
             }
             line(&points);
+        }
+        Icon::Jinson => {
+            ring(12.0, 12.0, 9.0);
+            dot(12.0, 12.0, 3.4);
         }
         Icon::Info => {
             ring(12.0, 12.0, 9.0);
@@ -813,6 +818,28 @@ pub(super) fn labelled_button(
     text: &str,
     height: f32,
 ) -> egui::Response {
+    pictured_button(ui, role, enabled, icon, text, egui::vec2(0.0, height))
+}
+
+/// A button as `labelled_button`'s, as big as `size`: one of a card, where they stand under each other.
+pub(super) fn wide_button(
+    ui: &mut egui::Ui,
+    role: theme::Role,
+    icon: Icon,
+    text: &str,
+    size: egui::Vec2,
+) -> egui::Response {
+    pictured_button(ui, role, true, icon, text, size)
+}
+
+fn pictured_button(
+    ui: &mut egui::Ui,
+    role: theme::Role,
+    enabled: bool,
+    icon: Icon,
+    text: &str,
+    least: egui::Vec2,
+) -> egui::Response {
     let icon_side = 14.0;
     let gap = 6.0;
     let pad = 11.0;
@@ -820,7 +847,8 @@ pub(super) fn labelled_button(
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_string(), font, Color32::PLACEHOLDER);
-    let size = egui::vec2(pad * 2.0 + icon_side + gap + galley.size().x, height);
+    let natural = pad * 2.0 + icon_side + gap + galley.size().x;
+    let size = egui::vec2(natural.max(least.x), least.y);
     // the button is drawn by egui (so that its colours are the role's, hovered and pressed), with room left for the
     // picture, which is drawn over it
     let response = theme::button_sized(ui, role, enabled, "", size);

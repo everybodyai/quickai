@@ -54,6 +54,8 @@ mod help;
 mod icons;
 mod inspector;
 mod install_page;
+// Jinson's icon at the foot of the sidebar, and its card (C247)
+mod jinson;
 mod language_list;
 mod live_traffic;
 mod log_pane;
@@ -210,6 +212,8 @@ pub struct App {
     /// The Settings were asked for while open: the window comes to the front once.
     raise_settings: bool,
     show_about: bool,
+    /// Jinson's card: its download, and what went wrong.
+    jinson: jinson::JinsonUi,
     /// `None` unless the user picked a custom folder in Settings; see
     /// `Settings::models_dir_override` for why this isn't always Some.
     models_dir_override: Option<PathBuf>,
@@ -655,6 +659,7 @@ impl App {
             show_settings: false,
             raise_settings: false,
             show_about: false,
+            jinson: jinson::JinsonUi::default(),
             models_dir_override: None,
             models_dir_input: String::new(),
             settings_error: None,
@@ -1307,6 +1312,7 @@ impl eframe::App for App {
         self.poll_remote(ui.ctx());
         self.poll_setup_run(ui.ctx());
         self.poll_phones();
+        self.poll_jinson(ui.ctx());
         #[cfg(feature = "remote-setup")]
         self.poll_setup_traffic();
 

@@ -146,25 +146,25 @@ impl LookupSpec {
 }
 
 #[derive(Deserialize)]
-struct GhRelease {
-    tag_name: String,
+pub(crate) struct GhRelease {
+    pub(crate) tag_name: String,
     #[serde(default)]
-    draft: bool,
+    pub(crate) draft: bool,
     #[serde(default)]
     prerelease: bool,
     #[serde(default)]
-    assets: Vec<GhAsset>,
+    pub(crate) assets: Vec<GhAsset>,
 }
 
 #[derive(Deserialize)]
-struct GhAsset {
-    name: String,
-    browser_download_url: String,
+pub(crate) struct GhAsset {
+    pub(crate) name: String,
+    pub(crate) browser_download_url: String,
     #[serde(default)]
-    size: Option<u64>,
+    pub(crate) size: Option<u64>,
     /// `sha256:<hex>`, on releases made since GitHub began to list one.
     #[serde(default)]
-    digest: Option<String>,
+    pub(crate) digest: Option<String>,
 }
 
 /// Why a lookup did not get a release list.
@@ -184,6 +184,14 @@ fn now_epoch() -> u64 {
 
 fn get_releases(url: &str, token: Option<&str>) -> Result<Vec<GhRelease>, LookupError> {
     get_json(url, token)
+}
+
+/// The releases at `url`, or the sentence that says why there are none to read.
+pub(crate) fn releases(url: &str) -> Result<Vec<GhRelease>, String> {
+    get_releases(url, None).map_err(|e| match e {
+        LookupError::RateLimited { reset } => rate_limit_message(reset, now_epoch()),
+        LookupError::Other(why) => why,
+    })
 }
 
 fn get_json<T: serde::de::DeserializeOwned>(

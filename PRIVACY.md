@@ -1,6 +1,6 @@
 # Privacy policy: QuickAI
 
-_Last updated: 2026-12-30_
+_Last updated: 2026-12-31_
 
 QuickAI ("the app") is a desktop application for running language models on your own computer. You select a model,
 start it, and chat with it in your browser or from another program on the same computer. The app can run models with
@@ -20,7 +20,8 @@ the window stops responding), the app shows you a report describing what happene
 it. A single click opens QuickAI's website or a GitHub issue with the report filled in; nothing is sent until you press
 the submit button on that page (see [Problem reports](#problem-reports)).
 
-The app has no accounts, no advertising and no automatic update check. Your prompts and the model's responses are
+The app has no accounts, no advertising by others and no automatic update check. An icon at the bottom of the
+sidebar introduces Jinson, another application by EverybodyAI; showing it, or the card it opens, contacts no one. Your prompts and the model's responses are
 processed on your own computer, and the app does not upload them. The app connects to the internet only at your
 request: to search for or download a model, a llama.cpp build, an Ollama build, a ComfyUI build, a Strata build or an
 Open WebUI build, or to search Ollama's library (see [When the app uses the internet](#when-the-app-uses-the-internet)). Some of the
@@ -329,6 +330,12 @@ chat. It connects only when you press a button, or press Enter in an input box, 
   text-to-video, image-to-video, text-to-image and image-to-image, and text encoders; about thirty-five requests in
   all). No cookie is kept, and nothing is sent other than the request itself and a `User-Agent` of `quickai`. Hugging
   Face sees your IP address and handles it under its own [privacy policy](https://huggingface.co/privacy).
+- **Jinson.** **Download**, or **Get the latest version**, on the card opened by Jinson's icon, at the bottom of the sidebar, asks GitHub
+  (`api.github.com`) for the list of Jinson's releases, and downloads the newest one for your system from GitHub
+  (`github.com`, about 50 MB) to your Downloads folder, where it is verified against the checksum GitHub lists for it.
+  QuickAI records where the file is, in its settings, and starts Jinson only when you press **Open Jinson**. Jinson is a
+  separate application with a [privacy policy of its own](https://jinson.everybodyai.dev/privacy). In the packages of the
+  Snap Store and the Microsoft Store, the card only opens Jinson's website in your browser.
 - **The speech recognition model.** The first time you press the microphone, if your package did not include the model,
   the panel above the microphone asks whether to download it. **Download** fetches one file of `ggerganov/whisper.cpp` from
   Hugging Face (`huggingface.co`, about 82 MB), which is verified against the checksum pinned in the app. A larger model
