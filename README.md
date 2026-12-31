@@ -94,7 +94,7 @@ bundled download is coming soon.
 
 - **Application only** (about 50 MB; 65 MB for macOS). QuickAI offers a llama.cpp build suited to your graphics card and a model to
   download, and downloads the speech model the first time you use the microphone.
-- **With llama.cpp, Bonsai 2 4B and speech recognition** (file names end in `-with-llamacpp-bonsai2-4b`, about 1.7 GB).
+- **With llama.cpp, Bonsai 2 4B and speech recognition** (file names end in `-with-llamacpp-bonsai2-4b`, about 1.6 GB).
   Ready to run, with nothing to download first.
 
 System requirements: Linux with glibc 2.34 or newer (Ubuntu 22.04 and later); Windows 10 or 11, with
