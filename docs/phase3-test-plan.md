@@ -1162,7 +1162,7 @@ Asked for on 2026-10-23 ("Lets stick to classic, but lets turn things around a b
 | I102 | 4.22 | ready | **A voice program is run in the pinned release only** (C246): another release, older or newer, is not run and is named as what is replaced; the new one is checked before anything is removed, and an archive without the program leaves the old one in place; a quickai-whisper that says another version, or none, is not run. | `voice/voices.rs`, `voice/transcribe.rs` |
 | I103 | 4.22 | ready | **A voice is the one that is pinned** (C246): both of Kokoro's from before 2026-12-26 are known by their Chinese lexicon, and from now on by the hashes written beside them. | `voice/voices.rs` |
 | I104 | 4.22 | ready | **What the voice needs is one list and one download** (C246): the programs once each, then the models; what is turned on counts, what is only offered does not. | `voice/needs.rs` |
-| I105 | 4.22 | ready | **Nothing is downloaded until the person says so** (C246): with the wake word on, QuickAI asks once at its start and downloads nothing; Not now is an answer; a voice that is only offered comes when it is ticked. | `app/talk_needs.rs`; quickai_test TC-VON-001 to 005 |
+| I105 | 4.22 | ready | **Nothing is downloaded until the person says so** (C246): with the wake word on, QuickAI asks once at its start and downloads nothing; Not now is an answer; a voice that is only offered comes when it is ticked; with Use voice off nothing is asked for or downloaded, and turning it off ends a download under way. | `app/talk_needs.rs`; quickai_test TC-VON-001 to 059 |
 
 ### N. llama.cpp must not change
 

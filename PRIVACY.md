@@ -344,6 +344,7 @@ chat. It connects only when you press a button, or press Enter in an input box, 
   and one of quickai-whisper, its speech-to-text program, and no other. When something you use by voice needs a program,
   a speech model or a voice that is not on your computer, or that is there from an earlier version, QuickAI lists
   everything needed, with its size, and downloads it only after you press **Download**; **Not now** downloads nothing.
+  While **Use voice** is off, nothing is asked for or downloaded, and turning it off ends a download that is under way.
   It asks when you use the feature, and once when it starts if you have already turned the feature on, for example after
   an update. The programs come from their releases on GitHub (`github.com/everybodyai/quickai-voice`, about 11 MB, and
   `github.com/everybodyai/quickai-whisper`, about 2 MB, which the packages include), and are verified against the

@@ -461,6 +461,10 @@ impl App {
         }
         self.stop_listening(false, ctx);
         self.stop_reading();
+        // nothing is asked for or downloaded for a voice that is off (C246)
+        self.cancel_fetch();
+        self.talk.fetch_note = None;
+        self.talk.card = None;
     }
 
     /// The person changed something of the voice: it is kept.
