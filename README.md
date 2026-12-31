@@ -206,11 +206,14 @@ it is accepted at once until QuickAI closes. This recognises the word as you say
 time you said the word, whether it woke by your voice or by the model, was rejected, or was missed, and adds the missed
 ones to your recordings with one click. The recordings are kept in `~/.quickai/voice/wake-voice` (on Linux and macOS,
 readable by your user account alone, as are the tries; QuickAI makes older ones so when it starts) until you press
-**Forget it**. Learning uses quickai-voice 0.5.0 or later, which QuickAI downloads by itself when an older one is here.
+**Forget it**. Learning uses QuickAI's voice program; if it is not on your computer in the
+version QuickAI needs, the button says what will be downloaded before you press it.
 
 All processing happens on your computer: [quickai-whisper](https://github.com/everybodyai/quickai-whisper), built on
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp), transcribes your speech on the processor. The speech model
-(82 MB) is included in the bundled packages and is otherwise downloaded on first use. **Settings → Voice** lets you set
+(82 MB) is included in the bundled packages; otherwise QuickAI asks to download it on first use. Each version of QuickAI
+runs one version of its voice programs. After an update, QuickAI lists what your voice features need, with its size, in
+a single request, and downloads it only when you agree. **Settings → Voice** lets you set
 the language you speak, choose larger speech models, and have every response read aloud, which is off by default.
 For English and 24 other European languages, **Parakeet Ultra** (NVIDIA's Parakeet, trained further by Moondream; 672
 MB, downloaded on request) is more accurate than the included model, also with people talking nearby, and quicker. It

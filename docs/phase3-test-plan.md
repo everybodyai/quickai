@@ -1159,6 +1159,10 @@ Asked for on 2026-10-23 ("Lets stick to classic, but lets turn things around a b
 | I99b | 4.22 | ready | **What is told of an MCP server never holds its keys**: its command's environment, the headers and the address are in none of the messages. | `runtime/mcp_client.rs` |
 | I100 | 4.22 | ready | **The first messages of a server are shown whenever Live traffic is turned on** (C245): they are kept while the server runs, shown once, and shown again after a Start empties the tab; with Live traffic off nothing after them is kept. | `app/tools.rs` |
 | I101 | 4.22 | ready | **The Live tab shows the MCP servers' messages and the tools** (C245): a row `MCP: name` for each server, the tools offered to the model and the whole messages folded, what the model asks for with its arguments, and Copy with all of it. | `app/live_traffic.rs` |
+| I102 | 4.22 | ready | **A voice program is run in the pinned release only** (C246): another release, older or newer, is not run and is named as what is replaced; the new one is checked before anything is removed, and an archive without the program leaves the old one in place; a quickai-whisper that says another version, or none, is not run. | `voice/voices.rs`, `voice/transcribe.rs` |
+| I103 | 4.22 | ready | **A voice is the one that is pinned** (C246): both of Kokoro's from before 2026-12-26 are known by their Chinese lexicon, and from now on by the hashes written beside them. | `voice/voices.rs` |
+| I104 | 4.22 | ready | **What the voice needs is one list and one download** (C246): the programs once each, then the models; what is turned on counts, what is only offered does not. | `voice/needs.rs` |
+| I105 | 4.22 | ready | **Nothing is downloaded until the person says so** (C246): with the wake word on, QuickAI asks once at its start and downloads nothing; Not now is an answer; a voice that is only offered comes when it is ticked. | `app/talk_needs.rs`; quickai_test TC-VON-001 to 005 |
 
 ### N. llama.cpp must not change
 
@@ -1172,7 +1176,7 @@ Phase 3 touches the supervisor, the installer, the feed and the proxy that llama
 | N04 | - | spec | Every `cfg` branch compiles for Windows and macOS: `quickai-core` is checked here for `x86_64-pc-windows-gnu`; the application crate by CI for Windows and by a release's build for macOS. | — |
 | N05 | - | spec | `cargo test --workspace` uses the network only in the tests that say so, and those pass when GitHub's anonymous allowance is used up (R08, the llama.cpp feed test). | — |
 
-**Counts** (`ready` / `red` / `manual` / `spec`): 845 / 0 / 20 / 5 (total 870). The test kit has 29 tests of its own and the Python fake
+**Counts** (`ready` / `red` / `manual` / `spec`): 849 / 0 / 20 / 5 (total 874). The test kit has 29 tests of its own and the Python fake
 22, none of them in the table (they are tests of the tests); the ready tests of the table are the ones that
 describe the application.
 

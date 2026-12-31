@@ -29,8 +29,14 @@ build of [llama.cpp](https://github.com/ggml-org/llama.cpp).
 Speech-to-text for the microphone is handled by a separate program, `quickai-whisper` (whisper.cpp,
 [everybodyai/quickai-whisper](https://github.com/everybodyai/quickai-whisper)), which the packages include next to the
 application, as they include llama-server. When using `cargo run`, download the program from that repository's
-releases (or build it there) and place it in `~/.quickai/speech/bin`, or set `QUICKAI_WHISPER_BIN` to its path.
-Without it, the application works as before, and the microphone reports what is missing.
+releases (or build it there) and place it in `~/.quickai/speech/bin`, or set `QUICKAI_WHISPER_BIN` to its path. The
+microphone also offers to download it.
+
+QuickAI runs exactly the versions of `quickai-voice` and `quickai-whisper` that `VOICE_PROGRAM` and `SPEECH_PROGRAM` pin
+in `crates/quickai-runtime/src/voice/voices.rs`; any other version is treated as missing. A program named by
+`QUICKAI_VOICE_BIN` or `QUICKAI_WHISPER_BIN` is used as it is. To move to a new release, change the version, sizes and
+SHA-256 values there (for `quickai-whisper`, the packages must include the same version). If a voice's archive is
+replaced under the same name, change its pin in `VOICE_PACKS`.
 
 `llama.cpp/` and `models/` are ignored by git. Build llama.cpp once, with the Vulkan backend (which runs on AMD, NVIDIA
 and Intel GPUs); released packages bundle a pinned official llama.cpp build instead, so packaging does not require

@@ -401,8 +401,9 @@ const PAGES: &[Page] = &[
                  model where there is one.",
             ),
             step(
-                "On first use, QuickAI downloads its speech recognition model (82 MB), unless your package already \
-                 includes it. In **Speech model** you can choose a larger Whisper model, which handles accents and \
+                "On first use, QuickAI asks to download its speech recognition model (82 MB), unless your package \
+                 already includes it. After an update it may ask again, once, for newer voice programs or voices; \
+                 nothing is downloaded until you agree. In **Speech model** you can choose a larger Whisper model, which handles accents and \
                  background noise better, **Parakeet Ultra**, which is more accurate and quicker for English and \
                  24 other European languages, or **Omnilingual**, which is more accurate for Urdu, Arabic, Persian and \
                  most Indian languages.",
@@ -444,8 +445,8 @@ const PAGES: &[Page] = &[
                  recordings or more, it also knows the word by the sound of your voice. If it does not answer, say \
                  the word again. It says how many \
                  of your recordings wake it now and how many did before; **Forget it** deletes the recordings and \
-                 what was learnt. They are kept in ~/.quickai/voice/wake-voice. The first time, QuickAI downloads \
-                 the newer voice program that learns, by itself.",
+                 what was learnt. They are kept in ~/.quickai/voice/wake-voice. If learning needs a \
+                 download, the button says so first.",
             ),
             step(
                 "**Settings › Voice** also covers the microphone, the pause that sends your message, and the speed of \

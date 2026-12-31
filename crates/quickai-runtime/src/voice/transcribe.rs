@@ -8,7 +8,8 @@
 //!
 //! Both run on the processor alone. `quickai-whisper-avx2` is taken where the processor has AVX2, FMA, F16C and BMI2 (two
 //! to five times as fast), else `quickai-whisper`; `QUICKAI_WHISPER_BIN` names one (tests, development), as
-//! `QUICKAI_VOICE_BIN` names quickai-voice.
+//! `QUICKAI_VOICE_BIN` names quickai-voice. Any other is run only in the version this QuickAI pins (`SPEECH_PROGRAM`,
+//! C246): the one next to the app and the one in `~/.quickai/speech/bin` are asked for theirs.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -21,6 +22,7 @@ use std::time::Duration;
 use crate::runtime::process::spawn_bound;
 
 use super::settings::SpeechEngine;
+use super::voices::{SPEECH_PROGRAM, VOICE_PROGRAM};
 use super::RATE;
 
 /// What the thread is asked.
@@ -217,31 +219,75 @@ fn write_each_by(
 pub fn program_for(engine: SpeechEngine) -> Option<PathBuf> {
     match engine {
         SpeechEngine::Whisper => program(),
-        SpeechEngine::Omnilingual | SpeechEngine::Spotter => super::voices::program(),
-        SpeechEngine::Parakeet => super::voices::program_since(super::voices::HEARS_PARAKEET),
+        SpeechEngine::Omnilingual | SpeechEngine::Parakeet | SpeechEngine::Spotter => {
+            super::voices::program()
+        }
     }
 }
 
-/// quickai-whisper, where it is: `QUICKAI_WHISPER_BIN`, else the faster build the processor can run, in the first of
-/// `paths::speech_program_dirs` that has one.
+/// quickai-whisper, where it is: the release this QuickAI runs (`voices::SPEECH_PROGRAM`) and no other, downloaded into
+/// `~/.quickai/speech/bin/<version>`, or in the first of `paths::speech_program_dirs` where the program says it is that
+/// release; the faster build where the processor can run it. `QUICKAI_WHISPER_BIN` names one that is taken as it is.
 pub fn program() -> Option<PathBuf> {
     if let Some(named) = std::env::var_os("QUICKAI_WHISPER_BIN") {
         return Some(PathBuf::from(named)).filter(|p| p.is_file());
     }
+    program_in(&program_bin(), &crate::paths::speech_program_dirs())
+}
+
+/// Where the releases of quickai-whisper are unpacked, each in a folder of its version: `~/.quickai/speech/bin`.
+pub fn program_bin() -> PathBuf {
+    crate::paths::user_speech_dir().join("bin")
+}
+
+fn program_in(bin: &Path, beside: &[PathBuf]) -> Option<PathBuf> {
     let mut names = Vec::new();
     if fast_processor() {
-        names.push("quickai-whisper-avx2");
+        names.push(format!(
+            "quickai-whisper-avx2{}",
+            std::env::consts::EXE_SUFFIX
+        ));
     }
-    names.push("quickai-whisper");
-    for dir in crate::paths::speech_program_dirs() {
-        for name in &names {
-            let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-            if path.is_file() {
-                return Some(path);
-            }
-        }
-    }
-    None
+    names.push(format!("quickai-whisper{}", std::env::consts::EXE_SUFFIX));
+    names
+        .iter()
+        .find_map(|name| SPEECH_PROGRAM.find_in(bin, name))
+        .or_else(|| {
+            beside
+                .iter()
+                .flat_map(|dir| names.iter().map(|name| dir.join(name)))
+                .find(|path| says_version(path).as_deref() == Some(SPEECH_PROGRAM.version))
+        })
+}
+
+/// The release a quickai-whisper that lies in no version's folder says it is. It is run to be asked, so what it said, or
+/// that it said nothing, is remembered until the file changes.
+fn says_version(program: &Path) -> Option<String> {
+    use crate::prims::exec_probe::{probe_version, PROBE_TIMEOUT};
+    type Said =
+        std::collections::HashMap<(PathBuf, u64, Option<std::time::SystemTime>), Option<String>>;
+    static SAID: Mutex<Option<Said>> = Mutex::new(None);
+    let meta = std::fs::metadata(program).ok().filter(|m| m.is_file())?;
+    let file = (program.to_path_buf(), meta.len(), meta.modified().ok());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    said.get_or_insert_with(Said::new)
+        .entry(file)
+        .or_insert_with(|| {
+            let version = r"quickai-whisper (\d+\.\d+\.\d+)";
+            probe_version(program, &["--version"], version, PROBE_TIMEOUT)
+        })
+        .clone()
+}
+
+/// The release of quickai-whisper that is here in place of the one this QuickAI runs, if any.
+pub fn other_program() -> Option<String> {
+    SPEECH_PROGRAM.others_in(&program_bin()).pop().or_else(|| {
+        let name = format!("quickai-whisper{}", std::env::consts::EXE_SUFFIX);
+        crate::paths::speech_program_dirs()
+            .iter()
+            .find_map(|dir| says_version(&dir.join(&name)))
+            .filter(|v| v != SPEECH_PROGRAM.version)
+    })
 }
 
 /// The processor runs the avx2 build: AVX2, FMA, F16C and BMI2.
@@ -506,29 +552,15 @@ fn write_down_by(
     })
 }
 
-/// Why speech to text with `engine`'s models cannot work here: its program is not there.
+/// Why speech to text with `engine`'s models cannot work here: its program is not there, in the release this QuickAI runs.
 pub fn missing_for(engine: SpeechEngine) -> String {
-    match engine {
-        SpeechEngine::Whisper => missing(),
-        SpeechEngine::Omnilingual => "QuickAI's voice program (quickai-voice), which the Omnilingual model needs, is \
-                                      not on this computer: download the model again in Settings › Voice"
-            .into(),
-        SpeechEngine::Parakeet => "QuickAI's voice program (quickai-voice 0.6.0 or later), which Parakeet needs, is not \
-                                   on this computer: download the model again in Settings › Voice"
-            .into(),
-        SpeechEngine::Spotter => "QuickAI's voice program (quickai-voice), which listens for the wake word, is not \
-                                  on this computer: turn the wake word off and on in Settings › Voice"
-            .into(),
-    }
-}
-
-/// Why speech to text cannot work here: the program is not next to the app.
-pub fn missing() -> String {
+    let (what, program) = match engine {
+        SpeechEngine::Whisper => ("speech program", &SPEECH_PROGRAM),
+        _ => ("voice program", &VOICE_PROGRAM),
+    };
     format!(
-        "QuickAI's speech program (quickai-whisper{}) is not next to it. The packages of QuickAI carry it; a build of \
-         your own finds it in ~/.quickai/speech/bin, or where QUICKAI_WHISPER_BIN says (the program's releases are at \
-         github.com/everybodyai/quickai-whisper)",
-        std::env::consts::EXE_SUFFIX
+        "QuickAI's {what} ({} {}) is not on this computer. Settings › Voice downloads it.",
+        program.name, program.version
     )
 }
 
@@ -567,6 +599,39 @@ pub fn clean(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only the pinned quickai-whisper is run: beside the app or put in ~/.quickai/speech/bin by hand, one that says it
+    /// is another release, or says nothing, is not; one downloaded into its version's folder is.
+    #[cfg(unix)]
+    #[test]
+    fn only_the_pinned_quickai_whisper_is_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::testkit::scratch("whisper-strict");
+        let (beside, bin) = (dir.join("app"), dir.join("bin"));
+        std::fs::create_dir_all(&beside).unwrap();
+        let program = |path: &Path, says: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, format!("#!/bin/sh\necho '{says}'\n")).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let found = || program_in(&bin, std::slice::from_ref(&beside));
+        let here = beside.join("quickai-whisper");
+        assert_eq!(found(), None);
+        program(&here, "quickai-whisper 0.1.0 (whisper.cpp 1.8.3)");
+        assert_eq!(found(), None, "an older one");
+        program(&here, "hello, I am something else");
+        assert_eq!(found(), None, "one that does not say");
+        let pinned = SPEECH_PROGRAM.version;
+        program(
+            &here,
+            &format!("quickai-whisper {pinned} (whisper.cpp 1.8.3)"),
+        );
+        assert_eq!(found(), Some(here));
+        let came = bin.join(pinned).join("inner/quickai-whisper");
+        program(&came, "not asked");
+        assert_eq!(found(), Some(came));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn sounds_and_made_up_words_are_not_what_was_said() {
