@@ -6,6 +6,8 @@
 //!   aloud), and once when QuickAI starts, for what is turned on already. Not now leaves everything as it is; the next
 //!   use asks again.
 //! - Settings › Voice lists the same under the setting it belongs to, with Download beside it.
+//! - With voice off nothing is asked for and nothing is downloaded, whatever else is on; turned off while something is
+//!   asked for or coming, the request goes and the download ends.
 
 // without speech to text (feature `voice` off) what only hearing asks for is left unused, as in `talk`
 #![cfg_attr(not(feature = "voice"), allow(dead_code))]
@@ -196,6 +198,9 @@ impl App {
 
     /// Asks for what `uses` needs, when it is not all here (or shows that it is coming): true then.
     pub(super) fn asked_for(&mut self, uses: Uses, then: Then) -> bool {
+        if !self.talk.settings.enabled {
+            return false;
+        }
         let lacking = self.voice_needs(uses);
         if lacking.is_empty() {
             return false;
@@ -262,7 +267,7 @@ impl App {
                 if let Some(Card::Needs(request)) = self.talk.card.take() {
                     let wanted = request.wanted(&self.talk.settings);
                     self.fetch(wanted, request.then, ctx);
-                    self.talk.card = Some(Card::Fetching);
+                    self.talk.card = self.talk.fetch.is_some().then_some(Card::Fetching);
                 }
             }
         }
@@ -270,7 +275,7 @@ impl App {
 
     /// Downloads `needs`, which the person agreed to, in one download.
     pub(super) fn fetch(&mut self, needs: Vec<Need>, then: Then, ctx: &egui::Context) {
-        if self.talk.fetch.is_some() || needs.is_empty() {
+        if !self.talk.settings.enabled || self.talk.fetch.is_some() || needs.is_empty() {
             return;
         }
         let with = crate::downloader::FetchWith {
@@ -585,6 +590,31 @@ mod tests {
             app.poll_talk(&ctx);
             assert!(app.talk.card.is_none() && app.talk.fetch.is_none());
         }
+    }
+
+    /// With voice off nothing is asked for and nothing is downloaded: not at the start, not when something is used, and not
+    /// by a request that was still on the screen when it was turned off.
+    #[test]
+    fn with_voice_off_nothing_is_asked_for_or_downloaded() {
+        let mut app = app("needs-off");
+        let ctx = egui::Context::default();
+        app.talk.settings.enabled = false;
+        app.talk.settings.wake.enabled = true;
+        app.talk.settings.read_answers = true;
+        app.talk.settings.model = "omnilingual-large".into();
+        for _ in 0..3 {
+            app.poll_talk(&ctx);
+        }
+        assert!(!app.asked_for(Uses::WAKE, Then::Nothing));
+        assert!(app.talk.card.is_none() && app.talk.fetch.is_none());
+        app.talk.card = Some(Card::Needs(Request {
+            needs: vec![Need::VoiceProgram],
+            also: None,
+            then: Then::Nothing,
+        }));
+        app.answer_request(Answer::Download, &ctx);
+        assert!(app.talk.fetch.is_none(), "it downloads with voice off");
+        assert!(app.talk.card.is_none());
     }
 
     /// The voice the settings offer is not in what is asked for until it is ticked, and then with all that reads it.
