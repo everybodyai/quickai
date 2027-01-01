@@ -790,7 +790,7 @@ impl SpeechModel {
 /// The speech model Settings suggests for a language (by whisper's code) that neither Parakeet nor TinyASR knows and whisper
 /// writes poorly (not measured: whisper writes their neighbours poorly).
 ///
-/// For the languages TinyASR knows it is the choice after Parakeet (C249). Measured (2027-01) with Malayalam, words wrong in
+/// For the languages TinyASR knows it is the choice where Parakeet is not (C249). Measured (2027-01) with Malayalam, words wrong in
 /// a hundred: TinyASR 16 to 40, Omnilingual large 25 to 58, Omnilingual 36 to 70, Whisper base and small over 100. Its
 /// authors' measurements of the other languages (FLEURS and Common Voice) put it before Omnilingual in every one, and
 /// before Whisper but for `TURBO_AS_GOOD`.
@@ -800,77 +800,93 @@ pub const SUGGESTED: [(&str, &str); 3] = [
     ("sd", "omnilingual"),
 ];
 
-/// Of the languages Parakeet knows, those it writes with half the mistakes of Whisper large turbo or fewer (C241:
-/// Maltese 25 % of the words wrong to 72 %, Estonian 11 % to 23 %). In the others the two are about as good, or turbo
-/// is better (Greek, 14 % to 25 %).
-const TURBO_WRITES_POORLY: [&str; 2] = ["mt", "et"];
+/// Of the languages both Parakeet and TinyASR know, those TinyASR writes with fewer mistakes (C250, `tools/asr-trial`:
+/// 100 recordings of FLEURS and 100 of Common Voice in each language where it was not clear; words wrong in a hundred from
+/// 7 to 23 in Latvian, to 13 to 15 in Swedish). In Finnish, Hungarian and Romanian the two are as good, and it is Parakeet.
+pub const TINY_BEFORE_PARAKEET: [&str; 11] = [
+    "bg", "cs", "da", "el", "et", "hr", "lt", "lv", "sk", "sl", "sv",
+];
+
+/// Of the languages Parakeet is the choice for, those Whisper large turbo writes with more than twice its mistakes (C241:
+/// Maltese 72 % of the words wrong to 25 %). In the others the two are about as good.
+const TURBO_WRITES_POORLY: [&str; 1] = ["mt"];
 
 /// Of the languages TinyASR is the choice for, those Whisper large turbo writes about as well.
-const TURBO_AS_GOOD: [&str; 6] = ["id", "ja", "ko", "ms", "tr", "zh"];
+const TURBO_AS_GOOD: [&str; 8] = ["da", "id", "ja", "ko", "ms", "sv", "tr", "zh"];
 
 /// TinyASR's pack for `language`, when it knows it.
 pub fn tiny(language: Option<&str>) -> Option<&'static SpeechModel> {
     Some(super::tiny_packs::pack_for(language?)?.0)
 }
 
-/// The model used while the person has chosen none: Parakeet when it knows the language spoken, or when that is not known
-/// (C248), else TinyASR when it knows it (C249), else Whisper base.
-pub fn default_model(language: Option<&str>) -> &'static SpeechModel {
-    if language.is_none_or(languages::parakeet_hears) {
-        speech_model("parakeet")
-    } else {
-        tiny(language)
+/// The better of Parakeet and TinyASR for `language`, of those that know it (C250); Parakeet, which tells the language
+/// itself, when it is not known (C248).
+fn better_of_the_two(language: Option<&str>) -> Option<&'static SpeechModel> {
+    match language {
+        Some(l) if !languages::parakeet_hears(l) || TINY_BEFORE_PARAKEET.contains(&l) => {
+            tiny(language)
+        }
+        _ => speech_model("parakeet"),
     }
-    .unwrap_or(&SPEECH_MODELS[0])
 }
 
-/// The model recommended for `language`, as the list of models marks it: Parakeet for the languages it knows, else TinyASR
-/// for those it knows, else the one `SUGGESTED` names, else Omnilingual for those whisper does not know; `None` where
-/// nothing was measured to be better.
+/// The model used while the person has chosen none: the better of Parakeet and TinyASR, else Whisper base.
+pub fn default_model(language: Option<&str>) -> &'static SpeechModel {
+    better_of_the_two(language).unwrap_or(&SPEECH_MODELS[0])
+}
+
+/// The model recommended for `language`, as the list of models marks it: the better of Parakeet and TinyASR, else the one
+/// `SUGGESTED` names, else Omnilingual for those whisper does not know; `None` where nothing was measured to be better.
 pub fn recommended(language: Option<&str>) -> Option<&'static SpeechModel> {
-    let Some(code) = language else {
-        return speech_model("parakeet");
-    };
-    if languages::parakeet_hears(code) {
-        return speech_model("parakeet");
-    }
-    tiny(language).or_else(|| match SUGGESTED.iter().find(|(c, _)| *c == code) {
-        Some((_, id)) => speech_model(id),
-        None if languages::language(code).is_some_and(|l| !l.whisper) => {
-            speech_model("omnilingual")
+    better_of_the_two(language).or_else(|| {
+        let code = language?;
+        match SUGGESTED.iter().find(|(c, _)| *c == code) {
+            Some((_, id)) => speech_model(id),
+            None if languages::language(code).is_some_and(|l| !l.whisper) => {
+                speech_model("omnilingual")
+            }
+            None => None,
         }
-        None => None,
     })
 }
 
-/// The models the Settings offer for `language`, in the order they are preferred (C249): Parakeet, TinyASR when it knows the
-/// language, then Whisper's and Omnilingual's.
+/// The models the Settings offer for `language`, in the order they are preferred: the better of Parakeet and TinyASR, the
+/// other of them (TinyASR only when it knows the language), then Whisper's and Omnilingual's.
 pub fn offered(language: Option<&str>) -> Vec<&'static SpeechModel> {
-    speech_model("parakeet")
+    let mut all: Vec<&'static SpeechModel> = better_of_the_two(language)
         .into_iter()
+        .chain(speech_model("parakeet"))
         .chain(tiny(language))
-        .chain(SPEECH_MODELS.iter().filter(|m| m.id != "parakeet"))
-        .collect()
+        .chain(&SPEECH_MODELS)
+        .collect();
+    let mut seen: Vec<&str> = Vec::new();
+    all.retain(|m| {
+        !seen.contains(&m.id) && {
+            seen.push(m.id);
+            true
+        }
+    });
+    all
 }
 
-/// The model suggested for `language`, when one is, and `current` is a poorer choice for it: for a language Parakeet knows,
-/// Parakeet over all but TinyASR and Whisper large turbo (`TURBO_WRITES_POORLY`); else for one TinyASR knows, TinyASR over
-/// all but Whisper large turbo where that is as good (`TURBO_AS_GOOD`); else for a language whisper does not know
-/// (`languages::Language::whisper`) or writes poorly (`SUGGESTED`), Omnilingual over Whisper and Parakeet; else, with
-/// Parakeet in use for a language it does not know, Whisper small.
+/// The model suggested for `language`, when one is, and `current` is a poorer choice for it. Where Parakeet is the better of
+/// the two, it is suggested over all but TinyASR, which is small and about as good, and Whisper large turbo
+/// (`TURBO_WRITES_POORLY`); where TinyASR is, over all but Whisper large turbo where that is as good (`TURBO_AS_GOOD`).
+/// Else for a language whisper does not know (`languages::Language::whisper`) or writes poorly (`SUGGESTED`), Omnilingual
+/// over Whisper and Parakeet; else, with Parakeet in use for a language it does not know, Whisper small.
 pub fn suggestion(language: &str, current: &SpeechModel) -> Option<&'static SpeechModel> {
     use SpeechEngine::{Parakeet, Tiny, Whisper};
-    if languages::parakeet_hears(language) {
-        let poorer = match current.engine {
-            Parakeet | Tiny => false,
-            _ => current.id != "turbo" || TURBO_WRITES_POORLY.contains(&language),
-        };
-        return speech_model("parakeet").filter(|_| poorer);
-    }
-    if let Some(pack) = tiny(Some(language)) {
-        let as_good =
-            current.engine == Tiny || (current.id == "turbo" && TURBO_AS_GOOD.contains(&language));
-        return (!as_good).then_some(pack);
+    if let Some(best) = better_of_the_two(Some(language)) {
+        let turbo = current.id == "turbo";
+        let as_good = current.engine == Tiny
+            || match best.engine {
+                Parakeet => {
+                    current.engine == Parakeet
+                        || (turbo && !TURBO_WRITES_POORLY.contains(&language))
+                }
+                _ => turbo && TURBO_AS_GOOD.contains(&language),
+            };
+        return (!as_good).then_some(best);
     }
     // Parakeet writes a language it does not know as one it does
     let deaf = current.engine == Parakeet;
@@ -996,9 +1012,13 @@ mod tests {
     #[test]
     fn p3_i96_parakeet_is_suggested_for_the_languages_it_knows_and_another_for_the_rest() {
         let model = |id| speech_model(id).unwrap();
-        // Parakeet for the languages it knows, over all but TinyASR, and Whisper large turbo but in two languages
+        // Parakeet for the languages it knows and writes better than TinyASR, over all but TinyASR, and Whisper large turbo
+        // but in Maltese
         for code in languages::PARAKEET {
             assert!(languages::whisper_hears(code), "{code}");
+            if TINY_BEFORE_PARAKEET.contains(&code) {
+                continue;
+            }
             for (current, better) in [
                 ("base", Some("parakeet")),
                 ("small", Some("parakeet")),
@@ -1061,16 +1081,29 @@ mod tests {
         assert!(words("ne", "base").ends_with("should be more accurate than Whisper base."));
     }
 
-    /// C249: TinyASR is the choice for the languages it knows and Parakeet does not, over everything but Whisper large turbo
-    /// where that is as good; the other models come after it.
+    /// C249, C250: TinyASR is the choice for the languages it knows and Parakeet does not, or that it writes better, over
+    /// everything but Whisper large turbo where that is as good; the other models come after it.
     #[test]
     fn p3_i113_tinyasr_is_the_choice_after_parakeet() {
         let after: Vec<&str> = languages::LANGUAGES
             .iter()
             .map(|l| l.code)
-            .filter(|c| languages::tiny_hears(c) && !languages::parakeet_hears(c))
+            .filter(|c| {
+                languages::tiny_hears(c)
+                    && (!languages::parakeet_hears(c) || TINY_BEFORE_PARAKEET.contains(c))
+            })
             .collect();
-        assert_eq!(after.len(), 51, "{after:?}");
+        assert_eq!(after.len(), 51 + TINY_BEFORE_PARAKEET.len(), "{after:?}");
+        for code in TINY_BEFORE_PARAKEET {
+            assert!(languages::parakeet_hears(code) && languages::tiny_hears(code));
+            assert_eq!(offered(Some(code))[0].id, TINY);
+            let parakeet = speech_model("parakeet").unwrap();
+            let words = suggestion_words(code, parakeet, tiny(Some(code)).unwrap());
+            assert!(
+                words.ends_with(") is more accurate than Parakeet Ultra."),
+                "{words}"
+            );
+        }
         for code in after {
             assert_eq!(default_model(Some(code)).engine, SpeechEngine::Tiny);
             assert_eq!(recommended(Some(code)).unwrap().id, TINY, "{code}");
@@ -1086,10 +1119,11 @@ mod tests {
         }
         // the list: the preferred first, TinyASR only where it knows the language
         let ids = |l| offered(l).iter().map(|m| m.id).collect::<Vec<_>>();
-        assert_eq!(ids(Some("ml"))[..3], ["parakeet", TINY, "base"]);
+        assert_eq!(ids(Some("ml"))[..3], [TINY, "parakeet", "base"]);
         assert_eq!(ids(Some("en"))[..3], ["parakeet", TINY, "base"]);
         assert_eq!(ids(Some("zu"))[..2], ["parakeet", "base"]);
         assert_eq!(ids(None).len(), SPEECH_MODELS.len());
+        assert_eq!(ids(Some("ml")).len(), SPEECH_MODELS.len() + 1);
         // chosen, it follows the language, and gives way to the default where it does not know it; it stays chosen
         let mut s = VoiceSettings {
             model: Some(TINY.into()),
@@ -1124,7 +1158,8 @@ mod tests {
     #[test]
     fn p3_i110_parakeet_is_the_default_for_the_languages_it_knows() {
         for l in languages::LANGUAGES.iter() {
-            let id = if languages::parakeet_hears(l.code) {
+            let id = if languages::parakeet_hears(l.code) && !TINY_BEFORE_PARAKEET.contains(&l.code)
+            {
                 "parakeet"
             } else if languages::tiny_hears(l.code) {
                 TINY
@@ -1170,7 +1205,8 @@ mod tests {
         }
         for code in TURBO_AS_GOOD {
             assert!(
-                languages::tiny_hears(code) && !languages::parakeet_hears(code),
+                languages::tiny_hears(code)
+                    && (!languages::parakeet_hears(code) || TINY_BEFORE_PARAKEET.contains(&code)),
                 "{code}"
             );
         }

@@ -81,6 +81,32 @@ In the others:
 
 Uzbek is written in the alphabet that is official from April 2027 (ş, ç, ö, ğ for sh, ch, oʻ, gʻ), which is not counted as wrong.
 
+## The better of the two
+
+`better.py`: 100 recordings of FLEURS and 100 of Common Voice 17 in each language both know and where it was not clear which is better, words wrong in
+percent. In the nine others (English, Dutch, French, German, Italian, Portuguese, Russian, Spanish, Ukrainian) Parakeet is ahead above and in TinyASR's own
+figures; Maltese TinyASR does not know. QuickAI goes by this (C250), and keeps Parakeet where the two are level.
+
+| | FLEURS: TinyASR | Parakeet | Common Voice: TinyASR | Parakeet | Both: TinyASR | Parakeet | How sure that TinyASR is better | In QuickAI |
+|---|---|---|---|---|---|---|---|---|
+| pl | 7.9 | 7.0 | 6.8 | 2.2 | 7.4 | 4.6 | 0.0 % | Parakeet |
+| cs | 7.6 | 9.7 | 6.5 | 6.9 | 7.1 | 8.3 | 97.2 % | TinyASR |
+| sk | 5.4 | 7.4 | 7.9 | 8.5 | 6.6 | 8.0 | 92.7 % | TinyASR |
+| sv | 14.2 | 13.8 | 12.6 | 17.0 | 13.4 | 15.4 | 97.0 % | TinyASR |
+| da | 14.2 | 16.0 | 9.9 | 15.4 | 12.0 | 15.7 | 100.0 % | TinyASR |
+| ro | 11.1 | 10.7 | 8.4 | 9.7 | 9.7 | 10.2 | 77.0 % | Parakeet |
+| hu | 13.6 | 14.5 | 9.5 | 7.8 | 11.6 | 11.1 | 29.2 % | Parakeet |
+| fi | 8.7 | 11.8 | 12.5 | 9.3 | 10.6 | 10.6 | 47.6 % | Parakeet |
+| et | 10.9 | 14.4 | 12.4 | 18.0 | 11.6 | 16.2 | 100.0 % | TinyASR |
+| el | 11.1 | 24.9 | 9.2 | 17.9 | 10.1 | 21.4 | 100.0 % | TinyASR |
+| bg | 8.8 | 10.7 | 10.9 | 14.7 | 9.8 | 12.7 | 100.0 % | TinyASR |
+| hr | 8.1 | 12.0 | – | – | 8.1 | 12.0 | 100.0 % | TinyASR |
+| sl | 12.5 | 22.5 | 5.7 | 29.7 | 9.1 | 26.1 | 100.0 % | TinyASR |
+| lt | 11.1 | 18.8 | 9.9 | 13.3 | 10.5 | 16.0 | 100.0 % | TinyASR |
+| lv | 7.4 | 20.0 | 7.1 | 26.1 | 7.3 | 23.1 | 100.0 % | TinyASR |
+
+Both are made to be good at sets like these, and neither was heard with a real microphone.
+
 ## Noticed
 
 - For silence, hiss, hum and clicks TinyASR, Parakeet and Omnilingual write nothing; Whisper base makes up sentences (`extra.py`).

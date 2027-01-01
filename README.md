@@ -209,12 +209,12 @@ readable by your user account alone, as are the tries; QuickAI makes older ones 
 **Forget it**. Learning uses QuickAI's voice program; if it is not on your computer in the
 version QuickAI needs, the button says what will be downloaded before you press it.
 
-All processing happens on your computer, on the processor. By default, QuickAI uses **Parakeet Ultra** (672 MB) for
-English and 24 other European languages, **TinyASR** (30 to 40 MB) for 51 more, such as Hindi, Malayalam, Arabic,
-Chinese and Japanese, and **Whisper base** (82 MB) for the others; it goes by the language you select, or by your
-system's. The bundled packages include Parakeet Ultra and Whisper base; otherwise QuickAI asks to download the one you
-need on first use. If an earlier version of QuickAI downloaded Whisper base, QuickAI offers the better model once, and
-continues with Whisper base if you choose **Not now**. Each version of QuickAI runs one version of its voice programs.
+All processing happens on your computer, on the processor. By default, QuickAI uses the speech model that
+made the fewest mistakes in your language: **Parakeet Ultra** (672 MB) for English and 13 other European languages,
+**TinyASR** (30 to 40 MB) for 62 more, such as Hindi, Malayalam, Arabic, Chinese, Greek and Swedish, and **Whisper
+base** (82 MB) for the others; it goes by the language you select, or by your system's. The bundled packages include Parakeet Ultra and Whisper base; otherwise QuickAI asks to download the one you
+need on first use. If a model is already on your computer and another is better for your language, QuickAI
+offers the better one once, and continues with the one you have if you choose **Not now**. Each version of QuickAI runs one version of its voice programs.
 After an update, QuickAI lists what your voice features need, with its size, in a single request, and downloads it only
 when you agree. **Settings → Voice** lets you set the language you speak, choose another speech model, and have every
 response read aloud, which is off by default.
@@ -225,7 +225,7 @@ response read aloud, which is off by default.
 - **TinyASR** (Telegram's [TinyASR](https://github.com/dkaraush/tinyasr)) hears 75 languages, in packs of one to seven
   languages each; QuickAI downloads the pack of your language. It is quick, uses little memory (about 130 MB), and writes
   capitals, where the language has them, and punctuation. It listens for one language, so select yours if it is not your
-  system's. For a language of Parakeet Ultra it is the small alternative.
+  system's. For the languages where Parakeet Ultra is the default, it is the small alternative.
 - **Whisper** (base, small and large turbo) hears 100 languages.
 - **Omnilingual** (Meta's Omnilingual ASR, 1600 languages; 366 MB, or 1.0 GB for the large one) is for languages that
   none of the others knows. It writes without capitals or punctuation.

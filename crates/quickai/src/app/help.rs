@@ -400,9 +400,9 @@ const PAGES: &[Page] = &[
                  model where there is one.",
             ),
             step(
-                "QuickAI recognizes speech with **Parakeet Ultra** (672 MB) if you speak English or one of 24 other \
-                 European languages, with **TinyASR** (30 to 40 MB) for 51 more, such as Hindi, Malayalam, Arabic and \
-                 Chinese, and with **Whisper base** (82 MB) otherwise. On first use, it asks to download \
+                "QuickAI recognizes speech with **Parakeet Ultra** (672 MB) if you speak English or one of 13 other \
+                 European languages, with **TinyASR** (30 to 40 MB) for 62 more, such as Hindi, Malayalam, Arabic and \
+                 Greek, and with **Whisper base** (82 MB) otherwise. On first use, it asks to download \
                  the model, unless your package already includes it. After an update it may ask again, once, for newer voice programs or voices; \
                  nothing is downloaded until you agree. In **Speech model** you can choose another: the one recommended for your \
                  language is marked. **TinyASR** listens for one language, so select yours if it is not your \
