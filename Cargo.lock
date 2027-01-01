@@ -3424,6 +3424,7 @@ dependencies = [
  "sysinfo",
  "tar",
  "tiny_http",
+ "tinyasr",
  "ureq",
  "windows-sys 0.61.2",
  "zip",
@@ -4353,6 +4354,10 @@ dependencies = [
  "httpdate",
  "log",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

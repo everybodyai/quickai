@@ -1,6 +1,6 @@
 # TinyASR beside QuickAI's speech models
 
-A trial of 2027-01-01, not a part of QuickAI. [TinyASR](https://github.com/dkaraush/tinyasr) (Telegram; Apache-2.0) is a speech
+A trial of 2027-01-01; TinyASR became a part of QuickAI after it (C249, `vendor/tinyasr`), and this is what it was measured with. [TinyASR](https://github.com/dkaraush/tinyasr) (Telegram; Apache-2.0) is a speech
 recognition library in Rust with models of 30 to 38 MB for 75 languages. The question: is it worth having, for English and for
 Malayalam?
 
@@ -43,18 +43,58 @@ often a matter of taste: the letters say more.
 
 The computer was in use by others meanwhile, so the times are about right, not exact.
 
+## Every language
+
+The first 25 sentences of FLEURS in each, share of the words wrong in percent (`*`: of the letters, where words are not
+spaced). With so few, two or three points are chance. It is near TinyASR's own figures throughout, so each language has the
+right pack and code (`languages.py`). Not among them: Albanian, Bashkir, Kurmanji, Nynorsk, Sinhala, Tatar and Turkmen.
+
+Beside Parakeet Ultra, in the languages it knows (**TinyASR better**):
+
+| | en | ru | uk | es | it | pt | fr | de | pl | cs | sk | nl |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| TinyASR | 7.4 | 8.5 | 7.0 | 3.4 | 3.4 | 5.6 | 7.9 | 7.7 | **6.6** | **9.2** | **5.4** | 12.6 |
+| Parakeet | 5.2 | 7.5 | 5.7 | 2.1 | 1.3 | 3.6 | 5.0 | 3.5 | 7.3 | 10.8 | 6.7 | 7.4 |
+
+| | sv | da | ro | hu | fi | et | el | bg | hr | sl | lt | lv |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| TinyASR | 17.4 | **13.5** | 12.2 | 14.6 | 11.7 | **9.0** | **9.6** | **6.1** | **7.3** | **13.8** | **12.1** | **7.0** |
+| Parakeet | 16.7 | 14.9 | 10.0 | 12.5 | 11.3 | 13.4 | 25.2 | 8.4 | 11.1 | 19.7 | 21.4 | 20.0 |
+
+In the others:
+
+| | no | is | af | sr | bs | mk | be | hi | mr | ur | bn | gu |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| TinyASR | 9.4 | 9.3 | 14.6 | 7.1 | 6.9 | 6.7 | 11.5 | 10.0 | 18.5 | 15.5 | 12.9 | 18.2 |
+
+| | pa | or | as | ta | te | kn | ml | zh | ja | yue | ko | ar |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| TinyASR | 18.6 | 24.1 | 19.9 | 27.0 | 17.8 | 20.3 | 18.6 | 10.0* | 7.3* | 7.8* | 12.6 | 12.5 |
+
+| | fa | am | ckb | he | id | ms | vi | th | lo | my | km | tr |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| TinyASR | 8.7 | 19.0 | 33.3 | 25.2 | 5.1 | 9.5 | 6.6 | 9.2* | 14.1* | 7.0* | 7.1* | 7.4 |
+
+| | az | uz | kk | ky | tg | mn | ka | hy |
+|---|---|---|---|---|---|---|---|---|
+| TinyASR | 9.4 | 10.3 | 8.4 | 9.9 | 8.6 | 9.1 | 12.6 | 12.8 |
+
+Uzbek is written in the alphabet that is official from April 2027 (ş, ç, ö, ğ for sh, ch, oʻ, gʻ), which is not counted as wrong.
+
 ## Noticed
 
 - For silence, hiss, hum and clicks TinyASR, Parakeet and Omnilingual write nothing; Whisper base makes up sentences (`extra.py`).
 - TinyASR writes full stops, commas and figures in Malayalam ("6:30-നും"); Omnilingual writes neither stops nor commas and garbles figures. It writes some
   English words in Latin letters ("ATM", "State Bank of India"), which counts as wrong here though a person may prefer it.
-- **88 to 99 in 100 of its Malayalam answers end in a stray `'`.** It would have to be taken off.
+- **88 to 99 in 100 of its Malayalam answers end in a stray `'`**, and most in Tamil, Telugu and Kannada; in no other language. QuickAI takes it off.
 - It must be told the language. Its own language detector (4 MB) was not tried.
 - Its live dictation is as accurate as the pass over a recording, but took 11 to 13 times as long here (handed 100 ms at a time).
 - Its own benchmark has the same order: in FLEURS English 7.8 to Parakeet v3's 4.9, Malayalam 18.7 to the small Omnilingual's 36.7.
 - The library is weeks old: no release on GitHub, and the 0.1.0 of crates.io is older than what this uses.
 
-Not tried: a real microphone, names of one's own, long recordings, other languages, Windows and Mac.
+- A recording of ten minutes took 11 s and 200 MB of memory.
+
+Not tried: a real microphone, names of one's own, Windows and Mac.
 
 ## Again
 

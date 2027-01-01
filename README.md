@@ -209,27 +209,34 @@ readable by your user account alone, as are the tries; QuickAI makes older ones 
 **Forget it**. Learning uses QuickAI's voice program; if it is not on your computer in the
 version QuickAI needs, the button says what will be downloaded before you press it.
 
-All processing happens on your computer: [quickai-whisper](https://github.com/everybodyai/quickai-whisper), built on
-[whisper.cpp](https://github.com/ggml-org/whisper.cpp), or [quickai-voice](https://github.com/everybodyai/quickai-voice)
-transcribes your speech on the processor. By default, QuickAI uses **Parakeet Ultra** (672 MB) for English and 24 other
-European languages, and **Whisper base** (82 MB) for the others; it goes by the language you select, or by your system's.
-Both are included in the bundled packages; otherwise QuickAI asks to download the one you need on first use. If an
-earlier version of QuickAI downloaded Whisper base, QuickAI offers Parakeet Ultra once, and continues with Whisper base
-if you choose **Not now**. Each version of QuickAI
-runs one version of its voice programs. After an update, QuickAI lists what your voice features need, with its size, in
-a single request, and downloads it only when you agree. **Settings → Voice** lets you set
-the language you speak, choose another speech model, and have every response read aloud, which is off by default.
-Parakeet Ultra (NVIDIA's Parakeet, trained further by Moondream) is more accurate than Whisper base and small, also with
-people talking nearby, and quicker. It recognizes the language by itself and writes only the 25 it knows. It
-uses about 1 GB of memory, more for a long recording. A speech model is loaded when you begin to talk and unloaded
-after ten minutes without use. For Urdu and most Indian languages, such as Malayalam, Tamil and
-Bengali, choose **Omnilingual** (Meta's Omnilingual ASR, 1600 languages, 366 MB, downloaded on request), and for Arabic
-and Persian **Omnilingual large** (1.0 GB): Whisper often writes these languages less accurately, in another script or
-as made-up words. For Hindi, **Whisper small** is the most accurate, since Omnilingual often writes Hindi in Urdu's
-script. When you select your language, Settings suggests a more accurate model where there is one. Omnilingual writes
-without capitals or punctuation. The lists of languages are grouped by region, with English first and the most widely
-spoken languages after it, and can be searched by a language's name in English or in itself; Whisper hears 100 of the
-135 languages listed, Parakeet Ultra 25, and Omnilingual all of them.
+All processing happens on your computer, on the processor. By default, QuickAI uses **Parakeet Ultra** (672 MB) for
+English and 24 other European languages, **TinyASR** (30 to 40 MB) for 51 more, such as Hindi, Malayalam, Arabic,
+Chinese and Japanese, and **Whisper base** (82 MB) for the others; it goes by the language you select, or by your
+system's. The bundled packages include Parakeet Ultra and Whisper base; otherwise QuickAI asks to download the one you
+need on first use. If an earlier version of QuickAI downloaded Whisper base, QuickAI offers the better model once, and
+continues with Whisper base if you choose **Not now**. Each version of QuickAI runs one version of its voice programs.
+After an update, QuickAI lists what your voice features need, with its size, in a single request, and downloads it only
+when you agree. **Settings → Voice** lets you set the language you speak, choose another speech model, and have every
+response read aloud, which is off by default.
+
+- **Parakeet Ultra** (NVIDIA's Parakeet, trained further by Moondream) is more accurate than Whisper base and small,
+  also with people talking nearby, and quicker. It recognizes the language by itself and writes only the 25 it knows. It
+  uses about 1 GB of memory, more for a long recording.
+- **TinyASR** (Telegram's [TinyASR](https://github.com/dkaraush/tinyasr)) hears 75 languages, in packs of one to seven
+  languages each; QuickAI downloads the pack of your language. It is quick, uses little memory (about 130 MB), and writes
+  capitals, where the language has them, and punctuation. It listens for one language, so select yours if it is not your
+  system's. For a language of Parakeet Ultra it is the small alternative.
+- **Whisper** (base, small and large turbo) hears 100 languages.
+- **Omnilingual** (Meta's Omnilingual ASR, 1600 languages; 366 MB, or 1.0 GB for the large one) is for languages that
+  none of the others knows. It writes without capitals or punctuation.
+
+A speech model is loaded when you begin to talk and unloaded after ten minutes without use. When you select your
+language, Settings suggests a more accurate model where there is one. TinyASR runs in QuickAI itself; the others are run
+by [quickai-whisper](https://github.com/everybodyai/quickai-whisper), built on
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp), and
+[quickai-voice](https://github.com/everybodyai/quickai-voice). The lists of languages are grouped by region, with
+English first and the most widely spoken languages after it, and can be searched by a language's name in English or in
+itself.
 
 QuickAI does not include a voice for reading aloud. In **Settings → Voice**, **Read in** sets the language responses
 are read in (English unless you choose another), and **Voice** offers the voices for it, each downloaded on request:

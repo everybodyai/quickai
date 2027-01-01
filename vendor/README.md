@@ -1,4 +1,4 @@
-# Changed copies of libraries
+# Copies of libraries
 
 ## winit
 
@@ -87,3 +87,30 @@ was. When a newer winit takes dropped files on Wayland by itself, this change ca
 The copy can go once neither change is needed: winit gains a setting to leave the protocol out (or KDE relicenses
 `blur.xml`), a window the compositor does not draw no longer holds back the others, and winit takes dropped files on
 Wayland.
+
+## tinyasr
+
+`vendor/tinyasr` is [TinyASR](https://github.com/dkaraush/tinyasr) (Apache License 2.0, `tinyasr/LICENSE`) at commit
+`82df8aaa266baacd80f54f80459028dd24e55b31` (2027-01-01, version 10 of its models), the library that writes down what is
+said in 75 languages (C249). It is Rust alone, without dependencies, a build script or any use of the network.
+
+### Why a copy
+
+The release on crates.io (0.1.0) is older than the models and does not read them, and the repository holds over 1 GB of
+models and recordings, which every build would download.
+
+### What was done
+
+Only `src`, `Cargo.toml` and `LICENSE` are here, and the code is as published. In `Cargo.toml`:
+
+- `crate-type` has no `staticlib`, which is for programs in C;
+- the warning about a field nothing reads is off, and the library's own release profile, which Cargo ignores here, is out.
+
+### When TinyASR moves on
+
+1. `git clone --filter=blob:none --no-checkout https://github.com/dkaraush/tinyasr`, then a sparse checkout of `src`,
+   `Cargo.toml` and `LICENSE`: a plain clone downloads all the models.
+2. Replace the copy, make the changes above again, and note the commit here.
+3. If `tinyasr::version()` changed, take the packs of the same version: the commit, sizes and hashes in
+   `crates/quickai-runtime/src/voice/tiny_packs.rs`. An old pack may not load with a new library.
+4. `tools/asr-trial/languages.py` writes down recordings in each language and says how many words are wrong.

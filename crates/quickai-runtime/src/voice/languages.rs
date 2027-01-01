@@ -2,7 +2,8 @@
 //! Voice lists them by region, with the most widely spoken first, so that a language is found in two clicks or by
 //! typing a few letters of its name in English or in itself.
 //!
-//! Whisper hears 100 of them (`Language::whisper`), Parakeet 25 (`parakeet_hears`); Omnilingual hears them all.
+//! Whisper hears 100 of them (`Language::whisper`), Parakeet 25 (`parakeet_hears`), TinyASR 75 (`tiny_hears`);
+//! Omnilingual hears them all.
 
 /// A part of the world: a group of the lists of languages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -323,6 +324,27 @@ fn locale() -> Option<String> {
     said
 }
 
+/// The system's locale is one where Chinese is written in traditional characters: Taiwan, Hong Kong, Macau.
+pub fn system_writes_traditional() -> bool {
+    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| locale().is_some_and(|l| traditional(&l)))
+}
+
+fn traditional(locale: &str) -> bool {
+    let mut parts = locale.split(['_', '-', '.', '@']);
+    parts.next().is_some_and(|l| l.eq_ignore_ascii_case("zh"))
+        && parts.any(|p| {
+            ["Hant", "TW", "HK", "MO"]
+                .iter()
+                .any(|t| p.eq_ignore_ascii_case(t))
+        })
+}
+
+/// TinyASR is used for the language of `code` (`tiny_packs`).
+pub fn tiny_hears(code: &str) -> bool {
+    super::tiny_packs::pack_for(code).is_some()
+}
+
 /// Parakeet hears the language of `code`.
 pub fn parakeet_hears(code: &str) -> bool {
     PARAKEET.contains(&code)
@@ -489,6 +511,23 @@ mod tests {
         assert!(language("fr").unwrap().matches(&folded("francais")));
         assert_eq!(name("ml"), "Malayalam");
         assert_eq!(name("xx"), "xx");
+    }
+
+    #[test]
+    fn traditional_characters_are_for_the_places_that_write_them() {
+        for l in ["zh_TW.UTF-8", "zh-HK", "zh-Hant-TW", "zh-Hant", "zh_MO"] {
+            assert!(traditional(l), "{l}");
+        }
+        for l in [
+            "zh_CN.UTF-8",
+            "zh-Hans-CN",
+            "zh",
+            "en_HK",
+            "ja_JP.UTF-8",
+            "C",
+        ] {
+            assert!(!traditional(l), "{l}");
+        }
     }
 
     #[test]

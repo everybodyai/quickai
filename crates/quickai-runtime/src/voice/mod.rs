@@ -4,7 +4,8 @@
 //! - `capture`: the microphone, as 16 kHz mono samples. ALSA (loaded when first used) on Linux, cpal elsewhere, or a
 //!   recording played in its place for tests (`QUICKAI_FAKE_MIC`).
 //! - `vad`: when someone is talking, and when they stopped: hands-free and "send when I stop talking".
-//! - `transcribe`: the speech program quickai-whisper (whisper.cpp), run beside the app (feature `voice`).
+//! - `transcribe`: what was said, written down by quickai-whisper (whisper.cpp) or quickai-voice, run beside the app, or
+//!   by TinyASR in the app itself (`tiny`, its packs `tiny_packs`; feature `voice`).
 //! - `speak`: reading aloud with a voice the person installed (never a robotic one of the system's), a sentence at a
 //!   time, so that the one being read can be shown.
 //! - `spoken`: what a model wrote, made into what should be heard, and cut into sentences, also as it streams in.
@@ -27,6 +28,8 @@ pub mod clean;
 #[cfg(feature = "voice")]
 pub mod standby;
 #[cfg(feature = "voice")]
+mod tiny;
+#[cfg(feature = "voice")]
 pub mod transcribe;
 #[cfg(feature = "voice")]
 pub mod vad;
@@ -44,6 +47,7 @@ pub mod needs;
 pub mod settings;
 pub mod speak;
 pub mod spoken;
+pub mod tiny_packs;
 pub mod voices;
 pub mod wake_word;
 

@@ -116,7 +116,7 @@ fn wanted(settings: &VoiceSettings, uses: Uses) -> Vec<Need> {
     let (mut programs, mut models) = (Vec::new(), Vec::new());
     if uses.hear || uses.wake {
         let model = settings.speech_model();
-        programs.push(Need::program_of(model.engine));
+        programs.extend(Need::program_of(model.engine));
         models.push(Need::Speech(model));
     }
     if uses.wake {
@@ -189,11 +189,14 @@ const SPEECH: &str = "speech";
 const VOICE: &str = "voice/downloads";
 
 impl Need {
-    /// The program that runs the speech models of `engine`.
-    pub fn program_of(engine: SpeechEngine) -> Need {
+    /// The program that runs the speech models of `engine`; `None` for TinyASR, which QuickAI runs itself (C249).
+    pub fn program_of(engine: SpeechEngine) -> Option<Need> {
         match engine {
-            SpeechEngine::Whisper => Need::SpeechProgram,
-            _ => Need::VoiceProgram,
+            SpeechEngine::Whisper => Some(Need::SpeechProgram),
+            SpeechEngine::Omnilingual | SpeechEngine::Parakeet | SpeechEngine::Spotter => {
+                Some(Need::VoiceProgram)
+            }
+            SpeechEngine::Tiny => None,
         }
     }
 
@@ -238,6 +241,9 @@ impl Need {
             Need::SpeechProgram => "quickai-whisper",
             Need::Speech(model) if model.engine == SpeechEngine::Spotter => {
                 "listens for the wake word"
+            }
+            Need::Speech(model) if model.engine == SpeechEngine::Tiny => {
+                return format!("writes down what you say in {}", model.about)
             }
             Need::Speech(_) => "writes down what you say",
             Need::Voice(_) => "reads answers aloud",
@@ -306,9 +312,16 @@ impl Need {
                     }
                     _ => SPEECH.to_string(),
                 };
+                // (TinyASR's packs share a file, which the first one brought)
+                let shared = |name: &str, bytes: u64| {
+                    model.engine == SpeechEngine::Tiny
+                        && std::fs::metadata(model.dir_in(&paths::user_speech_dir()).join(name))
+                            .is_ok_and(|m| m.len() == bytes)
+                };
                 model
                     .downloads()
                     .into_iter()
+                    .filter(|(_, name, bytes, _)| !shared(name, *bytes))
                     .map(|(url, name, bytes, sha256)| {
                         piece(place.clone(), url, name, bytes, sha256)
                     })
@@ -430,6 +443,23 @@ mod tests {
                 Need::Speech(&WAKE_MODEL)
             ]
         );
+        // TinyASR needs no program, and its pack is the one of the language spoken
+        let mut tiny = settings("tinyasr", Reader::None, false);
+        tiny.language = Some("ml".into());
+        let all = wanted(&tiny, Uses::HEAR);
+        assert!(
+            matches!(all[..], [Need::Speech(m)] if m.files[0].name == "ta-te-kn-ml.tzf.gz"),
+            "{all:?}"
+        );
+        assert_eq!(
+            all[0].about(),
+            "writes down what you say in Tamil, Telugu, Kannada and Malayalam"
+        );
+        let piece = &all[0].pieces()[0];
+        assert_eq!(piece.place.as_deref(), Some("speech/tinyasr"));
+        assert!(piece
+            .url
+            .ends_with("/688bb321efd4609a4ff1378647faba0a6ce4e48e/models/ta-te-kn-ml.tzf.gz"));
         let own = settings("base", Reader::Program("say".into()), false);
         assert!(wanted(&own, Uses::READ).is_empty());
     }
@@ -448,7 +478,12 @@ mod tests {
         assert!(keeps_base_where(&s, has(&["base"])));
         assert!(!keeps_base_where(&s, has(&["base", "parakeet"])));
         assert!(!keeps_base_where(&s, has(&["small"])));
+        // in a language Parakeet does not know it is TinyASR that is offered (C249)
         s.language = Some("ja".into());
+        assert_eq!(s.speech_model().id, "tinyasr");
+        assert!(keeps_base_where(&s, has(&["base", "parakeet"])));
+        assert!(!keeps_base_where(&s, has(&["base", "tinyasr"])));
+        s.language = Some("sw".into());
         assert_eq!(s.speech_model(), base);
         assert!(!keeps_base_where(&s, has(&["base"])));
     }
@@ -474,6 +509,7 @@ mod tests {
         ]
         .into_iter()
         .chain(SPEECH_MODELS.iter().map(Need::Speech))
+        .chain(super::super::tiny_packs::PACKS.iter().map(Need::Speech))
         .chain(voices::VOICE_PACKS.iter().map(Need::Voice));
         for need in all {
             let pieces = need.pieces();

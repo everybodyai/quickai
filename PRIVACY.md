@@ -70,9 +70,9 @@ policy creates any warranty or obligation beyond those terms.
 - **Your voice, if you use the microphone.** Voice features are off until you turn on **Use voice** in Settings › Voice;
   until then, QuickAI does not open the microphone. Once voice is on, the microphone records only while you are speaking
   to QuickAI: after you press the microphone button (or while you hold Ctrl+Space), or while hands-free mode is on,
-  which the window indicates. The recording is transcribed by quickai-whisper (based on whisper.cpp) or, if you select
-  Parakeet Ultra or an Omnilingual model, by quickai-voice; both run alongside QuickAI on your computer and make no
-  network connections. The recording is not stored: it is discarded once its text has been placed in the chat input (or
+  which the window indicates. The recording is transcribed on your computer: by QuickAI itself with
+  TinyASR, by quickai-voice with Parakeet Ultra or an Omnilingual model, or by quickai-whisper (based on whisper.cpp)
+  with a Whisper model. The two programs run alongside QuickAI; none of the three sends the recording anywhere. The recording is not stored: it is discarded once its text has been placed in the chat input (or
   sent, if you chose that option). Responses are read aloud on your computer, using a voice you have installed. Neither
   the recordings nor the read-aloud text are sent anywhere. The speech recognition model is downloaded once from Hugging
   Face (see below), unless your package included it.
@@ -339,10 +339,12 @@ chat. It connects only when you press a button, or press Enter in an input box, 
 - **The speech recognition model.** The first time you press the microphone, if your package did not include the model,
   the panel above the microphone asks whether to download it. For English and 24 other European languages this is
   Parakeet Ultra: **Download** fetches four files of `csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8` from
-  Hugging Face (`huggingface.co`, about 670 MB), each verified against the checksum pinned in the app. For other languages
-  it is Whisper base, one file of `ggerganov/whisper.cpp` from Hugging Face (about 82 MB), verified in the same way. Which
+  Hugging Face (`huggingface.co`, about 670 MB), each verified against the checksum pinned in the app. For 51 other languages it
+  is TinyASR: the pack of your language and a voice detector, two files of `TelegramMessenger/TinyASR` from Hugging Face
+  (32 to 42 MB), verified in the same way. Which pack is downloaded shows Hugging Face which group of languages you speak,
+  as any download shows which file was asked for. For the remaining languages it is Whisper base, one file of `ggerganov/whisper.cpp` from Hugging Face (about 82 MB), verified in the same way. Which
   one it is depends on the language you selected in Settings, or else on your system's language, which QuickAI reads on
-  your computer and sends nowhere. If you have Whisper base from an earlier version, QuickAI offers Parakeet Ultra once when
+  your computer and sends nowhere. If you have Whisper base from an earlier version, QuickAI offers the better model once when
   it starts; **Not now** downloads nothing. Another model
   is downloaded in the same way when you select it and press **Download**. The Omnilingual model,
   if you select it, is one archive of sherpa-onnx's releases on GitHub (`github.com`, about 290 MB), and Omnilingual
