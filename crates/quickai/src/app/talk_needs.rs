@@ -24,7 +24,7 @@ use super::App;
 use crate::jobs::Job;
 use crate::paths;
 use crate::voice::needs::{self, Need, Uses};
-use crate::voice::settings::{Reader, SPEECH_MODELS, WAKE_MODEL};
+use crate::voice::settings::{Reader, SpeechModel, WAKE_MODEL};
 use crate::voice::speak;
 use crate::voice::voices::{self, Held, VoicePack};
 
@@ -127,9 +127,9 @@ pub(super) fn show_request(
     ui.label(theme::muted(words).small());
     ui.add_space(6.0);
     list(ui, &wanted);
-    if needs::keeps_base(settings) {
+    if let Some(kept) = needs::keeps(settings) {
         ui.add_space(4.0);
-        ui.label(theme::muted(keeps_words(settings)).small());
+        ui.label(theme::muted(keeps_words(settings.speech_model(), kept)).small());
     }
     if let Some((pack, on)) = request.also {
         ui.add_space(4.0);
@@ -169,12 +169,12 @@ pub(super) fn show_request(
     answer
 }
 
-/// What the default speech model is offered for in place of Whisper base, and that Whisper base stays after Not now.
-fn keeps_words(settings: &crate::voice::settings::VoiceSettings) -> String {
-    let base = SPEECH_MODELS[0].name;
+/// What the default speech model is offered for in place of `kept`, which is here and stays after Not now.
+fn keeps_words(default: &SpeechModel, kept: &SpeechModel) -> String {
     format!(
-        "{} is more accurate than {base}, which you have. With Not now, QuickAI goes on with {base}.",
-        settings.speech_model().name
+        "{} is more accurate than {kept}, which you have. With Not now, QuickAI goes on with {kept}.",
+        default.name,
+        kept = kept.name
     )
 }
 
@@ -277,9 +277,9 @@ impl App {
             }
             Answer::NotNow => {
                 self.talk.card = None;
-                // the default was offered in place of Whisper base, which they have: they keep it, and are not asked again
-                if needs::keeps_base(&self.talk.settings) {
-                    self.talk.settings.model = Some(SPEECH_MODELS[0].id.to_string());
+                // the default was offered in place of a model they have: they keep that, and are not asked again
+                if let Some(kept) = needs::keeps(&self.talk.settings) {
+                    self.talk.settings.model = Some(kept.id.to_string());
                     self.voice_changed();
                 }
             }
@@ -573,7 +573,7 @@ fn show_progress(ui: &mut egui::Ui, fetch: &Fetch) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voice::settings::speech_model;
+    use crate::voice::settings::{speech_model, SPEECH_MODELS};
 
     fn app(name: &str) -> App {
         let dir = crate::testkit::scratch(name);

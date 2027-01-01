@@ -396,18 +396,17 @@ const PAGES: &[Page] = &[
             step(
                 "**Language** is the language you speak. Its list shows English first, then the most widely spoken \
                  languages and the languages of each part of the world; type a few letters of a language's name, in \
-                 English or in the language itself, to find it. Whisper recognizes 100 of its 135 languages, and \
-                 **Omnilingual** all of them: when you select a language, Settings suggests a more accurate speech \
+                 English or in the language itself, to find it. When you select a language, Settings suggests a more accurate speech \
                  model where there is one.",
             ),
             step(
-                "QuickAI recognizes speech with **Parakeet Ultra** (672 MB) if you speak English or one of 24 other \
-                 European languages, and with **Whisper base** (82 MB) otherwise. On first use, it asks to download \
+                "QuickAI recognizes speech with **Parakeet Ultra** (672 MB) if you speak English or one of 13 other \
+                 European languages, with **TinyASR** (30 to 40 MB) for 62 more, such as Hindi, Malayalam, Arabic and \
+                 Greek, and with **Whisper base** (82 MB) otherwise. On first use, it asks to download \
                  the model, unless your package already includes it. After an update it may ask again, once, for newer voice programs or voices; \
                  nothing is downloaded until you agree. In **Speech model** you can choose another: the one recommended for your \
-                 language is marked. The larger Whisper models handle accents and background noise better than \
-                 Whisper base, and **Omnilingual** is more accurate for Urdu, Arabic, Persian and \
-                 most Indian languages.",
+                 language is marked. **TinyASR** listens for one language, so select yours if it is not your \
+                 computer's. **Omnilingual** is for languages that none of the others knows.",
             ),
             step(
                 "QuickAI does not include a voice. **Read in** sets the language responses are read aloud in (English \

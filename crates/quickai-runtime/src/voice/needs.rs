@@ -7,8 +7,10 @@
 
 use quickai_core::lookup::present::{Download, Piece};
 
+use super::languages;
 use super::settings::{
-    Reader, SpeechEngine, SpeechModel, SpeechSource, VoiceSettings, SPEECH_MODELS, WAKE_MODEL,
+    speech_model, Reader, SpeechEngine, SpeechModel, SpeechSource, VoiceSettings, SPEECH_MODELS,
+    WAKE_MODEL,
 };
 use super::voices::{
     self, Held, PackSource, VoicePack, VoiceProgram, ESPEAK_DATA, SPEECH_PROGRAM, VOICE_PROGRAM,
@@ -63,11 +65,12 @@ impl Uses {
         }
         let hears = cfg!(feature = "voice");
         Uses {
-            // (Whisper base downloaded and no model chosen: they talked to an earlier QuickAI, whose default it was)
+            // (Whisper base downloaded and no model chosen: they talked to an earlier QuickAI, whose default it was; or the
+            // package brought a model that is not the best for their language)
             hear: hears
                 && (settings.wake.enabled
                     || Need::Speech(settings.speech_model()).here()
-                    || keeps_base(settings)),
+                    || keeps(settings).is_some()),
             wake: hears && settings.wake.enabled,
             read: match &settings.reader {
                 Reader::None | Reader::Program(_) => false,
@@ -88,19 +91,26 @@ impl Uses {
     }
 }
 
-/// The person has chosen no speech model, the default for their language is not here, and Whisper base is, which was the
-/// default before C248: it can go on writing down what they say, when they do not want the default downloaded.
-pub fn keeps_base(settings: &VoiceSettings) -> bool {
-    keeps_base_where(settings, Need::here)
+/// What goes on writing down what the person says when they do not want the default for their language downloaded: they chose
+/// no model, the default is not here, and one that was the default before or came with the package is, and knows the
+/// language: Parakeet, else Whisper base (the default before C248).
+pub fn keeps(settings: &VoiceSettings) -> Option<&'static SpeechModel> {
+    keeps_where(settings, Need::here)
 }
 
-fn keeps_base_where(settings: &VoiceSettings, here: impl Fn(Need) -> bool) -> bool {
+fn keeps_where(
+    settings: &VoiceSettings,
+    here: impl Fn(Need) -> bool,
+) -> Option<&'static SpeechModel> {
     let default = settings.speech_model();
-    let base = &SPEECH_MODELS[0];
-    settings.model.is_none()
-        && default.id != base.id
-        && !here(Need::Speech(default))
-        && here(Need::Speech(base))
+    if settings.model.is_some() || here(Need::Speech(default)) {
+        return None;
+    }
+    speech_model("parakeet")
+        .filter(|_| settings.spoken().is_none_or(languages::parakeet_hears))
+        .into_iter()
+        .chain([&SPEECH_MODELS[0]])
+        .find(|m| m.id != default.id && here(Need::Speech(m)))
 }
 
 /// What `uses` needs with these settings that is not here, the programs first.
@@ -116,7 +126,7 @@ fn wanted(settings: &VoiceSettings, uses: Uses) -> Vec<Need> {
     let (mut programs, mut models) = (Vec::new(), Vec::new());
     if uses.hear || uses.wake {
         let model = settings.speech_model();
-        programs.push(Need::program_of(model.engine));
+        programs.extend(Need::program_of(model.engine));
         models.push(Need::Speech(model));
     }
     if uses.wake {
@@ -189,11 +199,14 @@ const SPEECH: &str = "speech";
 const VOICE: &str = "voice/downloads";
 
 impl Need {
-    /// The program that runs the speech models of `engine`.
-    pub fn program_of(engine: SpeechEngine) -> Need {
+    /// The program that runs the speech models of `engine`; `None` for TinyASR, which QuickAI runs itself (C249).
+    pub fn program_of(engine: SpeechEngine) -> Option<Need> {
         match engine {
-            SpeechEngine::Whisper => Need::SpeechProgram,
-            _ => Need::VoiceProgram,
+            SpeechEngine::Whisper => Some(Need::SpeechProgram),
+            SpeechEngine::Omnilingual | SpeechEngine::Parakeet | SpeechEngine::Spotter => {
+                Some(Need::VoiceProgram)
+            }
+            SpeechEngine::Tiny => None,
         }
     }
 
@@ -238,6 +251,9 @@ impl Need {
             Need::SpeechProgram => "quickai-whisper",
             Need::Speech(model) if model.engine == SpeechEngine::Spotter => {
                 "listens for the wake word"
+            }
+            Need::Speech(model) if model.engine == SpeechEngine::Tiny => {
+                return format!("writes down what you say in {}", model.about)
             }
             Need::Speech(_) => "writes down what you say",
             Need::Voice(_) => "reads answers aloud",
@@ -306,9 +322,16 @@ impl Need {
                     }
                     _ => SPEECH.to_string(),
                 };
+                // (TinyASR's packs share a file, which the first one brought)
+                let shared = |name: &str, bytes: u64| {
+                    model.engine == SpeechEngine::Tiny
+                        && std::fs::metadata(model.dir_in(&paths::user_speech_dir()).join(name))
+                            .is_ok_and(|m| m.len() == bytes)
+                };
                 model
                     .downloads()
                     .into_iter()
+                    .filter(|(_, name, bytes, _)| !shared(name, *bytes))
                     .map(|(url, name, bytes, sha256)| {
                         piece(place.clone(), url, name, bytes, sha256)
                     })
@@ -376,7 +399,7 @@ impl Need {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voice::settings::{speech_model, WakeSettings};
+    use crate::voice::settings::{WakeSettings, TINY_BEFORE_PARAKEET};
 
     fn settings(model: &str, reader: Reader, wake: bool) -> VoiceSettings {
         VoiceSettings {
@@ -430,27 +453,60 @@ mod tests {
                 Need::Speech(&WAKE_MODEL)
             ]
         );
+        // TinyASR needs no program, and its pack is the one of the language spoken
+        let mut tiny = settings("tinyasr", Reader::None, false);
+        tiny.language = Some("ml".into());
+        let all = wanted(&tiny, Uses::HEAR);
+        assert!(
+            matches!(all[..], [Need::Speech(m)] if m.files[0].name == "ta-te-kn-ml.tzf.gz"),
+            "{all:?}"
+        );
+        assert_eq!(
+            all[0].about(),
+            "writes down what you say in Tamil, Telugu, Kannada and Malayalam"
+        );
+        let piece = &all[0].pieces()[0];
+        assert_eq!(piece.place.as_deref(), Some("speech/tinyasr"));
+        assert!(piece
+            .url
+            .ends_with("/688bb321efd4609a4ff1378647faba0a6ce4e48e/models/ta-te-kn-ml.tzf.gz"));
         let own = settings("base", Reader::Program("say".into()), false);
         assert!(wanted(&own, Uses::READ).is_empty());
     }
 
-    /// C248: who has Whisper base of an earlier QuickAI and chose no model is offered the default in its place, and may keep
-    /// it. Nobody else: not one who chose it, or whose language the default does not know, or who has the default, or neither.
+    /// C248, C250: who has Whisper base of an earlier QuickAI, or Parakeet of the package, and chose no model is offered the
+    /// default in its place, and may keep it. Nobody else: not one who chose it, or who has the default, or none of them, and
+    /// Parakeet only where it knows the language.
     #[test]
     fn p3_i111_whisper_base_is_kept_only_by_who_has_it_and_chose_nothing() {
-        let base = &SPEECH_MODELS[0];
-        let has = |all: &'static [&'static str]| move |n: Need| matches!(n, Need::Speech(m) if all.contains(&m.id));
+        let kept = |s: &VoiceSettings, all: &[&str]| {
+            keeps_where(s, |n| matches!(n, Need::Speech(m) if all.contains(&m.id))).map(|m| m.id)
+        };
         let mut s = settings("base", Reader::None, false);
-        assert!(!keeps_base_where(&s, has(&["base"])), "it was chosen");
+        assert_eq!(kept(&s, &["base", "parakeet"]), None, "it was chosen");
         s.model = None;
         s.language = Some("en".into());
         assert_eq!(s.speech_model().id, "parakeet");
-        assert!(keeps_base_where(&s, has(&["base"])));
-        assert!(!keeps_base_where(&s, has(&["base", "parakeet"])));
-        assert!(!keeps_base_where(&s, has(&["small"])));
+        assert_eq!(kept(&s, &["base"]), Some("base"));
+        assert_eq!(kept(&s, &["base", "parakeet"]), None);
+        assert_eq!(kept(&s, &["small", "tinyasr"]), None);
+        // in a language Parakeet does not know it is TinyASR that is offered (C249), and Parakeet is of no use
         s.language = Some("ja".into());
-        assert_eq!(s.speech_model(), base);
-        assert!(!keeps_base_where(&s, has(&["base"])));
+        assert_eq!(s.speech_model().id, "tinyasr");
+        assert_eq!(kept(&s, &["base", "parakeet"]), Some("base"));
+        assert_eq!(kept(&s, &["parakeet"]), None);
+        assert_eq!(kept(&s, &["base", "tinyasr"]), None);
+        // in one both know and TinyASR writes better, the bundled Parakeet goes on, before Whisper base
+        for code in TINY_BEFORE_PARAKEET {
+            s.language = Some(code.into());
+            assert_eq!(s.speech_model().id, "tinyasr");
+            assert_eq!(kept(&s, &["base", "parakeet"]), Some("parakeet"));
+            assert_eq!(kept(&s, &["base"]), Some("base"));
+            assert_eq!(kept(&s, &["tinyasr", "parakeet"]), None);
+        }
+        s.language = Some("sw".into());
+        assert_eq!(s.speech_model().id, "base");
+        assert_eq!(kept(&s, &["base", "parakeet"]), None);
     }
 
     /// With voice off nothing is asked for, whatever else is on; the wake word on needs what it is said to need.
@@ -474,6 +530,7 @@ mod tests {
         ]
         .into_iter()
         .chain(SPEECH_MODELS.iter().map(Need::Speech))
+        .chain(super::super::tiny_packs::PACKS.iter().map(Need::Speech))
         .chain(voices::VOICE_PACKS.iter().map(Need::Voice));
         for need in all {
             let pieces = need.pieces();

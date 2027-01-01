@@ -34,6 +34,13 @@ their own license terms, reproduced in full below:
   (which QuickAI writes in Strata's own format), and how it checks each answer of a server — MIT License, © 2026
   Niko1221 and the Strata contributors. QuickAI's code for it is written in Rust after Strata's Python; Strata's
   notice is kept with it, below.
+- **TinyASR**, the library with which QuickAI itself writes down what you say in 75 languages, from
+  [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) — Apache License 2.0 (its text is under "Rust libraries" below).
+  Its source code is in `vendor/tinyasr` of [QuickAI's source](https://github.com/everybodyai/quickai), unchanged but for its
+  build file. Its language packs are *not* part of this package: QuickAI downloads the pack of your language on request
+  from [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) — Apache License 2.0, trained on
+  [YODAS](https://huggingface.co/datasets/espnet/yodas3) (CC BY 3.0) — with the voice detector
+  [Silero VAD](https://github.com/snakers4/silero-vad) (MIT License).
 - **Rust libraries**: the programs are built from several hundred open-source libraries, each under its own
   license, mostly MIT or Apache-2.0. They are listed with their license texts under "Rust libraries" below, with
   the Rust standard library, the fonts the window toolkit embeds and the runtime of the Windows programs.
@@ -510,13 +517,13 @@ choice is used under the first of these that it offers: MIT, Apache-2.0, ISC, BS
 the programs, not what is only used to build and test them. Each name links to the library and its source on
 [crates.io](https://crates.io).
 
-456 libraries, under these licenses (some under more than one):
+457 libraries, under these licenses (some under more than one):
 
 | License | Libraries |
 |---|---|
 | MIT License | 399 |
 | Unicode License v3 | 21 |
-| Apache License 2.0 | 17 |
+| Apache License 2.0 | 18 |
 | BSD 3-Clause "New" or "Revised" License | 14 |
 | ISC License | 4 |
 | Boost Software License 1.0 | 2 |
@@ -6943,7 +6950,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Used by [codespan-reporting 0.13.1](https://crates.io/crates/codespan-reporting/0.13.1), [cpal 0.18.2](https://crates.io/crates/cpal/0.18.2), [gethostname 1.1.0](https://crates.io/crates/gethostname/1.1.0), [ring 0.17.14](https://crates.io/crates/ring/0.17.14), [self_cell 1.3.0](https://crates.io/crates/self_cell/1.3.0):
+Used by [codespan-reporting 0.13.1](https://crates.io/crates/codespan-reporting/0.13.1), [cpal 0.18.2](https://crates.io/crates/cpal/0.18.2), [gethostname 1.1.0](https://crates.io/crates/gethostname/1.1.0), [ring 0.17.14](https://crates.io/crates/ring/0.17.14), [self_cell 1.3.0](https://crates.io/crates/self_cell/1.3.0), [tinyasr 0.1.0](https://crates.io/crates/tinyasr/0.1.0):
 
 ```
                               Apache License
