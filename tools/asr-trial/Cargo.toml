@@ -1,0 +1,18 @@
+# A trial, not a part of QuickAI: TinyASR (Telegram's speech recognition) behind the lines QuickAI's own speech programs
+# speak, so that compare.py can put them side by side. See README.md.
+[package]
+name = "tinyasr-hear"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+# the checkout at commit 82df8aaa266baacd80f54f80459028dd24e55b31 (README.md): the 0.1.0 of crates.io is older
+tinyasr = { path = "tinyasr" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[workspace]
