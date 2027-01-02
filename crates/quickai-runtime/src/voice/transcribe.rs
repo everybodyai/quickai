@@ -1,6 +1,7 @@
 //! What was said, written down by quickai-whisper (everybodyai/quickai-whisper: whisper.cpp in a program of its own,
-//! which the packages carry next to the app, as they carry llama-server), or, with the Omnilingual model, by
-//! quickai-voice `--hear` (everybodyai/quickai-voice, downloaded with the model). The program is started with the speech
+//! which the packages carry next to the app, as they carry llama-server), or, with Parakeet and Omnilingual, by
+//! quickai-voice `--hear` (everybodyai/quickai-voice, downloaded with the model), or, with TinyASR, by this thread itself
+//! (`tiny`, C249), loaded and let go at the same times. The program is started with the speech
 //! model as someone begins to talk (`prepare`), so that it loads meanwhile, kept running, so that it is loaded once, and
 //! ended when nothing was written down for ten minutes, which gives the memory back (C243); a recording goes to it on its
 //! input and its words come back as a line of JSON (the protocol is quickai-whisper's README's; quickai-voice
@@ -22,6 +23,7 @@ use std::time::Duration;
 use crate::runtime::process::spawn_bound;
 
 use super::settings::SpeechEngine;
+use super::tiny::Tiny;
 use super::voices::{SPEECH_PROGRAM, VOICE_PROGRAM};
 use super::RATE;
 
@@ -89,7 +91,7 @@ impl Transcriber {
         std::thread::Builder::new()
             .name("speech to text".into())
             .spawn(move || {
-                let mut running: Option<Running> = None;
+                let mut running: Option<Loaded> = None;
                 loop {
                     // with nothing loaded there is nothing to let go, and nothing to wake for
                     let ask = match &running {
@@ -182,7 +184,7 @@ fn write_each_by(
     recordings: &[Vec<f32>],
     language: Option<String>,
 ) -> Vec<Result<String, String>> {
-    let mut running: Option<Running> = None;
+    let mut running: Option<Loaded> = None;
     let mut out = Vec::with_capacity(recordings.len());
     let mut failed: Option<String> = None;
     for (id, samples) in recordings.iter().enumerate() {
@@ -215,13 +217,14 @@ fn write_each_by(
 }
 
 /// The program that runs `engine`'s models, where it is: quickai-whisper (`program`), or quickai-voice
-/// (`voices::program`).
+/// (`voices::program`). TinyASR is run by none.
 pub fn program_for(engine: SpeechEngine) -> Option<PathBuf> {
     match engine {
         SpeechEngine::Whisper => program(),
         SpeechEngine::Omnilingual | SpeechEngine::Parakeet | SpeechEngine::Spotter => {
             super::voices::program()
         }
+        SpeechEngine::Tiny => None,
     }
 }
 
@@ -302,6 +305,21 @@ fn fast_processor() -> bool {
     #[cfg(not(target_arch = "x86_64"))]
     {
         false
+    }
+}
+
+/// What writes down, with its model loaded.
+enum Loaded {
+    Program(Running),
+    Tiny(Box<Tiny>),
+}
+
+impl Loaded {
+    fn end(&mut self) {
+        // TinyASR's memory goes with it
+        if let Loaded::Program(r) = self {
+            r.end();
+        }
     }
 }
 
@@ -463,35 +481,43 @@ impl Running {
     }
 }
 
-/// `running` with `model` loaded, by `program` when one is given, else by the one `engine` is run by: as it is, or
+/// `running` with `model` loaded, by `program` when one is given, else by what `engine` is run by: as it is, or
 /// started, or started again for another model or program, or after it stopped.
 fn run<'a>(
-    running: &'a mut Option<Running>,
+    running: &'a mut Option<Loaded>,
     engine: SpeechEngine,
     model: &Path,
     program: Option<&Path>,
-) -> Result<&'a mut Running, String> {
-    let program = match program {
-        Some(p) => p.to_path_buf(),
-        None => program_for(engine).ok_or_else(|| missing_for(engine))?,
+) -> Result<&'a mut Loaded, String> {
+    let program = match (engine, program) {
+        (SpeechEngine::Tiny, _) => None,
+        (_, Some(p)) => Some(p.to_path_buf()),
+        (_, None) => Some(program_for(engine).ok_or_else(|| missing_for(engine))?),
     };
-    let current = running.as_mut().is_some_and(|r| {
-        r.model == model && r.program == program && matches!(r.child.try_wait(), Ok(None))
-    });
+    let current = match (running.as_mut(), &program) {
+        (Some(Loaded::Program(r)), Some(program)) => {
+            r.model == model && r.program == *program && matches!(r.child.try_wait(), Ok(None))
+        }
+        (Some(Loaded::Tiny(t)), None) => t.model == model,
+        _ => false,
+    };
     if !current {
         if let Some(mut old) = running.take() {
             old.end();
         }
-        *running = Some(Running::start(&program, engine, model)?);
+        *running = Some(match &program {
+            Some(program) => Loaded::Program(Running::start(program, engine, model)?),
+            None => Loaded::Tiny(Box::new(Tiny::load(model)?)),
+        });
     }
     running
         .as_mut()
         .ok_or_else(|| "the speech program is not running".to_string())
 }
 
-/// Writes `job` down, by `program` when one is given, else by the one the job's engine is run by.
+/// Writes `job` down, by `program` when one is given, else by what the job's engine is run by.
 fn write_down_by(
-    running: &mut Option<Running>,
+    running: &mut Option<Loaded>,
     job: Job,
     program: Option<&Path>,
 ) -> Result<Written, String> {
@@ -503,7 +529,17 @@ fn write_down_by(
             language: None,
         });
     }
-    let r = run(running, job.engine, &job.model, program)?;
+    let r = match run(running, job.engine, &job.model, program)? {
+        Loaded::Program(r) => r,
+        Loaded::Tiny(t) => {
+            let text = t.write(&job.samples, job.language.as_deref())?;
+            return Ok(Written::Words {
+                id: job.id,
+                text: clean(&text),
+                language: job.language,
+            });
+        }
+    };
     // whisper is told only a language it knows: another it tells by itself (Omnilingual and Parakeet, told any, tell it anyway)
     let language = job
         .language
@@ -823,7 +859,7 @@ mod tests {
                 language: None
             }]
         );
-        let mut gone: Option<Running> = None;
+        let mut gone: Option<Loaded> = None;
         let job = Job {
             id: 2,
             engine: SpeechEngine::Whisper,
@@ -936,6 +972,97 @@ mod tests {
             [Written::Words { id: 2, text, .. }] => assert_eq!(text, ""),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// TinyASR (C249), run by QuickAI itself: with its pack for English (`QUICKAI_TEST_TINY_MODEL`, en-ru-uk.tzf.gz, the voice
+    /// detector beside it) and the recording of the tests above, what it says is written down, with capitals and
+    /// punctuation; a second of silence is no words; a language the pack does not have, or none, is an answer that says so,
+    /// and the next recording is still written down. Left out when they are not there.
+    #[test]
+    fn a_recording_is_written_down_by_tinyasr() {
+        let (Some(model), Some(wav)) = (
+            std::env::var_os("QUICKAI_TEST_TINY_MODEL"),
+            std::env::var_os("QUICKAI_TEST_OMNILINGUAL_WAV"),
+        ) else {
+            return;
+        };
+        let bytes = std::fs::read(wav).unwrap();
+        let samples: Vec<f32> = bytes[44..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_le_bytes(*c) as f32 / 32768.0)
+            .collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t = Transcriber::new(move || {
+            let _ = tx.send(());
+        });
+        let model = Path::new(&model);
+        t.prepare(SpeechEngine::Tiny, model);
+        let said = |samples: Vec<f32>, language: Option<&str>| {
+            t.write(
+                7,
+                SpeechEngine::Tiny,
+                model,
+                samples,
+                language.map(str::to_string),
+            );
+            rx.recv_timeout(Duration::from_secs(120)).unwrap();
+            match t.take().pop() {
+                Some(Written::Words {
+                    id: 7,
+                    text,
+                    language,
+                }) => Ok((text, language)),
+                Some(Written::Failed { id: 7, why }) => Err(why),
+                other => panic!("{other:?}"),
+            }
+        };
+        for _ in 0..2 {
+            let (text, language) = said(samples.clone(), Some("en")).unwrap();
+            assert!(
+                text.to_lowercase()
+                    .contains("ask not what your country can do for you"),
+                "{text}"
+            );
+            assert!(text.starts_with(char::is_uppercase), "{text}");
+            assert!(text.ends_with(['.', '!', '?']), "{text}");
+            assert_eq!(language.as_deref(), Some("en"));
+            assert_eq!(said(vec![0.0; 16_000], Some("en")).unwrap().0, "");
+            assert!(said(samples.clone(), None)
+                .unwrap_err()
+                .contains("Settings"));
+            assert!(said(samples.clone(), Some("ml")).is_err());
+        }
+    }
+
+    /// A pack that is not there, or broken, is an answer with why, as a program that does not start is; the thread goes on.
+    #[test]
+    fn a_missing_pack_is_said_and_ends_nothing() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t = Transcriber::new(move || {
+            let _ = tx.send(());
+        });
+        let model = Path::new("/nowhere/ta-te-kn-ml.tzf.gz");
+        t.prepare(SpeechEngine::Tiny, model);
+        for id in 1..3 {
+            t.write(
+                id,
+                SpeechEngine::Tiny,
+                model,
+                vec![0.1; 16_000],
+                Some("ml".into()),
+            );
+            rx.recv_timeout(Duration::from_secs(20)).unwrap();
+            match &t.take()[..] {
+                [Written::Failed { id: said, why }] => {
+                    assert_eq!(*said, id);
+                    assert!(why.contains("ta-te-kn-ml.tzf.gz"), "{why}");
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(program_for(SpeechEngine::Tiny).is_none());
     }
 
     /// With the program, the model and the recording of whisper.cpp's own sample (the program where `program` finds it,

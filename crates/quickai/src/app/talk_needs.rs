@@ -24,7 +24,7 @@ use super::App;
 use crate::jobs::Job;
 use crate::paths;
 use crate::voice::needs::{self, Need, Uses};
-use crate::voice::settings::{Reader, WAKE_MODEL};
+use crate::voice::settings::{Reader, SpeechModel, WAKE_MODEL};
 use crate::voice::speak;
 use crate::voice::voices::{self, Held, VoicePack};
 
@@ -127,6 +127,10 @@ pub(super) fn show_request(
     ui.label(theme::muted(words).small());
     ui.add_space(6.0);
     list(ui, &wanted);
+    if let Some(kept) = needs::keeps(settings) {
+        ui.add_space(4.0);
+        ui.label(theme::muted(keeps_words(settings.speech_model(), kept)).small());
+    }
     if let Some((pack, on)) = request.also {
         ui.add_space(4.0);
         let mut ticked = on;
@@ -163,6 +167,15 @@ pub(super) fn show_request(
         }
     });
     answer
+}
+
+/// What the default speech model is offered for in place of `kept`, which is here and stays after Not now.
+fn keeps_words(default: &SpeechModel, kept: &SpeechModel) -> String {
+    format!(
+        "{} is more accurate than {kept}, which you have. With Not now, QuickAI goes on with {kept}.",
+        default.name,
+        kept = kept.name
+    )
 }
 
 impl App {
@@ -262,7 +275,14 @@ impl App {
                     *wanted = on;
                 }
             }
-            Answer::NotNow => self.talk.card = None,
+            Answer::NotNow => {
+                self.talk.card = None;
+                // the default was offered in place of a model they have: they keep that, and are not asked again
+                if let Some(kept) = needs::keeps(&self.talk.settings) {
+                    self.talk.settings.model = Some(kept.id.to_string());
+                    self.voice_changed();
+                }
+            }
             Answer::Download => {
                 if let Some(Card::Needs(request)) = self.talk.card.take() {
                     let wanted = request.wanted(&self.talk.settings);
@@ -578,7 +598,7 @@ mod tests {
         app.talk.settings.wake.enabled = true;
         app.talk.settings.read_answers = true;
         // the largest model: not in the home the tests run in, or here, and then nothing is asked
-        app.talk.settings.model = "omnilingual-large".into();
+        app.talk.settings.model = Some("omnilingual-large".into());
         let lacks = !app.needs_together(Uses::default()).is_empty();
         for _ in 0..3 {
             app.poll_talk(&ctx);
@@ -601,7 +621,7 @@ mod tests {
         app.talk.settings.enabled = false;
         app.talk.settings.wake.enabled = true;
         app.talk.settings.read_answers = true;
-        app.talk.settings.model = "omnilingual-large".into();
+        app.talk.settings.model = Some("omnilingual-large".into());
         for _ in 0..3 {
             app.poll_talk(&ctx);
         }

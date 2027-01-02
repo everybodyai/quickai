@@ -22,15 +22,14 @@ use eframe::egui;
 
 use super::icons::{self, Icon};
 use super::language_list::{language_list, Choice, ListState, Offer};
-use super::talk_needs::{show_request, Fetch, Request, Then};
+use super::talk_needs::{show_request, Answer, Fetch, Request, Then};
 use super::theme::{self, Role};
 use super::App;
 use crate::paths;
 use crate::voice::languages::{self, LANGUAGES};
 use crate::voice::needs::{Need, Uses};
 use crate::voice::settings::{
-    speech_model, suggestion, suggestion_words, SpeechEngine, SpeechModel, VoiceSettings,
-    SPEECH_MODELS,
+    offered, recommended, suggestion, suggestion_words, SpeechEngine, SpeechModel, VoiceSettings,
 };
 use crate::voice::settings::{Reader, MAX_PAUSE_MS, MIN_PAUSE_MS};
 use crate::voice::speak::{self, Speaker, Spoken};
@@ -414,27 +413,24 @@ impl Talk {
 /// The microphone works in this build.
 pub(super) const CAN_HEAR: bool = cfg!(feature = "voice");
 
-/// `model` can write down here: its files are on this computer, and the program that runs it, in the release this
-/// QuickAI runs.
+/// `model` can write down here: its files are on this computer, and the program that runs it, when it needs one, in the
+/// release this QuickAI runs.
 fn speech_ready(model: &'static SpeechModel) -> bool {
-    Need::Speech(model).here() && Need::program_of(model.engine).here()
+    Need::Speech(model).here() && Need::program_of(model.engine).is_none_or(Need::here)
 }
 
 impl App {
     fn speech_model_now(&self) -> &'static SpeechModel {
-        speech_model(&self.talk.settings.model).unwrap_or(&SPEECH_MODELS[0])
+        self.talk.settings.speech_model()
     }
 
     /// What writes down what is said here: the chosen model's engine and file, and the language spoken; `None` when it
     /// cannot (`speech_ready`).
     #[cfg_attr(not(feature = "voice"), allow(dead_code))]
     pub(super) fn speech_to_text(&self) -> Option<(SpeechEngine, PathBuf, Option<String>)> {
-        let model = self.speech_model_path()?;
-        Some((
-            self.speech_model_now().engine,
-            model,
-            self.talk.settings.language.clone(),
-        ))
+        let path = self.speech_model_path()?;
+        let model = self.speech_model_now();
+        Some((model.engine, path, self.talk.settings.told(model)))
     }
 
     /// The chosen model's file, when it can write down here (`speech_ready`).
@@ -468,7 +464,7 @@ impl App {
     }
 
     /// The person changed something of the voice: it is kept.
-    fn voice_changed(&mut self) {
+    pub(super) fn voice_changed(&mut self) {
         // the microphone is cleaned up, or not, from the next time it is opened (the wake word's, at once below)
         #[cfg(feature = "voice")]
         clean::set_enabled(self.talk.settings.clean_mic);
@@ -1322,8 +1318,11 @@ impl App {
                     self.stop_reading();
                 }
                 let answering = self.escape_answer(ctx);
-                if !reading && !answering && self.talk.card.is_some() {
-                    self.talk.card = None;
+                if !reading && !answering {
+                    match self.talk.card {
+                        Some(Card::Needs(_)) => self.answer_request(Answer::NotNow, ctx),
+                        _ => self.talk.card = None,
+                    }
                 }
             }
         }
@@ -1836,12 +1835,12 @@ impl App {
                     Some("The speech model is not on this computer yet: download it above.".into());
                 return;
             };
-            let model = self.speech_model_now().name;
-            let engine = self.speech_model_now().engine;
+            let now = self.speech_model_now();
+            let (model, engine) = (now.name, now.engine);
             self.talk.next += 1;
             let id = self.talk.next;
             let samples = self.talk.trial.samples.clone();
-            let language = self.talk.settings.language.clone();
+            let language = self.talk.settings.told(now);
             self.transcriber(ctx)
                 .write(id, engine, &path, samples, language);
             self.talk.writing = Some((id, Purpose::Test));
@@ -2279,11 +2278,18 @@ impl App {
                 .to_string();
             let language_about = match self.speech_model_now().engine {
                 SpeechEngine::Omnilingual => {
-                    "What you speak in, for the Whisper models: Omnilingual tells it from what is said."
+                    "What you speak in, for the Whisper models. Omnilingual cannot be told: it tells the language \
+                     from what is said, and can mistake it."
                 }
                 SpeechEngine::Parakeet => {
-                    "What you speak in, for the Whisper models: Parakeet tells it from what is said."
+                    "What you speak in. Parakeet tells it from what is said, among the 25 languages of Europe it \
+                     knows; if yours is another, choose it here."
                 }
+                SpeechEngine::Tiny if language.is_none() => {
+                    "What you speak in. TinyASR cannot tell it from what is said, and takes it to be your computer's \
+                     language; if yours is another, choose it here."
+                }
+                SpeechEngine::Tiny => "What you speak in. TinyASR listens for this one language.",
                 _ => "What you speak in. Told from what is said, it can mistake a short sentence.",
             };
             // every language Whisper or Omnilingual hears, by the part of the world it is spoken in
@@ -2321,14 +2327,12 @@ impl App {
                     _ => {}
                 }
             });
-            // a model more accurate for the language chosen than the one in use (SUGGESTED: Omnilingual for Urdu and
-            // most languages of India, Omnilingual large for Arabic and Persian, Whisper small for Hindi; Parakeet for
-            // the 25 it knows), or the one that hears a language the one in use does not know
+            // a model more accurate for the language spoken than the one in use (Parakeet for the 25 it knows, TinyASR for
+            // the other languages it knows), or the one that hears a language the one in use does not know
             let better = self
                 .talk
                 .settings
-                .language
-                .as_deref()
+                .spoken()
                 .and_then(|code| Some((code, suggestion(code, self.speech_model_now())?)));
             if let Some((code, better)) = better {
                 ui.add_space(2.0);
@@ -2344,30 +2348,38 @@ impl App {
                 )
                 .clicked()
                 {
-                    self.talk.settings.model = better.id.to_string();
+                    self.talk.settings.model = Some(better.id.to_string());
                     changed = true;
                 }
                 ui.add_space(4.0);
             }
             row_line(ui);
             let chosen = self.speech_model_now();
-            setting_row(ui, "Speech model", Some(chosen.about), None, |ui| {
+            let best = recommended(self.talk.settings.spoken()).map(|m| m.id);
+            let about = chosen.about_words();
+            let models = offered(self.talk.settings.spoken());
+            setting_row(ui, "Speech model", Some(&about), None, |ui| {
                 egui::ComboBox::from_id_salt("voice_model")
                     .selected_text(format!("{} · {}", chosen.name, chosen.size_words()))
                     .width(220.0)
                     .show_ui(ui, |ui| {
-                        for m in &SPEECH_MODELS {
+                        for m in models {
                             let note = if speech_ready(m) {
                                 "on this computer".to_string()
                             } else {
                                 format!("{} to download", m.size_words())
                             };
+                            let note = if best == Some(m.id) {
+                                format!("recommended · {note}")
+                            } else {
+                                note
+                            };
                             if ui
                                 .selectable_label(m.id == chosen.id, format!("{} · {note}", m.name))
-                                .on_hover_text(m.about)
+                                .on_hover_text(m.about_words())
                                 .clicked()
                             {
-                                self.talk.settings.model = m.id.to_string();
+                                self.talk.settings.model = Some(m.id.to_string());
                                 changed = true;
                             }
                         }

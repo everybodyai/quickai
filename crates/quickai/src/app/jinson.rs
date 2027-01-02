@@ -178,7 +178,7 @@ impl App {
                 wide(ui, Role::Normal, Icon::External, "Open the website", site);
             }
         } else if let Some(offer) = self.jinson.offer {
-            let text = format!("Download for {} · about 50 MB", offer.system);
+            let text = format!("Download for {} · ~50 MB", offer.system);
             let get = Asked::Download(offer);
             wide(ui, Role::Primary, Icon::Download, &text, get);
             wide(ui, Role::Normal, Icon::External, "Open the website", site);
@@ -341,7 +341,7 @@ mod tests {
         for words in [
             "Jinson",
             "Talk to your computer",
-            "Download for Linux · about 50 MB",
+            "Download for Linux · ~50 MB",
             "Open the website",
             "Alpha · free for personal and commercial use",
             "Read the disclaimer first",
@@ -381,7 +381,7 @@ mod tests {
             },
         ));
         let found = until(&mut app, &ctx, "Jinson could not be downloaded: no answer");
-        assert!(found.contains_key("Download for Linux · about 50 MB"));
+        assert!(found.contains_key("Download for Linux · ~50 MB"));
 
         let came = file.clone();
         app.jinson.job = Some(Job::spawn(
@@ -402,7 +402,7 @@ mod tests {
         assert!(found.contains_key("Open Jinson") && found.contains_key("Open the website"));
         std::fs::remove_file(&file).unwrap();
         let found = rects(&settled(&mut app, &ctx, true));
-        assert!(found.contains_key("Download for Linux · about 50 MB"));
+        assert!(found.contains_key("Download for Linux · ~50 MB"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -431,7 +431,7 @@ mod tests {
         click(&mut app, &ctx, found["Cancel"].center());
         end.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
         let found = rects(&settled(&mut app, &ctx, true));
-        assert!(found.contains_key("Download for Linux · about 50 MB"));
+        assert!(found.contains_key("Download for Linux · ~50 MB"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -457,7 +457,7 @@ mod tests {
     type Words = std::collections::BTreeMap<String, egui::Rect>;
 
     const WINDOW: egui::Vec2 = egui::vec2(760.0, 560.0);
-    const GET: &str = "Download for Linux · about 50 MB";
+    const GET: &str = "Download for Linux · ~50 MB";
     const SITE_BUTTON: &str = "Open the website";
 
     fn words(app: &mut App, ctx: &egui::Context) -> Words {
@@ -642,13 +642,16 @@ mod tests {
     #[test]
     fn the_button_says_the_system_it_is_for() {
         for (os, arch, says) in [
-            ("windows", "x86_64", "Download for Windows · about 50 MB"),
-            ("macos", "aarch64", "Download for macOS · about 50 MB"),
-            ("macos", "x86_64", "Download for macOS · about 50 MB"),
+            ("windows", "x86_64", "Download for Windows · ~50 MB"),
+            ("macos", "aarch64", "Download for macOS · ~50 MB"),
+            ("macos", "x86_64", "Download for macOS · ~50 MB"),
         ] {
             let dir = scratch("jin-system");
             let (_, _, found) = opened(&dir, jinson::offer(os, arch, "other"));
             assert!(found.contains_key(says), "{os}: {:?}", found.keys());
+            // its words, its picture and the room beside them are no wider than the buttons under it
+            let wide = found[says].width() + 14.0 + 6.0 + 2.0 * 12.0;
+            assert!(wide <= WIDTH, "{says} takes {wide}");
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

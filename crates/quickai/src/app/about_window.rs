@@ -146,24 +146,27 @@ const NO_WARRANTY: &str = "AI models can produce inaccurate, biased or incomplet
 /// What the bundled packages carry, the others download on request too.
 const ON_REQUEST: &str = "Other components are downloaded only at your request, each under its own license: \
      Ollama (MIT), ComfyUI (GPL-3.0), Open WebUI (Open WebUI License, which requires that its name and logo be \
-     retained), the voice program quickai-voice (GPL-3.0), its voices, the Omnilingual speech recognition models \
-     (Apache-2.0) and Parakeet Ultra (by NVIDIA and Moondream, CC-BY-4.0), and each model, under the license set by its publisher.";
+     retained), voices, the TinyASR and Omnilingual speech recognition models (Apache-2.0), and each model, under the license \
+     set by its publisher.";
 
 const ON_REQUEST_ALONE: &str = "Other components are downloaded only at your request, each under its own \
      license: llama.cpp (MIT), the Whisper speech recognition models (MIT), Ollama (MIT), ComfyUI (GPL-3.0), Open \
      WebUI (Open WebUI License, which requires that its name and logo be retained), the voice program \
-     quickai-voice (GPL-3.0), its voices, the Omnilingual speech recognition models (Apache-2.0) and Parakeet \
+     quickai-voice (GPL-3.0), its voices, the TinyASR and Omnilingual speech recognition models (Apache-2.0) and Parakeet \
      Ultra (by NVIDIA and Moondream, CC-BY-4.0), and each model, \
      under the license set by its publisher.";
 
 /// What this package carries besides QuickAI, seen beside its program: llama-server, the model and the speech model
-/// of the packages whose names end in `-with-llamacpp-bonsai2-4b`, and quickai-whisper, which every package has.
+/// models of the packages whose names end in `-with-llamacpp-bonsai2-4b`, with quickai-voice, and quickai-whisper, which every package has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Carried {
     llama_server: bool,
     bonsai: bool,
     speech_model: bool,
+    /// Parakeet and quickai-voice, which runs it (C248).
+    parakeet: bool,
     whisper: bool,
+    voice: bool,
 }
 
 impl Carried {
@@ -185,7 +188,10 @@ impl Carried {
                     .flatten()
                     .any(|e| e.path().extension().is_some_and(|x| x == "bin"))
             }),
+            parakeet: crate::voice::settings::speech_model("parakeet")
+                .is_some_and(|m| m.found_in(&speech, &speech).is_some()),
             whisper: beside("quickai-whisper"),
+            voice: crate::paths::bundled_voice_bin().is_dir(),
         }
     }
 
@@ -209,6 +215,18 @@ impl Carried {
         if self.speech_model {
             lines.push(
                 "• Whisper base speech recognition model, by OpenAI, in whisper.cpp format — MIT License.",
+            );
+        }
+        if self.parakeet {
+            lines.push(
+                "• Parakeet Ultra speech recognition model, by NVIDIA and trained further by Moondream, converted to \
+                 sherpa-onnx's format in 8 bits — Creative Commons Attribution 4.0 (CC-BY-4.0).",
+            );
+        }
+        if self.voice {
+            lines.push(
+                "• quickai-voice, QuickAI's voice program, run as a separate program — GNU General Public License \
+                 3.0. Its source code: github.com/everybodyai/quickai-voice.",
             );
         }
         if self.whisper {
@@ -504,10 +522,13 @@ mod tests {
             llama_server: true,
             bonsai: true,
             speech_model: true,
+            parakeet: true,
             whisper: true,
+            voice: true,
         };
         assert!(bundled.bundled());
-        assert_eq!(bundled.list().lines().count(), 5);
+        assert_eq!(bundled.list().lines().count(), 7);
+        assert!(bundled.list().contains("CC-BY-4.0") && bundled.list().contains("quickai-voice"));
         assert!(Carried::default().list().contains("no third-party"));
     }
 }

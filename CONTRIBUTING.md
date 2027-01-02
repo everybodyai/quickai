@@ -62,6 +62,10 @@ notice. In that case, mention it in your pull request so that the license can be
 `vendor/winit` is a modified copy of winit without KDE's blur protocol. `vendor/README.md` explains what was changed,
 why, and what to do when eframe moves to a newer winit. The generator stops if the removed code reappears.
 
+`vendor/tinyasr` is a copy of TinyASR, which writes down what is said. Its version and the language packs QuickAI
+downloads (`crates/quickai-runtime/src/voice/tiny_packs.rs`) belong together: change them together, as
+`vendor/README.md` explains.
+
 ## How the code is organized
 
 - **Four crates, each with a single responsibility.** `quickai-core` is pure logic (no processes, network or files),

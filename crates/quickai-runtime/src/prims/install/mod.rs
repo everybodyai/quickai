@@ -1292,8 +1292,9 @@ mod tests {
             "a body this size arrives in several reads: {seen:?}"
         );
         assert!(
-            seen.windows(2).all(|w| w[0].0 < w[1].0),
-            "progress only grows"
+            // (the last report by the clock can be of the whole file already, and the one at the end says it again)
+            seen.windows(2).all(|w| w[0].0 <= w[1].0),
+            "progress never goes back: {seen:?}"
         );
         assert_eq!(seen.last().unwrap().0, 600_000);
         assert!(

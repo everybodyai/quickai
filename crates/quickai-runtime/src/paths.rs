@@ -73,6 +73,17 @@ pub fn bundled_speech_dir() -> PathBuf {
     }
 }
 
+/// Where the quickai-voice this package shipped with is, in a folder of its version as a downloaded one is (C248):
+/// `voice/bin/` next to the executable. Read from, never written to.
+pub fn bundled_voice_bin() -> PathBuf {
+    match exe_dir() {
+        Some(dir) => packaging_dir(&dir),
+        None => dev_repo_root(),
+    }
+    .join("voice")
+    .join("bin")
+}
+
 /// Where speech models are downloaded to: `~/.quickai/speech`.
 pub fn user_speech_dir() -> PathBuf {
     home_dir().join(".quickai").join("speech")
